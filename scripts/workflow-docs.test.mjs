@@ -3,9 +3,9 @@
 // (## Checks, ## Availability monitoring) and runbooks/*.md make checkable claims
 // about the workflow: its name ("Link check"), which jobs exist, which run on every
 // PR/push and which only on the weekly schedule / manual dispatch, the cron day and
-// time, and that CI passes `--external-warn` to scripts/check-links.sh on PRs and
-// pushes only. The runbook is read during an incident, and nothing else compares
-// it with the workflow. Each rule has a fixture self-test. Zero dependencies.
+// time, and that CI treats broken external links as warnings on PRs and pushes only.
+// The runbook is read during an incident, and nothing else compares it with the
+// workflow. Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/workflow-docs.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -80,6 +80,10 @@ export function sentences(text) {
 const LIST = "`[A-Za-z][\\w-]*`(?:(?:,\\s*(?:and\\s+)?|\\s+and\\s+)`[A-Za-z][\\w-]*`)*";
 const EVERY_RE = /\bevery (?:pull request|PR|push)\b/i;
 const SCHEDULED_RE = /\bonly (?:on|runs)\b|\bruns only\b|\bscheduled\b|\bweekly\b|\bmanual dispatch\b/i;
+const PR_PUSH_SCOPE_RE = /\b(?:on|for|to)\s+(?:PRs?|pull requests?)\s*(?:\/|and|or)\s*(?:on\s+)?push(?:es)?\b/i;
+const STRICT_EVENTS_RE = /\b(?:scheduled?|weekly|manual(?:ly)?|workflow_dispatch)\b/i;
+const EXTERNAL_LINKS_RE = /\bexternal\s+links?\b/i;
+const WARNING_RE = /(?<![-\w])warn(?:s|ings?)?\b/i; // Not the `--external-warn` flag.
 
 // Jobs a doc names in "`x` job" / "jobs `a`, `b` and `c`" phrases, each with what the
 // surrounding sentence says about when it runs.
@@ -153,6 +157,17 @@ export function docProblems(yaml, { docs, checkLinks }) {
     for (const m of text.matchAll(/(--external-[\w-]+)/g)) {
       if (flag && m[1] !== flag) problems.push(`${file} mentions \`${m[1]}\` but the flag is \`${flag}\``);
     }
+
+    // Keep the run qualifier with the warning claim. A nearby description of
+    // PR/push checks or a contrasting clause about strict runs is not its scope.
+    for (const sentence of sentences(raw.replace(/\*\*/g, ""))) {
+      for (const clause of sentence.split(/;|,\s*but\b(?!\s+also\b)/i)) {
+        if (EXTERNAL_LINKS_RE.test(clause) && WARNING_RE.test(clause) &&
+            (!PR_PUSH_SCOPE_RE.test(clause) || STRICT_EVENTS_RE.test(clause))) {
+          problems.push(`${file} must limit external link warnings to PR/push runs: "${clause.trim()}"`);
+        }
+      }
+    }
   }
 
   // A parser that silently stops matching must not turn the gate vacuous.
@@ -216,6 +231,8 @@ The **Link check** workflow (\`.github/workflows/links.yml\`) runs its \`links\`
 
 The **Link check** workflow runs every Monday at 09:17 UTC and can also be run
 manually. On those runs, its separate \`availability\` job probes the live site.
+External link failures are warnings on pull requests and pushes; the weekly
+and manual runs fail on them.
 `;
 
 const RUNBOOK = `Intro. The **Link check** workflow runs on every PR and push to \`main\`, with jobs \`links\`, \`test\`, and \`redirects\` that validate things. The workflow's separate \`availability\` job probes the live site but runs only on the weekly schedule (Monday 09:17 UTC) and manual dispatch.
@@ -351,6 +368,21 @@ test("fixture: the --external-warn flag must be passed conditionally by `links` 
   assert.deepEqual(script, ["the `links` job passes `--external-warn` but scripts/check-links.sh accepts `--warn`"]);
 });
 
+test("fixture: external link warning claims must be scoped to PR/push runs", () => {
+  const blanket = "External link failures remain warnings in the separate `links` job.";
+  const readme = README.replace(/External link failures[^.]+\./, blanket);
+  for (const [file, docs] of [
+    ["README.md", withDocs(readme)],
+    ["runbooks/release-rollback.md", withDocs(README, `${RUNBOOK}\n${blanket}`)],
+    ["README.md", withDocs(`${README}\nExternal link failures warn on PR/push and on manual runs.`)],
+    ["README.md", withDocs(`${README}\nExternal link failures warn on all runs, including PRs and pushes.`)],
+    ["README.md", withDocs(`${README}\nPR/push runs check the checkout; external link failures only warn.`)],
+  ]) {
+    const found = problems(docs);
+    assert.ok(found.some((problem) => problem.startsWith(`${file} must limit external link warnings to PR/push runs:`)), found.join("\n"));
+  }
+});
+
 test("fixture: a README the parser can no longer read is reported instead of passing vacuously", () => {
   const p = problems(withDocs("# Site\n\n## Checks\n\nNothing here.\n"));
   assert.ok(p.some((x) => x.includes("no longer names the workflow")), p.join("\n"));
@@ -385,6 +417,6 @@ const yaml = readFileSync(WORKFLOW, "utf8");
 const docs = { "README.md": readFileSync(join(ROOT, "README.md"), "utf8") };
 for (const n of readdirSync(RUNBOOKS).filter((f) => f.endsWith(".md")).sort()) docs[`runbooks/${n}`] = readFileSync(join(RUNBOOKS, n), "utf8");
 
-test("README.md and runbooks/*.md agree with links.yml (name, jobs, run conditions, schedule, --external-warn)", () => {
+test("README.md and runbooks/*.md agree with links.yml (name, jobs, run conditions, schedule, external link warnings)", () => {
   assert.deepEqual(docProblems(yaml, { docs, checkLinks: readFileSync(CHECK_LINKS, "utf8") }), [], "fix the prose to match the workflow, or update both deliberately");
 });

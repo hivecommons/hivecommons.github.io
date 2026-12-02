@@ -361,9 +361,10 @@ red PR job against.
   evaluates true for both `push` and `pull_request`, and the ones they call
   weekly-only or manual-only must carry an `if:` on `schedule` / `workflow_dispatch`
   (which the workflow must declare); every weekday and `HH:MM UTC` must match the
-  `cron:` expression; and the `--external-warn` flag must be what the workflow passes
-  outside schedule/dispatch and what `scripts/check-links.sh` accepts. Each rule has a
-  fixture self-test. Zero dependencies.
+  `cron:` expression; the `--external-warn` flag must be what the workflow passes
+  outside schedule/dispatch and what `scripts/check-links.sh` accepts; and the prose must
+  scope external link warnings to pull requests and pushes. Each rule has a fixture
+  self-test. Zero dependencies.
 - `node --test scripts/automation-docs.test.mjs` — static gate keeping the prose about
   every workflow under `.github/workflows/` in step with it. Wherever this README or
   `runbooks/*.md` introduces a workflow as `**<name>** … (`.github/workflows/<file>`)`,
@@ -475,7 +476,8 @@ for a failing probe and [the rollback runbook](runbooks/release-rollback.md)
 for a bad deploy. This 6-hourly probe is a basic availability signal,
 not continuous uptime monitoring or a check after every deployment. The 6-hourly
 runs skip the heavier jobs; the full link check runs weekly. External link
-failures remain warnings in the separate `links` job.
+failures are warnings on pull requests and pushes; the weekly and manual runs
+fail on them.
 
 Traffic analytics and shortcut usage tracking are not configured. Adding them
 requires an operator to choose a backend/property and settle privacy and consent
