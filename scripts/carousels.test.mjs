@@ -132,7 +132,11 @@ class Element {
     return copy;
   }
   getBoundingClientRect() { return { ...this.rect }; }
-  scrollTo(opts) { this.scrollCalls.push({ ...opts }); this.scrollLeft = opts.left; }
+  scrollTo(opts) { this.scrollCalls.push({ ...opts });
+    // Like a browser, never scroll past scrollWidth - clientWidth (when sized).
+    const max = this.scrollWidth - this.clientWidth;
+    this.scrollLeft = Number.isNaN(max) ? opts.left : Math.min(opts.left, max);
+  }
 }
 
 function makeDocument() {
@@ -814,6 +818,32 @@ test("projects auto-advance: holds while the document is hidden and resumes on v
   t.doc.hidden = false;
   t.doc.dispatch("visibilitychange");
   assert.deepEqual(t.timers.intervals(), [PROJECT_ADVANCE_MS]);
+});
+
+test("projects max scroll: slides past the scroll cap stay current, and manual scrolling still syncs", () => {
+  const t = bootProjects();
+  const max = expectedSlideLeft(5);
+  t.track.clientWidth = 1000;
+  t.track.scrollWidth = max + t.track.clientWidth;
+  t.advance(PROJECT_SCROLL_SETTLE_MS);
+  for (let i = 1; i <= PROJECT_SLIDES; i++) {
+    t.next.dispatch("click");
+    t.advance(PROJECT_SCROLL_SETTLE_MS);
+    assertProjectSlide(t, i % PROJECT_SLIDES);
+  }
+  t.prev.dispatch("click");
+  t.advance(PROJECT_SCROLL_SETTLE_MS);
+  assertProjectSlide(t, PROJECT_SLIDES - 1, "prev from the first slide reaches the last");
+  t.observers[0].fire([{ target: t.slides[5], isIntersecting: true, intersectionRatio: 1 }]);
+  assertProjectSlide(t, PROJECT_SLIDES - 1, "observer does not override a visible slide at the cap");
+  t.track.scrollLeft = expectedSlideLeft(2);
+  t.track.dispatch("scroll");
+  t.advance(PROJECT_SCROLL_SYNC_MS);
+  assertProjectSlide(t, 2, "manual scroll away from the cap syncs");
+  t.track.scrollLeft = max;
+  t.track.dispatch("scroll");
+  t.advance(PROJECT_SCROLL_SYNC_MS);
+  assertProjectSlide(t, 5, "a current slide out of view at the cap is replaced");
 });
 
 test("projects next/prev buttons: move without focusing the card, wrap, and reset the timer", () => {
