@@ -8,6 +8,7 @@
 // as a failure). Paths under a `PROJECT_SITES` prefix of check-links.sh are
 // served on hivecommons.dev by a sibling Pages project repo: they have no
 // committed file, so the probe list may name them without resolving to one.
+// Every prefix must itself be probed, since nothing else watches those sites.
 // runbooks/availability-failure.md restates the probed paths for the on-call
 // reader; its intro must name exactly the paths the job probes, or the runbook
 // sends them looking at the wrong pages (#378 fixed that drift by hand).
@@ -122,6 +123,9 @@ export function probeListProblems(urls, { sitemap, root = ROOT, projectSites = [
     if (!urls.includes(loc)) problems.push(`canonical page ${loc} (listed in sitemap.xml) is not probed`);
   }
   if (!urls.includes(SITE_ORIGIN + "/404.html")) problems.push(`${SITE_ORIGIN}/404.html is not probed (the error page must serve HTTP 200)`);
+  for (const prefix of projectSites) {
+    if (!urls.includes(SITE_ORIGIN + prefix)) problems.push(`project site ${SITE_ORIGIN}${prefix} (a PROJECT_SITES prefix) is not probed`);
+  }
   if (redirects === 0) problems.push("no redirect shortcut page is probed");
   return problems;
 }
@@ -290,6 +294,12 @@ test("fixture: project-site probes accept parsed single-quoted and double-quoted
   assert.deepEqual(probeListProblems(probed, { sitemap: FIXTURE_SITEMAP, projectSites }), []);
 });
 
+test("fixture: every PROJECT_SITES prefix must be probed", () => {
+  const projectSites = ["/software-factory/", "/other-site/"];
+  const p = probeListProblems([...GOOD_LIST, `${SITE_ORIGIN}/software-factory/`, `${SITE_ORIGIN}/other-site/deep/`], { sitemap: FIXTURE_SITEMAP, projectSites });
+  assert.deepEqual(p, [`project site ${SITE_ORIGIN}/other-site/ (a PROJECT_SITES prefix) is not probed`]);
+});
+
 test("fixture: a directory URL without its trailing slash is reported", () => {
   const p = probeListProblems([...GOOD_LIST, `${SITE_ORIGIN}/code`], { sitemap: FIXTURE_SITEMAP });
   assert.ok(p.some((x) => x.includes("trailing slash")), p.join("\n"));
@@ -359,7 +369,7 @@ test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-
   for (const prefix of prefixes) assert.match(prefix, /^\/[^\s/]+(\/[^\s/]+)*\/$/, `${prefix} is not a /-delimited directory prefix`);
 });
 
-test("links.yml availability job probes every canonical page, 404.html and a redirect, each a committed page or a project-site path", () => {
+test("links.yml availability job probes every canonical page, project site, 404.html and a redirect, each a committed page or a project-site path", () => {
   const urls = probedUrls(readFileSync(WORKFLOW, "utf8"));
   const sitemap = sitemapLocs(readFileSync(join(ROOT, "sitemap.xml"), "utf8"));
   const projectSites = projectSitePrefixes(readFileSync(CHECKER, "utf8"));

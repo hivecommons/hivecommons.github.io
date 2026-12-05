@@ -274,7 +274,7 @@ red PR job against.
   answers `301` for `/docs`, which `curl` without `-L` reports as a failure) and resolves
   to a committed page or lies under a `PROJECT_SITES` prefix of `check-links.sh` (served by a
   sibling Pages repo, so probing it is the only way to see it); every canonical page in
-  `sitemap.xml` and `/404.html` is probed; at
+  `sitemap.xml`, `/404.html` and every `PROJECT_SITES` prefix is probed; at
   least one redirect shortcut is probed; no duplicates; and the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim), so the on-call reader is not sent to pages the job never
@@ -463,8 +463,8 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, a sample of the shortcut redirects,
-`/404.html` and the /software-factory/ project site (served from the sibling
-`hivecommons/software-factory` repo, so it has no file here) over HTTPS and fails unless every one returns HTTP 200 (the list is
+`/404.html` and the /software-factory/ and /benchmarks/ project sites (served from the sibling
+`hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 (the list is
 kept in step with the committed pages by `scripts/availability-probes.test.mjs`).
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
