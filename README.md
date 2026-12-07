@@ -80,6 +80,12 @@ red PR job against.
   required). The harnesses extract their block through `inlineScript()` from the same
   module, which tags the body with a `//# sourceURL=inline:<page>#<hook>` trailer so
   `coverage-floor.test.mjs` can attribute its coverage. Zero dependencies.
+- `node --test scripts/site-nav.test.mjs` — static gate keeping the site menus in step:
+  every committed non-redirect page that has a header (`nav.top-nav`) or footer
+  (`nav.foot-nav`) menu lists the same links, in the same order and with the same text,
+  as `index.html` (a home-page `#section` equals `/#section` elsewhere), so a link added
+  to one page and missed on another fails CI. Pages without a menu (`404.html`) are out
+  of scope. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/page-markup.test.mjs` — static markup gate over every committed
   non-redirect HTML page: `id`s are unique, every ARIA idref (`aria-controls`,
   `aria-labelledby`, `aria-describedby`, …) and `label for` resolves to an `id` on the
