@@ -34,8 +34,13 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
   "Run workflow" button) before concluding that the probe passed and the live site is up.
 - `curl -sI https://hivecommons.dev/` — confirm a `200` and that the response
   isn't GitHub's default Pages "there isn't a GitHub Pages site here" error.
-- `curl -sI https://hivecommons.dev/<redirect>` for each shortcut in
-  `make-redirects.sh`'s `MAP` to confirm each still meta-refreshes correctly.
+- `curl -s https://hivecommons.dev/<redirect>/ | grep -o '<meta http-equiv="refresh"[^>]*>'`
+  for each shortcut in `make-redirects.sh`'s `MAP`, and confirm the printed
+  `url=` matches that shortcut's `MAP` url. Keep the trailing slash: without it
+  GitHub Pages answers `301` even on a healthy site. Do not use `curl -I`: the
+  redirect is a meta refresh in the page body, which a HEAD request never shows.
+  For example, `/discord/` should print
+  `<meta http-equiv="refresh" content="0; url=https://discord.gg/kQbCKGySvp">`.
 - Compare the live `CNAME` file content against `hivecommons.dev` — a missing
   or altered `CNAME` drops the custom domain back to the default
   `*.github.io` host.
@@ -61,8 +66,9 @@ trigger the Link check workflow to validate the fix before it merges:
 
 ## After
 
-- Re-run the `curl` checks above against `https://hivecommons.dev/` and the
-  redirect paths to confirm the fix is live (Pages publishes are usually fast
+- Re-run the `curl` checks above against `https://hivecommons.dev/` and each
+  `https://hivecommons.dev/<redirect>/` (trailing slash, GET, comparing the
+  printed refresh `url=` with the `MAP`) to confirm the fix is live (Pages publishes are usually fast
   but not instant; allow a minute and retry).
 - Confirm `CNAME` still reads `hivecommons.dev` and the custom domain has not
   been disabled (Settings → Pages will show an enforcement/DNS warning if so).

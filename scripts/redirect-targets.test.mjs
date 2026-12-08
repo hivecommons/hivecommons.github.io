@@ -31,6 +31,11 @@
 //      Rule 1 keeps such entries out of the committed MAP, so without this
 //      the < > " branches of html_escape() would never execute under test
 //      (and indeed they were wrong on bash >= 5.2 until #149: see #147).
+//   5. runbooks/release-rollback.md checks each shortcut in a way that can see
+//      its target: every `curl` against https://hivecommons.dev/<shortcut>
+//      is a GET (no -I/--head: the refresh is in the body, which a HEAD never
+//      returns) on the trailing-slash URL (GitHub Pages answers the slash-less
+//      form with 301 even on a healthy site). See hivecommons.github.io#415.
 // Usage: node --test scripts/redirect-targets.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -448,6 +453,65 @@ test("make-redirects.sh: html_escape() carries '\"', '<' and '>' under bash >= 5
   }
 });
 
+// --- the rollback runbook's shortcut check ------------------------------------
+
+const RUNBOOK = join(ROOT, "runbooks", "release-rollback.md");
+
+// Every curl command in the markdown: inline code spans plus lines of fenced
+// blocks, each cut at the first pipe so a downstream grep's flags are ignored.
+export function curlCommands(markdown) {
+  const out = [];
+  const fenced = /^```[^\n]*\n([\s\S]*?)^```/gm;
+  for (const m of markdown.matchAll(fenced)) {
+    for (const line of m[1].split("\n")) if (/\bcurl\b/.test(line)) out.push(line.replace(/^\s*\$\s*/, ""));
+  }
+  for (const m of markdown.replace(fenced, "").matchAll(/`([^`\n]+)`/g)) {
+    if (/\bcurl\b/.test(m[1])) out.push(m[1]);
+  }
+  return out.map((c) => c.slice(c.search(/\bcurl\b/)).split("|")[0].trim());
+}
+
+// Problems with every curl that targets a shortcut path (a MAP key or the
+// "<redirect>" placeholder) on hivecommons.dev, plus the count of such checks.
+export function runbookShortcutCheckProblems(markdown, paths) {
+  const shortcuts = new Set([...paths, "<redirect>"]);
+  const problems = [];
+  let checks = 0;
+  for (const cmd of curlCommands(markdown)) {
+    const tokens = cmd.split(/\s+/);
+    const head = tokens.some((t) => t === "--head" || /^-[A-Za-z]*I[A-Za-z]*$/.test(t));
+    for (const m of cmd.matchAll(/https?:\/\/hivecommons\.dev\/([^\s'"`|)]+)/g)) {
+      const seg = m[1].split("/")[0];
+      if (!shortcuts.has(seg)) continue;
+      checks++;
+      if (head) problems.push(`\`${cmd}\` checks /${seg} with a HEAD request; the meta refresh is in the body, so GET it`);
+      if (!m[1].startsWith(`${seg}/`)) problems.push(`\`${cmd}\` checks /${seg} without the trailing slash; GitHub Pages answers 301 there`);
+    }
+  }
+  return { checks, problems };
+}
+
+test("fixture: a GET of the trailing-slash shortcut URL passes the runbook rule", () => {
+  const good = "- `curl -s https://hivecommons.dev/<redirect>/ | grep -o '<meta http-equiv=\"refresh\"[^>]*>'` per shortcut.\n" +
+    "```\n$ curl -s https://hivecommons.dev/discord/ | grep -io refresh\n```\n" +
+    "- `curl -sI https://hivecommons.dev/` for the landing page is fine.\n" +
+    "- `curl -sI https://hivecommons.dev/docs` is not a shortcut, so neither rule applies.\n";
+  assert.deepEqual(runbookShortcutCheckProblems(good, ["discord"]), { checks: 2, problems: [] });
+});
+
+test("fixture: a HEAD request or a slash-less shortcut URL fails the runbook rule (hivecommons.github.io#415)", () => {
+  const bad = "- `curl -sI https://hivecommons.dev/<redirect>` for each shortcut.\n" +
+    "- `curl --head https://hivecommons.dev/discord/`\n" +
+    "```\ncurl -s https://hivecommons.dev/meet\n```\n";
+  const { checks, problems } = runbookShortcutCheckProblems(bad, ["discord", "meet"]);
+  assert.equal(checks, 3);
+  assert.ok(problems.some((p) => p.includes("/<redirect> with a HEAD")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("/<redirect> without the trailing slash")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("/discord with a HEAD")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("/meet without the trailing slash")), problems.join("\n"));
+  assert.equal(problems.length, 4);
+});
+
 // --- live checks over the committed tree ------------------------------------
 
 const script = readFileSync(GENERATOR, "utf8");
@@ -475,3 +539,9 @@ for (const entry of entries) {
     assert.deepEqual(redirectPageProblems(readFileSync(file, "utf8"), entry), []);
   });
 }
+
+test("runbooks/release-rollback.md: shortcut checks GET the trailing-slash URL so they can see the refresh target", () => {
+  const { checks, problems } = runbookShortcutCheckProblems(readFileSync(RUNBOOK, "utf8"), entries.map((e) => e.path));
+  assert.ok(checks > 0, "the runbook no longer checks any shortcut redirect");
+  assert.deepEqual(problems, []);
+});
