@@ -7,6 +7,7 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const section = /<section\b[^>]*\bid="hive-in-practice"[^>]*>[\s\S]*?<\/section>/.exec(html)?.[0];
 const VIDEO_ID = "bUhCBYi4dys";
 const START_SECONDS = 369;
+const LIGHTNING_VIDEO_ID = "TidpxLvNwFU";
 
 function attribute(tag, name) {
   const value = new RegExp(`\\b${name}="([^"]*)"`).exec(tag);
@@ -24,11 +25,14 @@ test("Bluefin's talk follows the Hive overview and precedes the project family",
   assert.match(section, /Jorge Castro/);
   assert.match(section, /GitHub Universe 2026/);
   assert.match(section, /Published by GitHub/);
+  assert.match(section, /<p class="kicker">Talks &amp; demos<\/p>/);
+  assert.match(section, /Maintaining at agent speed/);
+  assert.match(section, /Andy Anderson &middot; KubeCon NA 2026, Salt Lake City &middot; 6 minutes/);
 });
 
 test("the privacy-enhanced player starts at the Hive discussion without autoplay", () => {
   const frames = [...section.matchAll(/<iframe\b[^>]*>/g)];
-  assert.equal(frames.length, 1);
+  assert.equal(frames.length, 2);
   const frame = frames[0][0];
   const url = new URL(attribute(frame, "src"));
   assert.equal(url.origin, "https://www.youtube-nocookie.com");
@@ -42,6 +46,15 @@ test("the privacy-enhanced player starts at the Hive discussion without autoplay
   assert.equal(Number(attribute(frame, "width")) / Number(attribute(frame, "height")), 16 / 9);
   assert.match(frame, /\sallowfullscreen(?:\s|>)/);
   assert.match(html, /frame-src 'self' https:\/\/www\.youtube-nocookie\.com;/);
+  const lightning = frames[1][0];
+  const lightningUrl = new URL(attribute(lightning, "src"));
+  assert.equal(lightningUrl.origin, "https://www.youtube-nocookie.com");
+  assert.equal(lightningUrl.pathname, `/embed/${LIGHTNING_VIDEO_ID}`);
+  assert.equal(lightningUrl.searchParams.get("start"), null);
+  assert.equal(lightningUrl.searchParams.get("autoplay"), null);
+  assert.match(lightning, /title="Andy Anderson: Maintaining at Agent Speed with Hive Commons"/);
+  assert.equal(attribute(lightning, "loading"), "lazy");
+  assert.equal(attribute(lightning, "referrerpolicy"), "strict-origin-when-cross-origin");
 });
 
 test("the player is sandboxed to what the YouTube embed needs and cannot navigate the page", () => {
