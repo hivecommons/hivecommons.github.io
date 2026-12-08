@@ -494,7 +494,8 @@ export function runbookShortcutCheckProblems(markdown, paths) {
 test("fixture: a GET of the trailing-slash shortcut URL passes the runbook rule", () => {
   const good = "- `curl -s https://hivecommons.dev/<redirect>/ | grep -o '<meta http-equiv=\"refresh\"[^>]*>'` per shortcut.\n" +
     "```\n$ curl -s https://hivecommons.dev/discord/ | grep -io refresh\n```\n" +
-    "- `curl -sI https://hivecommons.dev/` for the landing page is fine.\n";
+    "- `curl -sI https://hivecommons.dev/` for the landing page is fine.\n" +
+    "- `curl -sI https://hivecommons.dev/docs` is not a shortcut, so neither rule applies.\n";
   assert.deepEqual(runbookShortcutCheckProblems(good, ["discord"]), { checks: 2, problems: [] });
 });
 
