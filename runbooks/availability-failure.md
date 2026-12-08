@@ -16,6 +16,12 @@ probe runs (about 12 hours) should be treated as an outage, not a blip.
 
 ## Triage
 
+A failed scheduled probe opens (or comments on) one open issue titled
+`availability: live-site probe failing`, via the workflow's `availability-alert` job,
+which runs only on scheduled runs. Start there: its body and comments link each
+failed run, so the number of comments shows how many probe intervals have failed.
+Manual re-runs do not add to it.
+
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status,
    and the final `N of M probed pages did not return HTTP 200` line tells one path from
    every path directly.
@@ -45,5 +51,7 @@ probe runs (about 12 hours) should be treated as an outage, not a blip.
 ## After
 
 - Re-run the `availability` job via manual dispatch and confirm it passes.
+- Close the `availability: live-site probe failing` issue with a short note on the cause,
+  so the next scheduled failure opens a fresh one.
 - If visitors were affected for more than one probe interval, record it with the
   [postmortem template](postmortem-template.md).

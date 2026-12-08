@@ -56,6 +56,32 @@ jobs:
             exit 1
           fi
 
+  availability-alert:
+    # A failed scheduled probe is otherwise only a red run, which GitHub emails to
+    # whoever last edited the cron; open one tracking issue so an outage is seen.
+    if: failure() && github.event_name == 'schedule'
+    needs: [availability]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the availability issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="availability: live-site probe failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "The scheduled availability probe failed: $RUN_URL. Follow runbooks/availability-failure.md."
+          fi
+
   links:
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
     runs-on: ubuntu-latest

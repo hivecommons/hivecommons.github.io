@@ -476,8 +476,9 @@ Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
 the checkout; they do not probe the production site.
 
-Review failed runs in Actions and configure GitHub Actions notifications for the
-workflow if you operate the site. See [the availability runbook](runbooks/availability-failure.md)
+When a scheduled probe fails, the workflow's `availability-alert` job opens one
+issue titled `availability: live-site probe failing`, or comments on it with the run
+URL if it is already open, so an outage is visible beyond a red run in Actions. See [the availability runbook](runbooks/availability-failure.md)
 for a failing probe and [the rollback runbook](runbooks/release-rollback.md)
 for a bad deploy. This 6-hourly probe is a basic availability signal,
 not continuous uptime monitoring or a check after every deployment. The 6-hourly
