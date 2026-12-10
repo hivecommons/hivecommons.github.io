@@ -166,8 +166,13 @@ test("fixture: a registered hook matched by no block or by two blocks is reporte
 
 // --- sitemap.xml <-> canonical top-level pages ------------------------------
 
+// Project sites published from their own repositories on this same origin
+// (org Pages project sites, served at https://hivecommons.dev/<repo>/). They
+// have no local directory here, so the sitemap gate lists them explicitly.
+const PROJECT_SITE_PATHS = ["/benchmarks/", "/software-factory/"];
+
 function canonicalTopLevelPaths() {
-  const paths = ["/"];
+  const paths = ["/", ...PROJECT_SITE_PATHS];
   for (const name of readdirSync(ROOT)) {
     const dir = join(ROOT, name);
     if (SKIP_DIRS.has(name) || !statSync(dir).isDirectory()) continue;
