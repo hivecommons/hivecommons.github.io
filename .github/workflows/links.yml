@@ -122,3 +122,30 @@ jobs:
           persist-credentials: false
       - name: Check redirects
         run: scripts/check-redirects.sh
+
+  weekly-alert:
+    # The weekly run is the only one where external link rot fails the build, and
+    # a red scheduled run is emailed only to whoever last edited the cron; open one
+    # tracking issue so the failure is seen, as availability-alert does for outages.
+    if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
+    needs: [links, test, redirects]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the weekly link-check issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="link check: weekly scheduled run failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page."
+          fi

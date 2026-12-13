@@ -484,7 +484,8 @@ for a bad deploy. This 6-hourly probe is a basic availability signal,
 not continuous uptime monitoring or a check after every deployment. The 6-hourly
 runs skip the heavier jobs; the full link check runs weekly. External link
 failures are warnings on pull requests and pushes; the weekly and manual runs
-fail on them.
+fail on them. When a weekly scheduled run fails, its `weekly-alert` job
+likewise opens or comments on one issue titled `link check: weekly scheduled run failing`.
 
 Traffic analytics and shortcut usage tracking are not configured. Adding them
 requires an operator to choose a backend/property and settle privacy and consent
