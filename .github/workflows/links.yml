@@ -123,6 +123,23 @@ jobs:
       - name: Check redirects
         run: scripts/check-redirects.sh
 
+  build:
+    # GitHub Pages runs Jekyll on every push to main. A failed build there is invisible
+    # (the last good build keeps serving), so build the site the same way here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.3"
+      - name: Install the github-pages gem
+        run: gem install github-pages --no-document
+      - name: Build the site with Jekyll
+        run: jekyll build --destination "$RUNNER_TEMP/_site"
+
   weekly-alert:
     # The weekly run is the only one where external link rot fails the build, and
     # a red scheduled run is emailed only to whoever last edited the cron; open one

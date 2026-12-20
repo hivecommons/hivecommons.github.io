@@ -3,7 +3,7 @@
 GitHub Pages publishes directly from the configured branch on every push to
 `main` — there is no staging environment or review gate between a merged commit
 and the live `hivecommons.dev` domain. Treat any push to `main` as an immediate
-production deploy. However, the **Link check** workflow (`.github/workflows/links.yml`) runs on pull requests and on push to `main`, with jobs `links`, `test`, and `redirects` that validate links, redirects, and page markup before any change reaches production. The workflow's separate `availability` job probes the live site on a 6-hour schedule and on manual dispatch, but not on PRs or pushes. The full link check also runs on Mondays at 09:17 UTC.
+production deploy. However, the **Link check** workflow (`.github/workflows/links.yml`) runs on pull requests and on push to `main`, with jobs `links`, `test`, `redirects`, and `build` that validate links, redirects, and page markup before any change reaches production. The workflow's separate `availability` job probes the live site on a 6-hour schedule and on manual dispatch, but not on PRs or pushes. The full link check also runs on Mondays at 09:17 UTC.
 
 ## Who is affected
 

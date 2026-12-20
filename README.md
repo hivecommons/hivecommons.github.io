@@ -26,11 +26,14 @@ entry has no committed page, or a committed page differs from what the script em
 
 ## Checks
 
-The **Link check** workflow (`.github/workflows/links.yml`) runs its `links`, `test` and
-`redirects` jobs on every pull request and on every push to `main`, so commits pushed
+The **Link check** workflow (`.github/workflows/links.yml`) runs its `links`, `test`, `redirects` and
+`build` jobs on every pull request and on every push to `main`, so commits pushed
 straight to `main` are checked too and `main` carries a same-named baseline to compare a
 red PR job against.
 
+- `build` job — installs the `github-pages` gem and runs `jekyll build` (the same build
+  GitHub Pages runs), so a build that Pages would reject fails the PR instead of silently
+  leaving the last good build serving. No local script; run `jekyll build` to reproduce.
 - `scripts/check-links.sh [--external-warn]` — resolves every internal link/anchor and
   probes external URLs (CI runs it with `--external-warn` on PRs and pushes; the weekly
   scheduled run and manual dispatch hard-fail on broken external links). Besides every
