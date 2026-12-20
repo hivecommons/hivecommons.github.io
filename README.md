@@ -26,10 +26,10 @@ entry has no committed page, or a committed page differs from what the script em
 
 ## Checks
 
-The **Link check** workflow (`.github/workflows/links.yml`) runs its `links`, `test`, `redirects` and
-`build` jobs on every pull request and on every push to `main`, so commits pushed
-straight to `main` are checked too and `main` carries a same-named baseline to compare a
-red PR job against.
+The **Link check** workflow (`.github/workflows/links.yml`) runs its `links`, `test`,
+`viewport`, `redirects` and `build` jobs on every pull request and on every push to
+`main`, so commits pushed straight to `main` are checked too and `main` carries a
+same-named baseline to compare a red PR job against.
 
 - `build` job — installs the `github-pages` gem and runs `jekyll build` (the same build
   GitHub Pages runs), so a build that Pages would reject fails the PR instead of silently
@@ -61,6 +61,21 @@ red PR job against.
   navigation, auto-rotate and every pause condition, hero height measurement (clones,
   resize debounce), and projects scroll-sync (debounced scroll, `scrollend`,
   IntersectionObserver). Zero dependencies.
+- `node scripts/viewport-layout.mjs` — the rendered-viewport layout gate, the only check
+  that loads a page in a real browser: headless Chromium (Playwright, the gate's single
+  dependency, installed pinned by the workflow's `viewport` job) renders `index.html` and
+  `stories/index.html` at 320px, 768px and 1280px and asserts the invariants the two
+  shipped layout regressions broke: no horizontal overflow (`documentElement.scrollWidth`
+  stays within the viewport — the #364 hero-title clip on narrow screens) and the projects
+  carousel reaching its last slide at the tablet and desktop widths where its track
+  scrolls (#408). Every other gate stays zero-dependency; locally this one needs
+  `npm install --no-save playwright` and `npx playwright install chromium` first.
+- `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
+  rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
+  the page × viewport matrix, handle cleanup on failure) against a fake driver, checks
+  the width matrix keeps the seeded regression widths and the carousel selectors still
+  exist in the markup, and pins the CLI's install hint when Playwright is absent.
+  Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"
@@ -451,7 +466,9 @@ red PR job against.
 ## Local preview and running the checks
 
 Prerequisites: Python 3 (any recent version) for previewing, and Node.js (the `node --test`
-runner) for the gates; no `npm install` is needed.
+runner) for the gates; no `npm install` is needed. The rendered-viewport layout gate is the
+one exception — it drives a real headless Chromium, so it needs Playwright, which CI's
+`viewport` job installs; run it locally only when changing page layout.
 
 ```sh
 python3 -m http.server 8000     # then open http://localhost:8000/
@@ -460,6 +477,7 @@ scripts/check-links.test.sh     # link-checker self-test (offline)
 scripts/check-redirects.test.sh # redirect-gate self-test (offline)
 scripts/check-redirects.sh      # redirect-page drift gate
 node scripts/update-csp-hashes.mjs  # after editing an inline <script>: refresh its CSP hash
+node scripts/viewport-layout.mjs    # rendered-viewport gate (needs Playwright; see Checks)
 ```
 
 Run these from the repository root before opening a PR. The previewed pages are served

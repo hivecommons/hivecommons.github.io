@@ -165,6 +165,10 @@ p { margin: 0; }
 @media (max-width: 36rem) {
   .factory-player { height: min(calc(100vw * 3 / 4), 85vh); min-height: 320px; }
 }
+/* The title is nowrap so it never clips on mid-size screens, but at its 1.65rem floor it is wider than a 320px viewport's content box and pushes the page sideways; let it wrap there. */
+@media (max-width: 26rem) {
+  .factory-title { white-space: normal; text-wrap: balance; }
+}
 
 .hero-carousel {
   --hero-h: 42rem;
@@ -649,6 +653,11 @@ h1 {
 .integration-list a:hover { border-color: var(--honey); color: var(--honey); }
 .integration-chip { flex: none; padding: .22rem .5rem; border-radius: 999px; background: color-mix(in srgb, var(--honey) 18%, transparent); color: var(--ink); font-weight: 700; font-size: .88rem; }
 .integration-list span:last-child { color: var(--ink-2); font-size: .82rem; text-align: right; }
+/* The chip is flex:none, so at 320px logo + chip + note cannot fit one row and the row pushes the page sideways; wrap the note onto its own line there. */
+@media (max-width: 26rem) {
+  .integration-list a { flex-wrap: wrap; }
+  .integration-list span:last-child { flex: 1 1 100%; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+}
 
 /* ---------- infrastructure thanks ---------- */
 .infra-thanks-card { display: grid; gap: 1.25rem; justify-items: center; text-align: center; }
