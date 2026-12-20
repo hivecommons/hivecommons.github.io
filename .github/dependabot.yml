@@ -7,3 +7,13 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+  # The root package.json exists only to pin the viewport gate's Playwright
+  # (#436): without this entry the pin is the one dependency in the tree no
+  # freshness mechanism can rotate.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]

@@ -192,7 +192,10 @@ jobs:
         with:
           node-version: "24"
       - name: Install Playwright (pinned; the gate's single dependency)
-        run: npm install --no-save --no-package-lock playwright@1.66.1
+        # npm ci installs exactly what package-lock.json pins; Dependabot's npm
+        # ecosystem (see .github/dependabot.yml) rotates that pin, which a
+        # version literal in this step could never be (#436).
+        run: npm ci
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Rendered-viewport layout gate

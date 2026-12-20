@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./html-pages.mjs";
-import { CAROUSEL, PAGES, STORY_DIALOG, VIEWPORTS, carouselProblems, dialogProblems, overflowProblems, runGate } from "./viewport-layout.mjs";
+import { CAROUSEL, PAGES, STORY_DIALOG, VIEWPORTS, carouselProblems, dialogProblems, overflowProblems, pinnedPlaywrightVersion, runGate } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -313,9 +313,37 @@ test("CLI without Playwright installed prints the install hint and fails", () =>
     const result = spawnSync(process.execPath, [copy], { encoding: "utf8" });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /playwright/);
-    assert.match(result.stderr, /npm install --no-save playwright/);
+    assert.match(result.stderr, /npm ci/);
     assert.match(result.stderr, /npx playwright install chromium/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("pinnedPlaywrightVersion reads the pin from package.json text and tolerates a missing or malformed manifest", () => {
+  assert.equal(pinnedPlaywrightVersion('{"devDependencies":{"playwright":"1.66.1"}}'), "1.66.1");
+  assert.equal(pinnedPlaywrightVersion('{"devDependencies":{}}'), null);
+  assert.equal(pinnedPlaywrightVersion('{"dependencies":{"playwright":"1.0.0"}}'), null, "only a devDependencies pin counts");
+  assert.equal(pinnedPlaywrightVersion("not json"), null);
+});
+
+test("live tree: the Playwright pin is one version across package.json, package-lock.json and the CLI hint", () => {
+  // CI's `viewport` job runs `npm ci`, which installs exactly what
+  // package-lock.json pins; Dependabot rotates both. This is the drift guard
+  // the pin had no update path for (#436): one version, three places.
+  const manifest = readFileSync(join(ROOT, "package.json"), "utf8");
+  const pin = pinnedPlaywrightVersion(manifest);
+  assert.ok(/^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(pin ?? ""), `package.json must pin an exact playwright version (found ${JSON.stringify(pin)})`);
+  assert.equal(pinnedPlaywrightVersion(), pin, "the CLI hint reads the pin from the repository's own package.json");
+  const lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8"));
+  assert.equal(
+    lock.packages?.[""]?.devDependencies?.playwright,
+    pin,
+    "package-lock.json's root manifest drifts from package.json — npm ci installs the lockfile's pin",
+  );
+  assert.equal(
+    lock.packages?.["node_modules/playwright"]?.version,
+    pin,
+    "package-lock.json pins a different playwright than package.json — npm ci installs the lockfile's version",
+  );
 });

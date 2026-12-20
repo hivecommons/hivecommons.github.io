@@ -20,8 +20,9 @@
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
-// Playwright pinned and its Chromium; locally, run
-//   npm install --no-save playwright && npx playwright install chromium
+// Playwright pinned (package.json / package-lock.json, rotated by Dependabot's
+// npm ecosystem) and its Chromium; locally, run
+//   npm ci && npx playwright install chromium
 // first (see README.md, Local preview and running the checks).
 // Usage: node scripts/viewport-layout.mjs
 import { createServer } from "node:http";
@@ -30,6 +31,20 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// The Playwright version the tree pins, read from package.json so the CLI's
+// install hint cannot drift from the manifest Dependabot rotates (#436).
+// Returns null when the manifest is missing or unreadable rather than throwing:
+// the hint is printed exactly when the environment is already broken.
+export function pinnedPlaywrightVersion(packageJsonText) {
+  try {
+    const text = packageJsonText ?? readFileSync(join(ROOT, "package.json"), "utf8");
+    const pin = JSON.parse(text).devDependencies?.playwright;
+    return typeof pin === "string" ? pin : null;
+  } catch {
+    return null;
+  }
+}
 
 // The content pages the gate renders: the two pages the availability probe
 // watches on the live site. Every other committed page is a redirect shortcut
@@ -233,7 +248,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     playwright = await import("playwright");
   } catch {
     console.error("viewport-layout: the playwright package is not installed — this gate's single dependency.");
-    console.error("Install it without adding a package.json: npm install --no-save playwright@1.66.1");
+    const pin = pinnedPlaywrightVersion() ?? "the version package.json pins";
+    console.error(`Install it as CI does: npm ci (package.json pins playwright@${pin})`);
     console.error("Then install the browser it drives: npx playwright install chromium");
     process.exitCode = 1;
   }

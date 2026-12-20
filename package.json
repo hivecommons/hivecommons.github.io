@@ -1,0 +1,8 @@
+{
+  "name": "hivecommons.github.io",
+  "private": true,
+  "description": "Source of hivecommons.dev. The only dependency is the rendered-viewport layout gate's Playwright, pinned here and in package-lock.json so Dependabot can rotate it.",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

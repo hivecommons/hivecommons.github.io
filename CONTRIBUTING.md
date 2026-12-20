@@ -24,8 +24,9 @@ CI additionally renders the pages in headless Chromium (the `viewport` job runni
 `scripts/viewport-layout.mjs`, which catches viewport layout regressions the static gates
 cannot see, and drives the Share-your-story dialog's open → validate → prefilled-issue
 flow in a real browser). It is the one gate with a dependency, so run it locally only
-when changing page layout: `npm install --no-save playwright &&
-npx playwright install chromium`, then `node scripts/viewport-layout.mjs`.
+when changing page layout: `npm ci && npx playwright install chromium`, then
+`node scripts/viewport-layout.mjs` (the Playwright version is pinned in `package.json` /
+`package-lock.json` and rotated by Dependabot).
 
 The [pull request template](.github/pull_request_template.md) checklist covers this
 repository's own rules:

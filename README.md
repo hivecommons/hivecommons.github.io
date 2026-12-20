@@ -60,9 +60,11 @@ baseline to compare a red PR job against.
   IntersectionObserver). Zero dependencies.
 - `node scripts/viewport-layout.mjs` — the rendered-viewport layout gate, the only check
   that loads a page in a real browser: headless Chromium (Playwright, the gate's single
-  dependency, installed pinned by the workflow's `viewport` job) renders `index.html` and
-  `stories/index.html` at 320px, 768px and 1280px and asserts the invariants the two
-  shipped layout regressions broke: no horizontal overflow (`documentElement.scrollWidth`
+  dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
+  `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
+  `index.html` and `stories/index.html` at 320px, 768px and 1280px and asserts the
+  invariants the two shipped layout regressions broke: no horizontal overflow
+  (`documentElement.scrollWidth`
   stays within the viewport — the #364 hero-title clip on narrow screens) and the projects
   carousel reaching its last slide at the tablet and desktop widths where its track
   scrolls (#408). It also drives the Share-your-story dialog on `stories/index.html` at
@@ -71,13 +73,14 @@ baseline to compare a red PR job against.
   a filled form must produce the prefilled GitHub issue URL `story-dialog.test.mjs` pins
   (template, title prefix, field ids) — with `window.open` stubbed so the run stays
   hermetic. Every other gate stays zero-dependency; locally this one needs
-  `npm install --no-save playwright` and `npx playwright install chromium` first.
+  `npm ci` and `npx playwright install chromium` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the page × viewport matrix, handle cleanup on failure) against
   a fake driver, checks the width matrix keeps the seeded regression widths and the
   carousel and story-dialog selectors still exist in the markup, and pins the CLI's
-  install hint when Playwright is absent. Zero dependencies.
+  install hint when Playwright is absent, and holds the Playwright pin to one version
+  across `package.json`, `package-lock.json` and that hint. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"
@@ -430,7 +433,8 @@ baseline to compare a red PR job against.
   `workflow-hardening.test.mjs` requires: the file exists and is `version: 2`; every
   `updates:` entry names a `package-ecosystem` Dependabot knows, a `directory:` and a
   `schedule.interval` it accepts; every ecosystem the tree contains (workflows under
-  `.github/workflows/` → `github-actions`, a root `package.json` → `npm`, …) is covered by an
+  `.github/workflows/` → `github-actions`, the root `package.json` pinning the viewport
+  gate's Playwright → `npm`, …) is covered by an
   entry at `/`, no entry names an ecosystem the tree lacks, and no two entries cover the
   same ecosystem and directory. Without it a deleted or mistyped config leaves every pin
   valid but silently rotting — Scorecard's Dependency-Update-Tool check reads the same file
@@ -483,8 +487,9 @@ baseline to compare a red PR job against.
 Prerequisites: Python 3 (any recent version) for previewing, and Node.js 26 (the `node --test`
 runner; the `test` job pins that major with `actions/setup-node`) for the gates; no
 `npm install` is needed. The rendered-viewport layout gate is the one exception — it drives a
-real headless Chromium, so it needs Playwright, which CI's `viewport` job installs; run it
-locally only when changing page layout.
+real headless Chromium, so it needs Playwright: `npm ci` installs the pinned version (the
+tree's one dependency, rotated by Dependabot's npm ecosystem); run it locally only when
+changing page layout.
 
 ```sh
 python3 -m http.server 8000     # then open http://localhost:8000/
