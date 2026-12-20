@@ -12,7 +12,11 @@
 //   1. no horizontal overflow — documentElement.scrollWidth stays within the
 //      viewport (would have caught #364);
 //   2. the projects carousel reaches its last slide wherever its track scrolls
-//      (would have caught #408).
+//      (would have caught #408);
+//   3. the Share-your-story dialog on /stories/ opens at a real visible size,
+//      shows its validation state, and produces the prefilled issue URL the
+//      stub-DOM test pins (#435) — the dialog's script is otherwise exercised
+//      only against a stub DOM, and it already shipped one dead opener (#216).
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -58,6 +62,41 @@ export const CAROUSEL = {
   settleMs: 250,
 };
 
+// The Share-your-story dialog is asserted on the page that carries it, at every
+// width in the matrix: it is that page's main contributor-conversion path, and
+// its script is otherwise covered only against a stub DOM whose geometry the
+// test itself feeds in (scripts/story-dialog.test.mjs) — so a CSS change that
+// renders the opened dialog invisible, or a real-browser-only breakage of
+// showModal(), passes every other gate. The selectors are the ones the page
+// script queries; the self-test pins them to the markup. `values` are what the
+// browser step enters, and the URL assertions expect them back, so this gate
+// and story-dialog.test.mjs pin the same prefilled-issue contract.
+export const STORY_DIALOG = {
+  page: "stories/index.html",
+  viewportNames: ["mobile", "tablet", "desktop"],
+  open: "[data-story-open]",
+  dialog: "#story-dialog",
+  submit: "#story-form button[type='submit']",
+  invalid: "#story-name",
+  error: "#story-name-error",
+  fields: {
+    name: "#story-name",
+    project: "#story-project",
+    role: "#story-role",
+    story: "#story-text",
+  },
+  values: {
+    name: "Viewport Gate",
+    project: "Hive",
+    role: "first-time contributor",
+    story: "The relay picked a good-first-issue and the fix merged within the hour.",
+  },
+  validationMessage: "Name or handle is required.",
+  issueOrigin: "https://github.com/hivecommons/hive/issues/new",
+  template: "contributor-story.yml",
+  titlePrefix: "📖 contributor story: ",
+};
+
 // One problem per overflowing page/viewport combination, none when the document
 // fits. 1px is tolerated so rounding cannot fail the gate.
 export function overflowProblems(page, viewport, metrics) {
@@ -91,12 +130,83 @@ export function carouselProblems(page, viewport, reach) {
   return problems;
 }
 
+// One problem per way the Share-your-story flow can fail in a real browser.
+// `flow` is what the browser reports after clicking the opener, submitting the
+// empty form, then submitting a filled one with `window.open` stubbed:
+//   { missing, opened, box, invalidMarked, errorText, errorBox, issueUrl }
+export function dialogProblems(page, viewport, flow, dialog = STORY_DIALOG) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  const problems = [];
+  if (flow.missing?.length) {
+    problems.push(`${where}: the markup no longer carries ${flow.missing.join(", ")} — the dialog step cannot run`);
+    return problems;
+  }
+  if (!flow.opened) {
+    problems.push(`${where}: clicking ${dialog.open} does not open the story dialog — the Share-your-story flow is dead (the #216 dead-opener shape)`);
+    return problems;
+  }
+  if (flow.box.width <= 0 || flow.box.height <= 0) {
+    problems.push(`${where}: the open story dialog renders into a ${flow.box.width}x${flow.box.height}px box, so it is not visible at a real size — a CSS change no stub-DOM gate can see`);
+  }
+  if (!flow.invalidMarked) {
+    problems.push(`${where}: submitting the empty story form does not mark ${dialog.invalid} aria-invalid="true"`);
+  }
+  if (flow.errorText !== dialog.validationMessage) {
+    problems.push(`${where}: submitting the empty story form shows ${JSON.stringify(flow.errorText)}, not "${dialog.validationMessage}"`);
+  }
+  if (flow.errorBox.width <= 0 || flow.errorBox.height <= 0) {
+    problems.push(`${where}: the validation message renders into a ${flow.errorBox.width}x${flow.errorBox.height}px box, so the state the stub-DOM test pins is not visible`);
+  }
+  problems.push(...issueUrlProblems(where, flow.issueUrl, dialog));
+  return problems;
+}
+
+// The prefilled-issue URL contract story-dialog.test.mjs pins, asserted against
+// what the real browser handed to window.open: same origin and path, same
+// template, same title, same field values, no stray parameters (optional
+// fields must stay absent when blank).
+function issueUrlProblems(where, issueUrl, dialog) {
+  if (!issueUrl) {
+    return [`${where}: submitting a valid story opened no prefilled issue — window.open was not called`];
+  }
+  let url;
+  try {
+    url = new URL(issueUrl);
+  } catch {
+    return [`${where}: submitting a valid story opened ${JSON.stringify(issueUrl)}, which is not a URL`];
+  }
+  const problems = [];
+  if (url.origin + url.pathname !== dialog.issueOrigin) {
+    problems.push(`${where}: the prefilled issue opens ${url.origin + url.pathname}, not ${dialog.issueOrigin}`);
+  }
+  const params = url.searchParams;
+  if (params.get("template") !== dialog.template) {
+    problems.push(`${where}: the prefilled issue carries template=${JSON.stringify(params.get("template"))}, not "${dialog.template}"`);
+  }
+  const title = `${dialog.titlePrefix}${dialog.values.name} on ${dialog.values.project}`;
+  if (params.get("title") !== title) {
+    problems.push(`${where}: the prefilled issue title is ${JSON.stringify(params.get("title"))}, not "${title}"`);
+  }
+  for (const [field, expected] of Object.entries(dialog.values)) {
+    if (params.get(field) !== expected) {
+      problems.push(`${where}: the prefilled issue carries ${field}=${JSON.stringify(params.get(field))}, not ${JSON.stringify(expected)}`);
+    }
+  }
+  const keys = [...params.keys()].sort();
+  const expectedKeys = [...Object.keys(dialog.values), "template", "title"].sort();
+  if (JSON.stringify(keys) !== JSON.stringify(expectedKeys)) {
+    problems.push(`${where}: the prefilled issue parameters are ${JSON.stringify(keys)}, not exactly ${JSON.stringify(expectedKeys)} — optional fields must stay absent when blank`);
+  }
+  return problems;
+}
+
 // Renders every page at every viewport through `driver` and returns the list of
 // layout problems (empty when the layout is clean). `driver.openPage(page,
 // viewport)` resolves to a handle with `overflowMetrics()`, `carouselReach(
-// carousel)` and `close()`. scripts/viewport-layout.test.mjs drives a fake one;
-// the CLI block below drives a real Chromium through the same interface.
-export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL } = {}) {
+// carousel)`, `dialogFlow(storyDialog)` and `close()`. scripts/
+// viewport-layout.test.mjs drives a fake one; the CLI block below drives a real
+// Chromium through the same interface.
+export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG } = {}) {
   const problems = [];
   for (const page of pages) {
     for (const viewport of viewports) {
@@ -105,6 +215,9 @@ export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, ca
         problems.push(...overflowProblems(page, viewport, await handle.overflowMetrics()));
         if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
           problems.push(...carouselProblems(page, viewport, await handle.carouselReach(carousel)));
+        }
+        if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
+          problems.push(...dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog));
         }
       } finally {
         await handle.close();
@@ -209,6 +322,51 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             }, carousel);
             console.log(`${page} at ${viewport.width}px: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
             return reach;
+          },
+          async dialogFlow(dialog) {
+            const flow = await tab.evaluate(async (dlg) => {
+              const flow = { missing: [], opened: false, box: { width: 0, height: 0 }, invalidMarked: false, errorText: "", errorBox: { width: 0, height: 0 }, issueUrl: "" };
+              const selectors = [dlg.open, dlg.dialog, dlg.submit, dlg.invalid, dlg.error, ...Object.values(dlg.fields)];
+              flow.missing = selectors.filter((selector) => !document.querySelector(selector));
+              if (flow.missing.length) return flow;
+              const frame = () => new Promise((painted) => requestAnimationFrame(() => painted()));
+              // 1. The opener must open the dialog, and it must lay out at a real size.
+              document.querySelector(dlg.open).click();
+              await frame();
+              const modal = document.querySelector(dlg.dialog);
+              flow.opened = Boolean(modal.open);
+              if (flow.opened) {
+                const rect = modal.getBoundingClientRect();
+                flow.box = { width: Math.round(rect.width), height: Math.round(rect.height) };
+              }
+              // 2. The empty submit must show the pinned validation state, visibly.
+              document.querySelector(dlg.submit).click();
+              await frame();
+              flow.invalidMarked = document.querySelector(dlg.invalid).getAttribute("aria-invalid") === "true";
+              const error = document.querySelector(dlg.error);
+              flow.errorText = error.textContent;
+              const errorRect = error.getBoundingClientRect();
+              flow.errorBox = { width: Math.round(errorRect.width), height: Math.round(errorRect.height) };
+              // 3. A filled submit must open the prefilled issue URL. window.open
+              //    is stubbed so the run stays hermetic and the URL is captured
+              //    instead of navigated to.
+              for (const [field, selector] of Object.entries(dlg.fields)) {
+                const input = document.querySelector(selector);
+                input.value = dlg.values[field];
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+              const opened = [];
+              window.open = (url, target) => {
+                const stub = { url, target, opener: null, location: "" };
+                opened.push(stub);
+                return stub;
+              };
+              document.querySelector(dlg.submit).click();
+              flow.issueUrl = opened.length === 1 ? opened[0].location : "";
+              return flow;
+            }, dialog);
+            console.log(`${page} at ${viewport.width}px: story dialog ${flow.opened ? `open at ${flow.box.width}x${flow.box.height}px` : "did not open"}, validation ${flow.errorText === dialog.validationMessage ? "shown" : "not shown"}, prefilled issue ${flow.issueUrl ? "opened" : "not opened"}`);
+            return flow;
           },
           async close() {
             await context.close();

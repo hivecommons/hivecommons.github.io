@@ -1,9 +1,10 @@
 // Fixture tests for the rendered-viewport layout gate. The gate's decision
 // logic — which pages and widths to render, what counts as overflow, what
-// counts as the carousel reaching its last slides, what to report — is pure
-// and driven here against a fake driver; driving a real Chromium through the
-// same interface is CI's `viewport` job (see README.md, Checks). Zero
-// dependencies.
+// counts as the carousel reaching its last slides, what counts as the
+// Share-your-story dialog opening, validating and prefilling, what to report —
+// is pure and driven here against a fake driver; driving a real Chromium
+// through the same interface is CI's `viewport` job (see README.md, Checks).
+// Zero dependencies.
 // Usage: node --test scripts/viewport-layout.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,18 +13,46 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./html-pages.mjs";
-import { CAROUSEL, PAGES, VIEWPORTS, carouselProblems, overflowProblems, runGate } from "./viewport-layout.mjs";
+import { CAROUSEL, PAGES, STORY_DIALOG, VIEWPORTS, carouselProblems, dialogProblems, overflowProblems, runGate } from "./viewport-layout.mjs";
+
+// The prefilled issue URL a clean dialog flow reports, built from the same
+// contract config the gate asserts (template, title, field values).
+function prefilledIssueUrl(dialog = STORY_DIALOG) {
+  const params = new URLSearchParams();
+  params.set("template", dialog.template);
+  params.set("title", `${dialog.titlePrefix}${dialog.values.name} on ${dialog.values.project}`);
+  for (const [field, value] of Object.entries(dialog.values)) params.set(field, value);
+  return `${dialog.issueOrigin}?${params.toString()}`;
+}
+
+// A clean dialog flow: every selector present, dialog open at a real size,
+// validation state shown, prefilled issue opened.
+function cleanDialogFlow(over = {}) {
+  return {
+    missing: [],
+    opened: true,
+    box: { width: 512, height: 480 },
+    invalidMarked: true,
+    errorText: STORY_DIALOG.validationMessage,
+    errorBox: { width: 180, height: 14 },
+    issueUrl: prefilledIssueUrl(),
+    ...over,
+  };
+}
 
 // A driver whose scripted combinations (keyed "page@viewportName") report the
 // given geometry; unscripted combinations are clean. It records what it opened,
-// which combinations were asked for carousel reach, and which handles closed.
+// which combinations were asked for carousel reach and the story dialog flow,
+// and which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const carouselAsked = [];
+  const dialogAsked = [];
   const closed = [];
   return {
     opened,
     carouselAsked,
+    dialogAsked,
     closed,
     async openPage(page, viewport) {
       const key = `${page}@${viewport.name}`;
@@ -44,6 +73,10 @@ function fakeDriver(scripted = {}) {
               maxScrollLeft: 2208,
             }
           );
+        },
+        async dialogFlow() {
+          dialogAsked.push(key);
+          return behaviour.dialog ?? cleanDialogFlow();
         },
         async close() {
           closed.push(key);
@@ -78,6 +111,67 @@ test("carouselProblems: a track that cannot reach its last slides is the #408 sh
   assert.equal(carouselProblems("index.html", viewport, { ...clean, current: 6, scrollLeft: 1920 }).length, 2);
 });
 
+test("dialogProblems: a clean flow reports nothing", () => {
+  assert.deepEqual(dialogProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogFlow()), []);
+});
+
+test("dialogProblems: a dialog that never opens is the #216 dead-opener shape, and nothing downstream is asserted", () => {
+  const problems = dialogProblems(STORY_DIALOG.page, VIEWPORTS[1], cleanDialogFlow({ opened: false, issueUrl: "" }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /stories\/index\.html at a 768px viewport: clicking \[data-story-open\] does not open the story dialog/);
+  assert.match(problems[0], /#216/);
+});
+
+test("dialogProblems: an open dialog with no visible box is the CSS-invisible shape no stub-DOM gate can catch", () => {
+  const problems = dialogProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogFlow({ box: { width: 0, height: 0 } }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /renders into a 0x0px box, so it is not visible at a real size/);
+});
+
+test("dialogProblems: an unmarked, wrong-text or invisible validation state is reported", () => {
+  const viewport = VIEWPORTS[2];
+  const unmarked = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ invalidMarked: false }));
+  assert.equal(unmarked.length, 1);
+  assert.match(unmarked[0], /does not mark #story-name aria-invalid="true"/);
+  const wrongText = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ errorText: "" }));
+  assert.equal(wrongText.length, 1);
+  assert.match(wrongText[0], /shows "", not "Name or handle is required\."/);
+  const hidden = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ errorBox: { width: 0, height: 0 } }));
+  assert.equal(hidden.length, 1);
+  assert.match(hidden[0], /validation message renders into a 0x0px box, so the state the stub-DOM test pins is not visible/);
+});
+
+test("dialogProblems: the prefilled issue URL must carry the contract the stub-DOM test pins", () => {
+  const viewport = VIEWPORTS[0];
+  const none = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ issueUrl: "" }));
+  assert.equal(none.length, 1);
+  assert.match(none[0], /opened no prefilled issue — window\.open was not called/);
+  const notUrl = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ issueUrl: "contributor-story.yml" }));
+  assert.equal(notUrl.length, 1);
+  assert.match(notUrl[0], /"contributor-story\.yml", which is not a URL/);
+  const cases = [
+    [{ ...STORY_DIALOG, template: "bug.yml" }, /carries template="bug\.yml", not "contributor-story\.yml"/],
+    [{ ...STORY_DIALOG, issueOrigin: "https://github.com/hivecommons/site/issues/new" }, /opens https:\/\/github\.com\/hivecommons\/site\/issues\/new, not https:\/\/github\.com\/hivecommons\/hive\/issues\/new/],
+    [{ ...STORY_DIALOG, titlePrefix: "story: " }, /title is "story: Viewport Gate on Hive", not "📖 contributor story: Viewport Gate on Hive"/],
+    [{ ...STORY_DIALOG, values: { ...STORY_DIALOG.values, story: "A different story." } }, /carries story="A different story\.", not "The relay picked/],
+  ];
+  for (const [dialog, pattern] of cases) {
+    const problems = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ issueUrl: prefilledIssueUrl(dialog) }));
+    assert.equal(problems.length, 1, `expected exactly the ${pattern} problem, got:\n${problems.join("\n")}`);
+    assert.match(problems[0], pattern);
+  }
+  // A stray parameter (e.g. labels= for non-maintainers, #223) breaks the exact key set.
+  const stray = dialogProblems(STORY_DIALOG.page, viewport, cleanDialogFlow({ issueUrl: `${prefilledIssueUrl()}&labels=contributor-story` }));
+  assert.equal(stray.length, 1);
+  assert.match(stray[0], /parameters are \["labels","name","project","role","story","template","title"\], not exactly \["name","project","role","story","template","title"\]/);
+});
+
+test("dialogProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = dialogProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogFlow({ missing: ["#story-dialog", "[data-story-open]"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries #story-dialog, \[data-story-open\]/);
+});
+
 test("runGate: renders every page at every viewport, closes every handle and reports nothing when clean", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver), []);
@@ -89,6 +183,12 @@ test("runGate: the carousel is asserted only on its page, and only at the widths
   const driver = fakeDriver();
   await runGate(driver);
   assert.deepEqual(driver.carouselAsked, [`${CAROUSEL.page}@tablet`, `${CAROUSEL.page}@desktop`]);
+});
+
+test("runGate: the story dialog is driven only on its page, at every width in the matrix", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(driver.dialogAsked, VIEWPORTS.map((viewport) => `${STORY_DIALOG.page}@${viewport.name}`));
 });
 
 test("runGate: scripted regressions are reported per page and viewport, in matrix order", async () => {
@@ -103,17 +203,37 @@ test("runGate: scripted regressions are reported per page and viewport, in matri
   assert.match(problems[2], /^stories\/index\.html at a 320px viewport: the document is 400px wide/);
 });
 
+test("runGate: a scripted dialog regression is reported after that combination's overflow problems", async () => {
+  const driver = fakeDriver({
+    "stories/index.html@mobile": {
+      overflow: { scrollWidth: 400, clientWidth: 320 },
+      dialog: cleanDialogFlow({ opened: false }),
+    },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^stories\/index\.html at a 320px viewport: clicking \[data-story-open\]/);
+});
+
 test("runGate: the page, viewport and carousel matrices are configurable", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver, { pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
   assert.deepEqual(driver.opened, ["a.html@tiny"]);
   assert.deepEqual(driver.carouselAsked, [], "a page outside the carousel config is not asked for carousel reach");
+  assert.deepEqual(driver.dialogAsked, [], "a page outside the story dialog config is not asked for the dialog flow");
   const narrowed = fakeDriver();
   assert.deepEqual(
     await runGate(narrowed, { pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
     [],
   );
   assert.deepEqual(narrowed.carouselAsked, ["index.html@tablet"]);
+  const dialogOnly = fakeDriver();
+  assert.deepEqual(
+    await runGate(dialogOnly, { pages: ["stories/index.html"], viewports: [{ name: "mobile", width: 320 }], storyDialog: { ...STORY_DIALOG, viewportNames: ["mobile"] } }),
+    [],
+  );
+  assert.deepEqual(dialogOnly.dialogAsked, ["stories/index.html@mobile"]);
 });
 
 test("runGate: a page that cannot be measured fails the run, and its handle is still closed", async () => {
@@ -125,6 +245,9 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
           throw new Error("net::ERR_CONNECTION_REFUSED at 320px");
         },
         async carouselReach() {
+          throw new Error("not reached");
+        },
+        async dialogFlow() {
           throw new Error("not reached");
         },
         async close() {
@@ -147,6 +270,27 @@ test("live tree: the gate renders committed pages and queries the carousel selec
   }
   assert.ok(index.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
   assert.ok(PAGES.includes(CAROUSEL.page), "the carousel page must be one the gate renders");
+});
+
+test("live tree: the gate queries the story dialog selectors the stories page carries, and the contract matches the page script", () => {
+  const stories = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  // The ids and attribute names each selector needs present in the markup.
+  const tokens = (selector) => [...selector.matchAll(/#([\w-]+)|\[([^\]=]+)/g)].map((m) => m[1] ?? m[2]);
+  for (const selector of [STORY_DIALOG.open, STORY_DIALOG.dialog, STORY_DIALOG.submit, STORY_DIALOG.invalid, STORY_DIALOG.error, ...Object.values(STORY_DIALOG.fields)]) {
+    for (const token of tokens(selector)) {
+      assert.ok(stories.includes(token), `stories/index.html no longer carries ${token} (from ${selector})`);
+    }
+  }
+  assert.ok(PAGES.includes(STORY_DIALOG.page), "the story dialog page must be one the gate renders");
+  for (const name of STORY_DIALOG.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `STORY_DIALOG names viewport "${name}" but VIEWPORTS does not`);
+  }
+  // The pinned contract must stay the one the page script actually builds.
+  assert.ok(stories.includes(`"${STORY_DIALOG.template}"`), "the page script no longer prefills the contributor-story template");
+  assert.ok(stories.includes(`"${STORY_DIALOG.titlePrefix}"`), "the page script no longer builds the pinned title prefix");
+  assert.ok(stories.includes(`"${STORY_DIALOG.issueOrigin}"`), "the page script no longer opens the pinned issue origin");
+  assert.ok(stories.includes(`"${STORY_DIALOG.validationMessage}"`), "the page script no longer shows the pinned validation message");
+  assert.ok(stories.includes(`value="${STORY_DIALOG.values.role}"`), `the role value ${JSON.stringify(STORY_DIALOG.values.role)} is no longer an option the select carries`);
 });
 
 test("live tree: the width matrix keeps the widths the seeded regressions shipped on", () => {

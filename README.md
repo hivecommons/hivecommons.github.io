@@ -65,14 +65,19 @@ baseline to compare a red PR job against.
   shipped layout regressions broke: no horizontal overflow (`documentElement.scrollWidth`
   stays within the viewport — the #364 hero-title clip on narrow screens) and the projects
   carousel reaching its last slide at the tablet and desktop widths where its track
-  scrolls (#408). Every other gate stays zero-dependency; locally this one needs
+  scrolls (#408). It also drives the Share-your-story dialog on `stories/index.html` at
+  every width (#435): clicking `[data-story-open]` must open the `<dialog>` at a visible
+  non-zero size, submitting the empty form must show the validation state, and submitting
+  a filled form must produce the prefilled GitHub issue URL `story-dialog.test.mjs` pins
+  (template, title prefix, field ids) — with `window.open` stubbed so the run stays
+  hermetic. Every other gate stays zero-dependency; locally this one needs
   `npm install --no-save playwright` and `npx playwright install chromium` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
-  the page × viewport matrix, handle cleanup on failure) against a fake driver, checks
-  the width matrix keeps the seeded regression widths and the carousel selectors still
-  exist in the markup, and pins the CLI's install hint when Playwright is absent.
-  Zero dependencies.
+  the story-dialog flow, the page × viewport matrix, handle cleanup on failure) against
+  a fake driver, checks the width matrix keeps the seeded regression widths and the
+  carousel and story-dialog selectors still exist in the markup, and pins the CLI's
+  install hint when Playwright is absent. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"

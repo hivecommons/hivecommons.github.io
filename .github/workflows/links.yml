@@ -116,10 +116,12 @@ jobs:
     # The rendered-viewport layout gate (#431): the only job that loads the
     # committed pages in a real browser, asserting no horizontal overflow and
     # that the projects carousel reaches its last slides (the #364 and #408
-    # regression shapes). Kept in its own job because headless Chromium is a
-    # dependency no other gate has; it carries the same `if:` as `test` so it
-    # runs on every PR and push to `main` (and on the weekly run, not the
-    # 6-hourly availability-only runs).
+    # regression shapes), and that the Share-your-story dialog opens, shows
+    # its validation state and produces its prefilled issue URL (#435). Kept
+    # in its own job because headless Chromium is a dependency no other gate
+    # has; it carries the same `if:` as `test` so it runs on every PR and
+    # push to `main` (and on the weekly run, not the 6-hourly
+    # availability-only runs).
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
