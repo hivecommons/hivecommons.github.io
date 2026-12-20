@@ -24,9 +24,24 @@ const CLASSES = [
   { name: "script", match: (f) => f.startsWith("scripts/") },
 ];
 
+// Directory-scoped gates: they enumerate a directory (readdirSync) instead of
+// naming each file, so a literal-path search cannot see them.
+export const DIR_GATES = {
+  ".github/ISSUE_TEMPLATE/": "issue-forms.test.mjs",
+  ".github/workflows/": "workflow-hardening.test.mjs",
+};
+
+// Files covered because a page references them (e.g. an icon <link>), not
+// because a gate spells the path. Each names the gate that checks it.
+export const REFERENCE_COVERED = {
+  "apple-touch-icon.png": "page-images.test.mjs",
+};
+
 export function unregistered(files, gateTexts) {
   return files.filter((f) => {
     if (UNGATED_OK.has(f) || CLASSES.some((c) => c.match(f))) return false;
+    if (Object.keys(DIR_GATES).some((d) => f.startsWith(d))) return false;
+    if (Object.hasOwn(REFERENCE_COVERED, f)) return false;
     return !gateTexts.some((t) => t.includes(f));
   });
 }
@@ -48,4 +63,19 @@ test("artifact registry (report-only)", (t) => {
 test("fixtures: classifier", () => {
   assert.deepEqual(unregistered(["a.html", "assets/x.png", "scripts/y.mjs", "LICENSE"], []), []);
   assert.deepEqual(unregistered(["new.yml", "OWNERS"], ["... OWNERS ..."]), ["new.yml"]);
+});
+
+test("fixtures: directory-scoped gates and reference-covered files", () => {
+  assert.deepEqual(
+    unregistered([".github/ISSUE_TEMPLATE/config.yml", ".github/workflows/fossa.yml", "apple-touch-icon.png"], []),
+    [],
+  );
+  // A sibling directory and a look-alike name are not covered.
+  assert.deepEqual(
+    unregistered([".github/preview/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"], []),
+    [".github/preview/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"],
+  );
+  for (const gate of [...Object.values(DIR_GATES), ...Object.values(REFERENCE_COVERED)]) {
+    assert.ok(readFileSync(join(HERE, gate), "utf8").length > 0, `${gate} exists`);
+  }
 });
