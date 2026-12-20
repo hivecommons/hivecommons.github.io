@@ -447,7 +447,7 @@ red PR job against.
 
 ## Local preview and running the checks
 
-Prerequisites: Python 3 (any recent version) for previewing, and Node.js (the `node --test`
+Prerequisites: Python 3 (any recent version) for previewing, and Node.js 24 (the LTS CI pins with `actions/setup-node`; the `node --test`
 runner) for the gates; no `npm install` is needed.
 
 ```sh
