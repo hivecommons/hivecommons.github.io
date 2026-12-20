@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Advisory (report-only) registry gate: every tracked file should be covered
-// by a page/asset gate or named literally in a scripts/*.test.mjs or
-// scripts/check-*.sh. Unregistered files are printed as a warning and do NOT
-// fail the run yet; a follow-up will make this fail once the list is clean.
-// Add a file to UNGATED_OK to exempt it (a reviewed diff, not silence).
+// Registry gate: every tracked file must be covered by a page/asset gate or
+// named literally in a scripts/*.test.mjs or scripts/check-*.sh. Unregistered
+// files fail the run.
+// Add a file (or a directory, with a trailing slash) to UNGATED_OK to exempt
+// it (a reviewed diff, not silence).
 // Usage: node --test scripts/artifact-registry.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,7 +15,14 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 
-export const UNGATED_OK = new Set(["LICENSE", ".gitignore"]);
+export const UNGATED_OK = new Set([
+  "LICENSE",
+  ".gitignore",
+  // Screenshots attached to pull request descriptions; not served or linked.
+  ".github/preview/",
+  // Prose template for incident write-ups; no structure worth gating.
+  "runbooks/postmortem-template.md",
+]);
 
 // Literal path prefixes/extensions covered by an existing gate.
 const CLASSES = [
@@ -39,25 +46,21 @@ export const REFERENCE_COVERED = {
 
 export function unregistered(files, gateTexts) {
   return files.filter((f) => {
-    if (UNGATED_OK.has(f) || CLASSES.some((c) => c.match(f))) return false;
+    if (UNGATED_OK.has(f) || [...UNGATED_OK].some((e) => e.endsWith("/") && f.startsWith(e))) return false;
+    if (CLASSES.some((c) => c.match(f))) return false;
     if (Object.keys(DIR_GATES).some((d) => f.startsWith(d))) return false;
     if (Object.hasOwn(REFERENCE_COVERED, f)) return false;
     return !gateTexts.some((t) => t.includes(f));
   });
 }
 
-test("artifact registry (report-only)", (t) => {
+test("artifact registry", () => {
   const files = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
   const gateTexts = readdirSync(HERE)
     .filter((n) => /\.test\.mjs$/.test(n) || /^check-.*\.sh$/.test(n))
     .map((n) => readFileSync(join(HERE, n), "utf8"));
   const missing = unregistered(files, gateTexts);
-  if (missing.length) {
-    const msg = `unregistered artifacts (add a gate or an UNGATED_OK entry; see issue #245): ${missing.join(", ")}`;
-    console.warn(`WARNING: ${msg}`);
-    t.diagnostic(msg);
-  }
-  assert.ok(Array.isArray(missing));
+  assert.deepEqual(missing, [], "unregistered artifacts: add a gate or an UNGATED_OK entry");
 });
 
 test("fixtures: classifier", () => {
@@ -72,9 +75,11 @@ test("fixtures: directory-scoped gates and reference-covered files", () => {
   );
   // A sibling directory and a look-alike name are not covered.
   assert.deepEqual(
-    unregistered([".github/preview/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"], []),
-    [".github/preview/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"],
+    unregistered([".github/other/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"], []),
+    [".github/other/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"],
   );
+  // A directory UNGATED_OK entry exempts its files, not look-alike siblings.
+  assert.deepEqual(unregistered([".github/preview/a.png", ".github/preview-old/b.png"], []), [".github/preview-old/b.png"]);
   for (const gate of [...Object.values(DIR_GATES), ...Object.values(REFERENCE_COVERED)]) {
     assert.ok(readFileSync(join(HERE, gate), "utf8").length > 0, `${gate} exists`);
   }

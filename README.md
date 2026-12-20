@@ -439,11 +439,11 @@ red PR job against.
   guide, whose `v4`/`v5` branch rules are hive's): it must name `main` as the PR target and
   link the `good first issue` and `help wanted` labels, the Website problem form, Discord and
   the community meeting. Each rule has a fixture self-test. Zero dependencies.
-- `node --test scripts/artifact-registry.test.mjs` — advisory (report-only) registry
-  check: every tracked file should be covered by a page/asset/script class gate or named
-  literally in a `scripts/*.test.mjs` or `scripts/check-*.sh`; unregistered files are
-  printed as a warning and do not fail the run yet. Add a file to `UNGATED_OK` to exempt
-  it (a reviewed diff, not silence). Zero dependencies.
+- `node --test scripts/artifact-registry.test.mjs` — registry check: every tracked file
+  must be covered by a page/asset/script class gate or named literally in a
+  `scripts/*.test.mjs` or `scripts/check-*.sh`; unregistered files fail the run. Add a file
+  (or a directory, with a trailing slash) to `UNGATED_OK` to exempt it (a reviewed diff,
+  not silence). Zero dependencies.
 
 ## Local preview and running the checks
 
