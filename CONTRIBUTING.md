@@ -19,6 +19,12 @@ scripts/check-redirects.test.sh
 scripts/check-redirects.sh
 ```
 
+CI additionally renders the pages in headless Chromium (the `viewport` job running
+`scripts/viewport-layout.mjs`, which catches viewport layout regressions the static gates
+cannot see). It is the one gate with a dependency, so run it locally only when changing
+page layout: `npm install --no-save playwright && npx playwright install chromium`, then
+`node scripts/viewport-layout.mjs`.
+
 The [pull request template](.github/pull_request_template.md) checklist covers this
 repository's own rules:
 
