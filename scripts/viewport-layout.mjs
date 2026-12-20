@@ -180,8 +180,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             if (metrics.scrollWidth > metrics.clientWidth + 1) {
               // Name what sticks out so a failing run points at the element, not just the width.
               const offenders = await tab.evaluate((limit) => [...document.body.querySelectorAll("*")]
-                .map((el) => ({ el, right: Math.round(el.getBoundingClientRect().right) }))
-                .filter((o) => o.right > limit)
+                .map((el) => ({ el, right: Math.round(el.getBoundingClientRect().right), clipped: (() => { for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== "visible") return true; return false; })() }))
+                .filter((o) => o.right > limit && !o.clipped)
                 .slice(0, 8)
                 .map((o) => `${o.el.tagName.toLowerCase()}${o.el.id ? "#" + o.el.id : ""}${o.el.className && typeof o.el.className === "string" ? "." + o.el.className.trim().split(/\s+/).join(".") : ""} right=${o.right}px`),
               metrics.clientWidth);
