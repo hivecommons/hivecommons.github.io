@@ -72,7 +72,9 @@ export function pinnedPlaywrightVersion(packageJsonText) {
 // unknown path — the availability probe watches it on the live site too — so
 // a CSS edit there could ship a layout regression with every other gate
 // green. Every other committed page is a redirect shortcut or shares these
-// pages' stylesheet and nav.
+// pages' stylesheet and nav — an invariant viewport-layout.test.mjs enforces
+// against the tree (#459): every committed non-redirect page must be listed
+// here, so a new content page fails the fast suite until it joins this list.
 export const PAGES = ["index.html", "stories/index.html", "404.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px

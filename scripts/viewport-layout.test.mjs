@@ -15,9 +15,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
-import { ROOT } from "./html-pages.mjs";
+import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
 import { ACMM, CAROUSEL, ENGINES, HERO, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
@@ -70,6 +70,32 @@ function cleanHeroFlow(over = {}) {
     visible: [{ index: 0, width: 1280, height: 420 }],
     ...over,
   };
+}
+
+// The completeness rule the gate's PAGES list had no enforcement for (#459).
+// Every static gate iterates htmlFiles() and filters redirect shortcuts out
+// with isRedirectPage(), so a newly added content page is picked up by them
+// automatically — but PAGES was a hardcoded list nothing compared against the
+// tree, so a new self-styled content page passed every gate in CI without ever
+// being loaded in a browser: zero rendered-viewport coverage, silently, which
+// is exactly the regression class this gate exists to catch. One problem per
+// content page the gate does not render, and per redirect shortcut it renders
+// by mistake (the gate would load the shortcut's meta refresh, not the content
+// page it forwards to). All paths are root-relative with forward slashes, the
+// shape PAGES and the live-tree enumeration both use.
+function pageCoverageProblems(contentPages, redirectPages, pages) {
+  const problems = [];
+  for (const page of contentPages) {
+    if (!pages.includes(page)) {
+      problems.push(`${page} is a committed content page but is not in the gate's PAGES list — it would ship with zero browser-rendered coverage (the #459 shape)`);
+    }
+  }
+  for (const page of redirectPages) {
+    if (pages.includes(page)) {
+      problems.push(`${page} is a redirect shortcut but is in the gate's PAGES list — the gate would render the shortcut's meta refresh, never the content page it forwards to`);
+    }
+  }
+  return problems;
 }
 
 // A driver whose scripted combinations (keyed "engine:page@viewportName")
@@ -385,6 +411,35 @@ test("heroProblems: selectors the markup no longer carries are named", () => {
   assert.match(problems[0], /the markup no longer carries \[data-hero-carousel\]/);
 });
 
+test("pageCoverageProblems: a content page the gate does not render is the #459 shape — it would ship with zero browser-rendered coverage", () => {
+  assert.deepEqual(
+    pageCoverageProblems(["404.html", "index.html", "new-page.html", "stories/index.html"], ["discord/index.html"], ["index.html", "stories/index.html", "404.html"]),
+    ["new-page.html is a committed content page but is not in the gate's PAGES list — it would ship with zero browser-rendered coverage (the #459 shape)"],
+  );
+  // Every unrendered content page is its own problem, so a run names them all.
+  assert.deepEqual(
+    pageCoverageProblems(["a.html", "b.html", "index.html"], [], ["index.html"]),
+    [
+      "a.html is a committed content page but is not in the gate's PAGES list — it would ship with zero browser-rendered coverage (the #459 shape)",
+      "b.html is a committed content page but is not in the gate's PAGES list — it would ship with zero browser-rendered coverage (the #459 shape)",
+    ],
+  );
+});
+
+test("pageCoverageProblems: a redirect shortcut in the gate's list is reported, so the gate can never render a shortcut instead of its target", () => {
+  assert.deepEqual(
+    pageCoverageProblems(["index.html"], ["discord/index.html", "meet/index.html"], ["discord/index.html", "index.html"]),
+    ["discord/index.html is a redirect shortcut but is in the gate's PAGES list — the gate would render the shortcut's meta refresh, never the content page it forwards to"],
+  );
+});
+
+test("pageCoverageProblems: a list that is exactly the tree's content pages reports nothing", () => {
+  assert.deepEqual(
+    pageCoverageProblems(["404.html", "index.html", "stories/index.html"], ["discord/index.html", "meet/index.html"], ["index.html", "stories/index.html", "404.html"]),
+    [],
+  );
+});
+
 test("runGate: renders every page at every viewport in every engine, closes every handle and reports nothing when clean", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver), []);
@@ -614,6 +669,31 @@ test("live tree: the gate renders committed pages and queries the carousel selec
   }
   assert.ok(index.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
   assert.ok(PAGES.includes(CAROUSEL.page), "the carousel page must be one the gate renders");
+});
+
+test("live tree: every committed content page is in PAGES, and no redirect shortcut is", () => {
+  // The completeness direction the live-tree tests above lack (#459): they
+  // check PAGES→tree (every listed page is committed), never tree→PAGES. A new
+  // content page passed every static gate — each iterates htmlFiles() and
+  // filters redirects with isRedirectPage() — while never being loaded in a
+  // browser. Enumerate the tree the same way and force each content page into
+  // the gate's list.
+  const contentPages = [];
+  const redirectPages = [];
+  for (const page of htmlFiles()) {
+    const rel = relative(ROOT, page).split(sep).join("/");
+    (isRedirectPage(readFileSync(page, "utf8")) ? redirectPages : contentPages).push(rel);
+  }
+  // Guard the enumeration against passing vacuously: the tree must still have
+  // content pages to check and redirect shortcuts to filter out (html-pages
+  // .test.mjs pins both classes against the live tree).
+  assert.ok(contentPages.length >= PAGES.length, `htmlFiles() found only ${contentPages.length} content page(s) — the completeness rule would pass vacuously`);
+  assert.ok(redirectPages.length > 0, "htmlFiles() found no redirect pages — isRedirectPage() no longer matches the generator's output, so the completeness rule would pass vacuously");
+  assert.deepEqual(
+    pageCoverageProblems(contentPages, redirectPages, PAGES),
+    [],
+    "PAGES must list every committed content page and no redirect shortcut — a content page outside PAGES ships with zero browser-rendered coverage (#459)",
+  );
 });
 
 test("live tree: the gate queries the story dialog selectors the stories page carries, and the contract matches the page script", () => {
