@@ -92,7 +92,11 @@ local model of what Pages publishes.
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
   `index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
-  320px, 768px and 1280px and asserts the invariants the two shipped layout regressions
+  320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
+  `colorScheme` option, #470 — the site ships two palettes selected by the OS
+  color-scheme preference, and the gate used to render only the light one, so a
+  dark-palette-only rendering regression merged green), and asserts the invariants the
+  two shipped layout regressions
   broke: no horizontal overflow
   (`documentElement.scrollWidth`
   stays within the viewport — the #364 hero-title clip on narrow screens) and the projects
@@ -118,7 +122,11 @@ local model of what Pages publishes.
   part leaves every level's content invisible for JavaScript visitors while every
   static gate stays green. And it checks the hero carousel on `index.html` shows
   exactly one slide at a visible size after load (#451) — its activation logic is
-  otherwise stub-DOM tested only. Every other gate stays zero-dependency; locally this
+  otherwise stub-DOM tested only. On the pages that link `style.css` it also asserts
+  the emulated color scheme actually took effect (#470): `<body>`'s computed
+  `background-color` must equal the `--bg` token of that scheme's palette, so a
+  Playwright default change cannot silently collapse the matrix back to one scheme
+  and leave the dark palette unrendered again. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium webkit firefox` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
@@ -128,10 +136,13 @@ local model of what Pages publishes.
   runtime-error collectors — an uncaught page-script
   exception and a 404'd same-origin asset are reported while the harness's own aborted
   off-site requests and unservable project-site paths are not — the page × viewport ×
-  engine matrix, handle cleanup on failure) against a fake driver and a fake tab, checks the
+  engine × scheme matrix, handle cleanup on failure) against a fake driver and a fake tab, checks the
   width matrix keeps the seeded regression widths, that the engine list keeps more than
   one engine and matches the workflow's `npx playwright install` step exactly (so an
-  engine cannot be silently dropped, #453), that the runtime-error collector's
+  engine cannot be silently dropped, #453), that the scheme list keeps both palettes
+  and that each scheme's marker — body computing its own palette's `--bg` — is
+  asserted exactly on the rendered pages that link `style.css` (so a scheme cannot be
+  silently dropped, #470), that the runtime-error collector's
   ignored prefixes track `check-links.sh`'s project sites, and that the carousel,
   story-dialog, ACMM and hero selectors still exist in the markup, and pins the CLI's
   install hint when Playwright is absent, and holds the Playwright pin to one version

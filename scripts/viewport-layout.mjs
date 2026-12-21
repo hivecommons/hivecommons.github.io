@@ -8,7 +8,8 @@
 // (#364), and the projects carousel could not reach its last slides on desktop
 // and tablet widths (#408); both were caught on the live site after deploy.
 // This gate renders each page in the headless browser engines ENGINES lists
-// (Chromium, WebKit and Firefox, #453/#466) at a small width matrix and asserts the
+// (Chromium, WebKit and Firefox, #453/#466) at a small width matrix, in each
+// color scheme SCHEMES lists (dark and light, #470), and asserts the
 // invariants those regressions broke:
 //   1. no horizontal overflow — documentElement.scrollWidth stays within the
 //      viewport (would have caught #364);
@@ -35,7 +36,12 @@
 //   6. the hero carousel on / shows exactly one slide at a visible size after
 //      load (#451) — its activation logic is otherwise stub-DOM tested only,
 //      and a script or CSS break that leaves the hero stage empty passes every
-//      other gate.
+//      other gate;
+//   7. the emulated color scheme actually took effect — body's computed
+//      background-color equals the palette's --bg token for that scheme on
+//      the pages that link style.css (#470), so a Playwright default change
+//      cannot silently collapse the matrix back to one scheme and leave the
+//      dark palette — the site's default design — unrendered again.
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -87,6 +93,36 @@ export const VIEWPORTS = [
 
 // Viewport height only needs to be tall enough to lay the pages out.
 export const PAGE_HEIGHT = 800;
+
+// The color schemes the gate renders (#470). The site ships two palettes
+// selected by the operating system's color-scheme preference — the dark tokens
+// are the `:root` base in style.css and `@media (prefers-color-scheme: light)`
+// overrides them — and Playwright's `browser.newContext` defaults its
+// `colorScheme` option to 'light', so before this dimension the gate rendered
+// every combination in the light palette alone: a dark-palette-only rendering
+// regression (a fat-fingered dark `:root` token a real browser drops, a
+// visibility or layout fix hidden inside a scheme-scoped block) merged green
+// while the dark palette — what every dark-mode OS visitor sees — was never
+// rendered by any executed check. Each entry is the token Playwright's
+// `colorScheme` option takes; viewport-layout.test.mjs pins both entries and
+// the per-scheme marker that proves the emulation effective, so a scheme
+// cannot be silently dropped.
+export const SCHEMES = ["dark", "light"];
+
+// The scheme marker (#470): the pages whose <body> background the gate asserts
+// against the emulated scheme's palette. `pages` are the content pages that
+// link the site stylesheet, where `body { background: var(--bg) }` paints the
+// palette's base token — 404.html carries its own inline dark-only <style>
+// (page-404.test.mjs pins it as not a stylesheet-sharer), so it has no
+// scheme-dependent value to assert, though it is still rendered under both
+// schemes. `token` is the custom property the marker reads from each palette's
+// `:root` block in style.css; `body` is the element the browser's computed
+// style is read from.
+export const SCHEME_MARKER = {
+  pages: ["index.html", "stories/index.html"],
+  token: "--bg",
+  body: "body",
+};
 
 // The browser engines the gate renders through (#453, #466). Geometry, scrolling
 // and event-firing are exactly the class of behavior that differs per engine, and
@@ -227,6 +263,75 @@ export function overflowProblems(page, viewport, metrics) {
     ];
   }
   return [];
+}
+
+// The `--bg` value each emulated color scheme must paint on <body>, read from
+// the stylesheet text the marker pages link: the dark palette's token comes
+// from the top-level `:root` block, the light one from the `:root` inside
+// `@media (prefers-color-scheme: light)` — the same split style-contract
+// .test.mjs's contrast section reads. Returns the token text per scheme
+// (null when that scheme's block or token is missing, or the token is not a
+// plain #rgb/#rrggbb hex), so the marker step fails loudly instead of
+// comparing against a guess. Exported so viewport-layout.test.mjs can drive
+// it against fixture stylesheets and pin it against the live style.css.
+export function paletteBackgrounds(css, token = "--bg") {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const light = /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(clean);
+  const lightRange = light ? [light.index, light.index + light[0].length] : null;
+  let darkBlock = "";
+  for (const match of clean.matchAll(/(^|\})\s*:root\s*\{([^}]*)\}/g)) {
+    const at = match.index + match[0].indexOf(":root");
+    if (!lightRange || at < lightRange[0] || at > lightRange[1]) darkBlock += match[2] + ";";
+  }
+  // The token must start a declaration (preceded by start-of-block or a char
+  // that is neither word nor hyphen), so `--bg` cannot match inside a longer
+  // token like `--x-bg` or `--bg-2`.
+  const tokenValue = (block) => new RegExp(`(?:^|[^\\w-])${token}\\s*:\\s*(#[0-9a-f]{3}|#[0-9a-f]{6})\\s*(?=;|$)`, "i").exec(block)?.[1]?.toLowerCase() ?? null;
+  return { dark: tokenValue(darkBlock), light: light ? tokenValue(light[1]) : null };
+}
+
+// Normalizes a color the browser reports (`rgb(20, 17, 11)`, with or without
+// an alpha) or a hex token from the stylesheet (`#14110b`, `#abc`) to one
+// comparable `rgb(r, g, b)` string. Returns null for anything else, so an
+// unexpected format is reported rather than silently mismatched.
+function normalizedRgb(color) {
+  if (typeof color !== "string") return null;
+  const text = color.trim().toLowerCase();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(text);
+  if (hex) {
+    const digits = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join("") : hex[1];
+    return `rgb(${[0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16)).join(", ")})`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*(?:[\d.]+|%+))?\s*\)$/.exec(text);
+  if (rgb) return `rgb(${Number(rgb[1])}, ${Number(rgb[2])}, ${Number(rgb[3])})`;
+  return null;
+}
+
+// One problem per way the color-scheme emulation can fail to take effect
+// (#470). `marker` is what the browser run reports for the emulated scheme:
+//   { background, expected }
+// where `background` is body's computed background-color and `expected` the
+// palette token the stylesheet defines for that scheme (paletteBackgrounds
+// reads it). Passing `colorScheme` to newContext is not proof the emulation
+// worked: a Playwright default change would silently render every combination
+// in one scheme again, so the computed background is compared against the
+// emulated scheme's own token — the two palettes paint different values, and
+// only a genuinely emulated run matches.
+export function schemeProblems(page, viewport, scheme, marker) {
+  const where = `${page} at a ${viewport.width}px viewport in the ${scheme} color scheme`;
+  const problems = [];
+  const actual = normalizedRgb(marker?.background);
+  const expected = normalizedRgb(marker?.expected);
+  if (actual === null) {
+    problems.push(`${where}: body computes background-color ${JSON.stringify(marker?.background)}, which the marker step cannot read as a color`);
+  }
+  if (expected === null) {
+    problems.push(`${where}: the stylesheet's ${scheme} palette token is ${JSON.stringify(marker?.expected)}, not a plain hex color the marker step can compare`);
+  }
+  if (actual !== null && expected !== null && actual !== expected) {
+    problems.push(`${where}: body computes background-color ${marker.background}, not the ${scheme} palette's ${marker.expected} — the scheme emulation is not in effect (the #470 shape)`);
+  }
+  return problems;
 }
 
 // Attaches the browser runtime-error collectors to a Playwright page and
@@ -428,11 +533,12 @@ export function heroProblems(page, viewport, hero) {
   return [];
 }
 
-// Renders every page at every viewport in every engine through `driver` and
-// returns the list of layout problems (empty when the layout is clean).
-// `driver.openPage(page, viewport, engine)` resolves to a handle with
-// `overflowMetrics()`, `carouselReach(carousel)`, `dialogFlow(storyDialog)`,
-// `acmmTablist(acmm)`, `heroVisibility(hero)`, `runtimeErrors()` and `close()`.
+// Renders every page at every viewport in every engine and color scheme
+// through `driver` and returns the list of layout problems (empty when the
+// layout is clean). `driver.openPage(page, viewport, engine, scheme)` resolves
+// to a handle with `schemeMarker()`, `overflowMetrics()`,
+// `carouselReach(carousel)`, `dialogFlow(storyDialog)`, `acmmTablist(acmm)`,
+// `heroVisibility(hero)`, `runtimeErrors()` and `close()`.
 // scripts/ viewport-layout.test.mjs drives a fake one; the CLI block below
 // drives a real browser for each engine in ENGINES through the same interface.
 // Every problem is prefixed with the engine that reported it, so a failing run
@@ -440,34 +546,41 @@ export function heroProblems(page, viewport, hero) {
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
     for (const page of pages) {
       for (const viewport of viewports) {
-        const handle = await driver.openPage(page, viewport, engine);
-        const forEngine = (found) => found.map((problem) => `[${engine.name}] ${problem}`);
-        try {
-          problems.push(...forEngine(overflowProblems(page, viewport, await handle.overflowMetrics())));
-          if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
-            problems.push(...forEngine(carouselProblems(page, viewport, await handle.carouselReach(carousel))));
+        for (const scheme of schemes) {
+          const handle = await driver.openPage(page, viewport, engine, scheme);
+          const forEngine = (found) => found.map((problem) => `[${engine.name}] ${problem}`);
+          try {
+            // Read first: a broken scheme emulation invalidates every other
+            // measurement the combination reports, so it is named before them.
+            if (schemeMarker.pages.includes(page)) {
+              problems.push(...forEngine(schemeProblems(page, viewport, scheme, await handle.schemeMarker())));
+            }
+            problems.push(...forEngine(overflowProblems(page, viewport, await handle.overflowMetrics())));
+            if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(carouselProblems(page, viewport, await handle.carouselReach(carousel))));
+            }
+            if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog)));
+            }
+            if (page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(acmmProblems(page, viewport, await handle.acmmTablist(acmm), acmm)));
+            }
+            if (page === hero.page && hero.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(heroProblems(page, viewport, await handle.heroVisibility(hero))));
+            }
+            // Read last, so errors thrown by handlers the carousel, dialog, ACMM
+            // and hero steps fire are collected with the page's own load-time
+            // ones (#449).
+            problems.push(...forEngine(runtimeErrorProblems(page, viewport, await handle.runtimeErrors())));
+          } finally {
+            await handle.close();
           }
-          if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
-            problems.push(...forEngine(dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog)));
-          }
-          if (page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
-            problems.push(...forEngine(acmmProblems(page, viewport, await handle.acmmTablist(acmm), acmm)));
-          }
-          if (page === hero.page && hero.viewportNames.includes(viewport.name)) {
-            problems.push(...forEngine(heroProblems(page, viewport, await handle.heroVisibility(hero))));
-          }
-          // Read last, so errors thrown by handlers the carousel, dialog, ACMM
-          // and hero steps fire are collected with the page's own load-time
-          // ones (#449).
-          problems.push(...forEngine(runtimeErrorProblems(page, viewport, await handle.runtimeErrors())));
-        } finally {
-          await handle.close();
         }
       }
     }
@@ -519,14 +632,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // and an engine the install step left out fails here, loudly, instead of
     // the gate silently rendering fewer engines than ENGINES lists.
     const browsers = new Map();
+    // The palette token each emulated scheme must paint on body (#470), read
+    // once from the stylesheet the marker pages link. A missing or non-hex
+    // token yields null and the marker step reports it, so a stylesheet edit
+    // cannot leave the scheme assertion silently comparing nothing.
+    const palettes = paletteBackgrounds(readFileSync(join(ROOT, "style.css"), "utf8"), SCHEME_MARKER.token);
     const driver = {
-      async openPage(page, viewport, engine) {
+      async openPage(page, viewport, engine, scheme) {
         const browser = browsers.get(engine.name);
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: PAGE_HEIGHT },
           // Reduced motion makes the carousel scroll instantly (behavior
           // "auto") and turns its auto-advance off, so the run is deterministic.
           reducedMotion: "reduce",
+          // The emulated color scheme (#470): Playwright defaults this option
+          // to 'light', and the site's dark palette is what dark-mode OS
+          // visitors see, so every combination renders once per scheme.
+          colorScheme: scheme,
         });
         // The layout does not depend on third-party content (off-site avatars
         // carry width/height attributes); aborting those requests keeps the run
@@ -545,12 +667,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           async runtimeErrors() {
             return runtimeErrors();
           },
+          async schemeMarker() {
+            // The marker that proves the emulated scheme took effect (#470):
+            // body's computed background-color, which the palette's --bg token
+            // paints on the stylesheet pages, compared against that scheme's
+            // own token by schemeProblems — a run whose emulation silently
+            // snapped back to one scheme paints the other scheme's color and
+            // fails here.
+            const marker = await tab.evaluate((selector) => getComputedStyle(document.querySelector(selector)).backgroundColor, SCHEME_MARKER.body);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: body background ${marker}`);
+            return { background: marker, expected: palettes[scheme] };
+          },
           async overflowMetrics() {
             const metrics = await tab.evaluate(() => ({
               scrollWidth: document.documentElement.scrollWidth,
               clientWidth: document.documentElement.clientWidth,
             }));
-            console.log(`[${engine.name}] ${page} at ${viewport.width}px: document ${metrics.scrollWidth}px wide, viewport ${metrics.clientWidth}px`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: document ${metrics.scrollWidth}px wide, viewport ${metrics.clientWidth}px`);
             if (metrics.scrollWidth > metrics.clientWidth + 1) {
               // Name what sticks out so a failing run points at the element, not just the width.
               const offenders = await tab.evaluate((limit) => [...document.body.querySelectorAll("*")]
@@ -581,7 +714,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               reach.scrollLeft = track.scrollLeft;
               return reach;
             }, carousel);
-            console.log(`[${engine.name}] ${page} at ${viewport.width}px: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
             return reach;
           },
           async dialogFlow(dialog) {
@@ -626,7 +759,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               flow.issueUrl = opened.length === 1 ? opened[0].location : "";
               return flow;
             }, dialog);
-            console.log(`[${engine.name}] ${page} at ${viewport.width}px: story dialog ${flow.opened ? `open at ${flow.box.width}x${flow.box.height}px` : "did not open"}, validation ${flow.errorText === dialog.validationMessage ? "shown" : "not shown"}, prefilled issue ${flow.issueUrl ? "opened" : "not opened"}`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: story dialog ${flow.opened ? `open at ${flow.box.width}x${flow.box.height}px` : "did not open"}, validation ${flow.errorText === dialog.validationMessage ? "shown" : "not shown"}, prefilled issue ${flow.issueUrl ? "opened" : "not opened"}`);
             return flow;
           },
           async acmmTablist(acmm) {
@@ -679,7 +812,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               return flow;
             }, acmm);
             console.log(
-              `[${engine.name}] ${page} at ${viewport.width}px: ACMM level ${acmm.activateLevel} ${tablist.activated ? `activated at ${tablist.activeBox.width}x${tablist.activeBox.height}px, opacity ${tablist.activeOpacity}` : "did not activate"}`,
+              `[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: ACMM level ${acmm.activateLevel} ${tablist.activated ? `activated at ${tablist.activeBox.width}x${tablist.activeBox.height}px, opacity ${tablist.activeOpacity}` : "did not activate"}`,
             );
             return tablist;
           },
@@ -697,7 +830,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
                 .map((slide) => ({ index: slide.index, width: Math.round(slide.rect.width), height: Math.round(slide.rect.height) }));
               return flow;
             }, hero);
-            console.log(`[${engine.name}] ${page} at ${viewport.width}px: hero shows ${visibility.visible.length}/${visibility.slideCount} slide(s) at a visible size`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: hero shows ${visibility.visible.length}/${visibility.slideCount} slide(s) at a visible size`);
             return visibility;
           },
           async close() {
@@ -716,7 +849,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         console.error(`viewport-layout: ${problems.length} problem(s) — layout or browser runtime error`);
         process.exitCode = 1;
       } else {
-        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length} page/viewport/engine combination(s) rendered clean`);
+        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length * SCHEMES.length} page/viewport/engine/scheme combination(s) rendered clean`);
       }
     } catch (error) {
       console.error(`viewport-layout: ${error && error.message ? error.message : error}`);

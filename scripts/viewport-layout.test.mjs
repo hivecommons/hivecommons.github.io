@@ -1,5 +1,6 @@
 // Fixture tests for the rendered-viewport layout gate. The gate's decision
-// logic — which pages, widths and browser engines to render, what counts as
+// logic — which pages, widths, browser engines and color schemes to render,
+// what counts as the emulated scheme taking effect, what counts as
 // overflow, what counts as the carousel reaching its last slides, what counts
 // as the
 // Share-your-story dialog opening, validating and prefilling, what counts as
@@ -18,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -72,6 +73,15 @@ function cleanHeroFlow(over = {}) {
   };
 }
 
+// A clean scheme marker per emulated scheme: body computes exactly the
+// background-color that scheme's palette token paints. The values mirror the
+// live style.css palettes (dark #14110b, light #f6efe0) so a scripted
+// regression can flip one combination onto the other scheme's color.
+const CLEAN_SCHEME_MARKERS = {
+  dark: { background: "rgb(20, 17, 11)", expected: "#14110b" },
+  light: { background: "rgb(246, 239, 224)", expected: "#f6efe0" },
+};
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -98,13 +108,14 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
   return problems;
 }
 
-// A driver whose scripted combinations (keyed "engine:page@viewportName")
+// A driver whose scripted combinations (keyed "engine:page@viewportName:scheme")
 // report the given geometry; unscripted combinations are clean. It records
-// what it opened, which combinations were asked for carousel reach, the story
-// dialog flow, the ACMM tablist and the hero carousel, and which handles
-// closed.
+// what it opened, which combinations were asked for the scheme marker,
+// carousel reach, the story dialog flow, the ACMM tablist and the hero
+// carousel, and which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
+  const schemeAsked = [];
   const carouselAsked = [];
   const dialogAsked = [];
   const acmmAsked = [];
@@ -112,16 +123,21 @@ function fakeDriver(scripted = {}) {
   const closed = [];
   return {
     opened,
+    schemeAsked,
     carouselAsked,
     dialogAsked,
     acmmAsked,
     heroAsked,
     closed,
-    async openPage(page, viewport, engine) {
-      const key = `${engine.name}:${page}@${viewport.name}`;
+    async openPage(page, viewport, engine, scheme) {
+      const key = `${engine.name}:${page}@${viewport.name}:${scheme}`;
       opened.push(key);
       const behaviour = scripted[key] ?? {};
       return {
+        async schemeMarker() {
+          schemeAsked.push(key);
+          return behaviour.scheme ?? CLEAN_SCHEME_MARKERS[scheme];
+        },
         async overflowMetrics() {
           return behaviour.overflow ?? { scrollWidth: viewport.width, clientWidth: viewport.width };
         },
@@ -190,6 +206,57 @@ test("overflowProblems: a document wider than its viewport is the #364 shape; 1p
   const problems = overflowProblems("index.html", viewport, { scrollWidth: 348, clientWidth: 320 });
   assert.equal(problems.length, 1);
   assert.match(problems[0], /index\.html at a 320px viewport: the document is 348px wide but the viewport only 320px/);
+});
+
+test("schemeProblems: a body computing its scheme's own palette background reports nothing, in every format a browser or token uses", () => {
+  const viewport = VIEWPORTS[0];
+  for (const scheme of SCHEMES) {
+    assert.deepEqual(schemeProblems("index.html", viewport, scheme, CLEAN_SCHEME_MARKERS[scheme]), [], `${scheme} marker must be clean`);
+  }
+  // Hex shorthands and alpha-carrying rgba() normalize to the same color.
+  assert.deepEqual(schemeProblems("index.html", viewport, "dark", { background: "rgb(20,17,11)", expected: "#14110B" }), []);
+  assert.deepEqual(schemeProblems("index.html", viewport, "light", { background: "rgba(246, 239, 224, 1)", expected: "#f6efe0" }), []);
+  assert.deepEqual(schemeProblems("index.html", viewport, "dark", { background: "rgb(17, 17, 17)", expected: "#111" }), [], "a 3-digit hex token expands to its rgb() form");
+});
+
+test("schemeProblems: a body computing the other scheme's background is the #470 shape — the emulation is not in effect", () => {
+  const viewport = VIEWPORTS[2];
+  // What a run reports when Playwright's colorScheme default change snaps
+  // every context back to one palette: the dark combination paints the light
+  // background (and vice versa), so the marker names the mismatch.
+  const darkRun = schemeProblems("index.html", viewport, "dark", { background: CLEAN_SCHEME_MARKERS.light.background, expected: CLEAN_SCHEME_MARKERS.dark.expected });
+  assert.equal(darkRun.length, 1);
+  assert.match(darkRun[0], /index\.html at a 1280px viewport in the dark color scheme: body computes background-color rgb\(246, 239, 224\), not the dark palette's #14110b — the scheme emulation is not in effect \(the #470 shape\)/);
+  const lightRun = schemeProblems("index.html", viewport, "light", { background: CLEAN_SCHEME_MARKERS.dark.background, expected: CLEAN_SCHEME_MARKERS.light.expected });
+  assert.equal(lightRun.length, 1);
+  assert.match(lightRun[0], /in the light color scheme: body computes background-color rgb\(20, 17, 11\), not the light palette's #f6efe0/);
+});
+
+test("schemeProblems: a value the marker step cannot read as a color is reported, not silently mismatched", () => {
+  const viewport = VIEWPORTS[0];
+  const unreadableComputed = schemeProblems("index.html", viewport, "dark", { background: "oklch(0.14 0.02 80)", expected: "#14110b" });
+  assert.equal(unreadableComputed.length, 1);
+  assert.match(unreadableComputed[0], /body computes background-color "oklch\(0\.14 0\.02 80\)", which the marker step cannot read as a color/);
+  const unreadableToken = schemeProblems("index.html", viewport, "light", { background: "rgb(246, 239, 224)", expected: null });
+  assert.equal(unreadableToken.length, 1);
+  assert.match(unreadableToken[0], /the stylesheet's light palette token is null, not a plain hex color the marker step can compare/);
+  // A driver that reports no background at all (undefined, not a string) is
+  // the same unreadable-computed shape.
+  const missingBackground = schemeProblems("index.html", viewport, "dark", { expected: "#14110b" });
+  assert.equal(missingBackground.length, 1);
+  assert.match(missingBackground[0], /body computes background-color undefined, which the marker step cannot read as a color/);
+});
+
+test("paletteBackgrounds: reads each scheme's --bg from its own :root block, and misses are null rather than guesses", () => {
+  const css = "/* :root { --bg: #000000; } */\n:root { --bg: #14110b; --ink: #efe7d7; }\n@media (prefers-color-scheme: light) { :root { --bg: #f6efe0; } }\n@media (prefers-color-scheme: light) { .hero { background-image: radial-gradient(#ecdcb4 0%, transparent 62%); } }";
+  assert.deepEqual(paletteBackgrounds(css), { dark: "#14110b", light: "#f6efe0" });
+  // The second light block (a rule, not :root) must not be mistaken for the
+  // palette, and a comment must not be mistaken for a block.
+  assert.deepEqual(paletteBackgrounds(":root { --bg: #abc; }"), { dark: "#abc", light: null }, "a 3-digit hex token is read as-is");
+  assert.deepEqual(paletteBackgrounds(":root { --bg: #14110b; }"), { dark: "#14110b", light: null }, "no light block leaves the light palette null");
+  assert.deepEqual(paletteBackgrounds("@media (prefers-color-scheme: light) { :root { --bg: color-mix(in srgb, red, blue); } } :root { --bg: #14110b; }"), { dark: "#14110b", light: null }, "a non-hex token is null, not a guess");
+  assert.deepEqual(paletteBackgrounds("/* :root { --bg: #000000; } */"), { dark: null, light: null }, "a :root that exists only in a comment is null");
+  assert.deepEqual(paletteBackgrounds(":root { --bg: #14110b; }", "--ink"), { dark: null, light: null }, "the token is configurable");
 });
 
 test("runtimeErrorProblems: every collected browser runtime error is one problem naming the page, viewport and message", () => {
@@ -440,14 +507,23 @@ test("pageCoverageProblems: a list that is exactly the tree's content pages repo
   );
 });
 
-test("runGate: renders every page at every viewport in every engine, closes every handle and reports nothing when clean", async () => {
+test("runGate: renders every page at every viewport in every engine and color scheme, closes every handle and reports nothing when clean", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver), []);
   assert.deepEqual(
     driver.opened,
-    ENGINES.flatMap((engine) => PAGES.flatMap((page) => VIEWPORTS.map((viewport) => `${engine.name}:${page}@${viewport.name}`))),
+    ENGINES.flatMap((engine) => PAGES.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${page}@${viewport.name}:${scheme}`)))),
   );
   assert.deepEqual(driver.closed, driver.opened);
+});
+
+test("runGate: the scheme marker is asserted only on the pages that link the site stylesheet", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(
+    driver.schemeAsked,
+    ENGINES.flatMap((engine) => SCHEME_MARKER.pages.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${page}@${viewport.name}:${scheme}`)))),
+  );
 });
 
 test("runGate: the carousel is asserted only on its page, and only at the widths its track scrolls", async () => {
@@ -455,7 +531,7 @@ test("runGate: the carousel is asserted only on its page, and only at the widths
   await runGate(driver);
   assert.deepEqual(
     driver.carouselAsked,
-    ENGINES.flatMap((engine) => [`${engine.name}:${CAROUSEL.page}@tablet`, `${engine.name}:${CAROUSEL.page}@desktop`]),
+    ENGINES.flatMap((engine) => CAROUSEL.viewportNames.flatMap((name) => SCHEMES.map((scheme) => `${engine.name}:${CAROUSEL.page}@${name}:${scheme}`))),
   );
 });
 
@@ -464,15 +540,21 @@ test("runGate: the story dialog is driven only on its page, at every width in th
   await runGate(driver);
   assert.deepEqual(
     driver.dialogAsked,
-    ENGINES.flatMap((engine) => VIEWPORTS.map((viewport) => `${engine.name}:${STORY_DIALOG.page}@${viewport.name}`)),
+    ENGINES.flatMap((engine) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${STORY_DIALOG.page}@${viewport.name}:${scheme}`))),
   );
 });
 
 test("runGate: the ACMM tablist and hero carousel are driven only on their page, at the bracketing widths of the matrix", async () => {
   const driver = fakeDriver();
   await runGate(driver);
-  assert.deepEqual(driver.acmmAsked, ENGINES.flatMap((engine) => [`${engine.name}:index.html@mobile`, `${engine.name}:index.html@desktop`]));
-  assert.deepEqual(driver.heroAsked, ENGINES.flatMap((engine) => [`${engine.name}:index.html@mobile`, `${engine.name}:index.html@desktop`]));
+  assert.deepEqual(
+    driver.acmmAsked,
+    ENGINES.flatMap((engine) => ACMM.viewportNames.flatMap((name) => SCHEMES.map((scheme) => `${engine.name}:index.html@${name}:${scheme}`))),
+  );
+  assert.deepEqual(
+    driver.heroAsked,
+    ENGINES.flatMap((engine) => HERO.viewportNames.flatMap((name) => SCHEMES.map((scheme) => `${engine.name}:index.html@${name}:${scheme}`))),
+  );
   for (const name of ACMM.viewportNames) {
     assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `ACMM names viewport "${name}" but VIEWPORTS does not`);
   }
@@ -483,8 +565,8 @@ test("runGate: the ACMM tablist and hero carousel are driven only on their page,
 
 test("runGate: a scripted ACMM or hero regression is reported after that combination's overflow problems, in matrix order", async () => {
   const driver = fakeDriver({
-    "chromium:index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 }, acmm: cleanAcmmFlow({ activated: false }) },
-    "chromium:index.html@desktop": { hero: cleanHeroFlow({ visible: [] }) },
+    "chromium:index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 }, acmm: cleanAcmmFlow({ activated: false }) },
+    "chromium:index.html@desktop:dark": { hero: cleanHeroFlow({ visible: [] }) },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 3);
@@ -498,17 +580,29 @@ test("runGate: an engine-only regression is reported under its engine, and the c
   // problem must name the engine, or a failing run cannot say which browser
   // broke — and the other engine's clean render must not be reported.
   const driver = fakeDriver({
-    "webkit:index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+    "webkit:index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /^\[webkit\] index\.html at a 320px viewport: the document is 400px wide/);
 });
 
-test("runGate: scripted regressions are reported per page and viewport, in matrix order", async () => {
+test("runGate: a scheme-only regression is reported under its scheme, and the clean scheme's render reports nothing", async () => {
+  // The #470 shape: a break only one palette's rendering sees. The problem
+  // must name the scheme, or a failing run cannot say which palette broke —
+  // and the other scheme's clean render must not be reported.
   const driver = fakeDriver({
-    "chromium:stories/index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 } },
-    "chromium:index.html@desktop": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
+    "chromium:index.html@mobile:dark": { scheme: { background: CLEAN_SCHEME_MARKERS.light.background, expected: CLEAN_SCHEME_MARKERS.dark.expected } },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport in the dark color scheme: body computes background-color rgb\(246, 239, 224\), not the dark palette's #14110b — the scheme emulation is not in effect/);
+});
+
+test("runGate: scripted regressions are reported per page, viewport and scheme, in matrix order", async () => {
+  const driver = fakeDriver({
+    "chromium:stories/index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+    "chromium:index.html@desktop:dark": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 3);
@@ -519,7 +613,7 @@ test("runGate: scripted regressions are reported per page and viewport, in matri
 
 test("runGate: a scripted dialog regression is reported after that combination's overflow problems", async () => {
   const driver = fakeDriver({
-    "chromium:stories/index.html@mobile": {
+    "chromium:stories/index.html@mobile:dark": {
       overflow: { scrollWidth: 400, clientWidth: 320 },
       dialog: cleanDialogFlow({ opened: false }),
     },
@@ -532,7 +626,7 @@ test("runGate: a scripted dialog regression is reported after that combination's
 
 test("runGate: scripted browser runtime errors are reported after that combination's other problems", async () => {
   const driver = fakeDriver({
-    "chromium:stories/index.html@mobile": {
+    "chromium:stories/index.html@mobile:dark": {
       overflow: { scrollWidth: 400, clientWidth: 320 },
       runtimeErrors: ["uncaught exception: TypeError: story form submit handler is gone"],
     },
@@ -551,13 +645,16 @@ test("runGate: a synthetic page whose inline script throws and that references a
   // and the harness's own aborted off-site requests.
   const origin = "http://127.0.0.1:49152";
   const driver = {
-    async openPage(page, viewport) {
+    async openPage(page, viewport, engine, scheme) {
       const tab = fakeTab();
       const runtimeErrors = attachRuntimeErrorCollectors(tab, origin);
       tab.emit("pageerror", new Error("ReferenceError: initHero is not defined"));
       tab.emit("console", consoleMessage({ url: `${origin}/assets/fonts/missing.woff2`, text: "Failed to load resource: the server responded with a status of 404 (Not Found)" }));
       tab.emit("console", consoleMessage({ url: "https://github.com/someone.png?size=96", text: "Failed to load resource: net::ERR_FAILED" }));
       return {
+        async schemeMarker() {
+          return CLEAN_SCHEME_MARKERS[scheme];
+        },
         async overflowMetrics() {
           return { scrollWidth: viewport.width, clientWidth: viewport.width };
         },
@@ -580,7 +677,7 @@ test("runGate: a synthetic page whose inline script throws and that references a
       };
     },
   };
-  const problems = await runGate(driver, { engines: [ENGINES[0]], pages: ["synthetic.html"], viewports: [VIEWPORTS[0]] });
+  const problems = await runGate(driver, { engines: [ENGINES[0]], pages: ["synthetic.html"], viewports: [VIEWPORTS[0]], schemes: [SCHEMES[0]] });
   assert.equal(problems.length, 2);
   assert.match(problems[0], /^\[chromium\] synthetic\.html at a 320px viewport: browser runtime error — uncaught exception: ReferenceError: initHero is not defined$/);
   assert.match(
@@ -589,35 +686,39 @@ test("runGate: a synthetic page whose inline script throws and that references a
   );
 });
 
-test("runGate: the engine, page, viewport and carousel matrices are configurable", async () => {
+test("runGate: the engine, page, viewport, scheme and carousel matrices are configurable", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver, { engines: [ENGINES[0]], pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
-  assert.deepEqual(driver.opened, ["chromium:a.html@tiny"]);
+  assert.deepEqual(driver.opened, ["chromium:a.html@tiny:dark", "chromium:a.html@tiny:light"]);
   assert.deepEqual(driver.carouselAsked, [], "a page outside the carousel config is not asked for carousel reach");
   assert.deepEqual(driver.dialogAsked, [], "a page outside the story dialog config is not asked for the dialog flow");
   assert.deepEqual(driver.acmmAsked, [], "a page outside the ACMM config is not asked for the tablist flow");
   assert.deepEqual(driver.heroAsked, [], "a page outside the hero config is not asked for hero visibility");
+  assert.deepEqual(driver.schemeAsked, [], "a page outside the scheme marker config is not asked for the marker");
   const webkitOnly = fakeDriver();
   assert.deepEqual(await runGate(webkitOnly, { engines: [ENGINES[1]], pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
-  assert.deepEqual(webkitOnly.opened, ["webkit:a.html@tiny"], "a single-engine list renders that engine alone");
+  assert.deepEqual(webkitOnly.opened, ["webkit:a.html@tiny:dark", "webkit:a.html@tiny:light"], "a single-engine list renders that engine alone");
+  const darkOnly = fakeDriver();
+  assert.deepEqual(await runGate(darkOnly, { engines: [ENGINES[0]], pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }], schemes: ["dark"] }), []);
+  assert.deepEqual(darkOnly.opened, ["chromium:a.html@tiny:dark"], "a single-scheme list renders that scheme alone");
   const narrowed = fakeDriver();
   assert.deepEqual(
     await runGate(narrowed, { engines: [ENGINES[0]], pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
     [],
   );
-  assert.deepEqual(narrowed.carouselAsked, ["chromium:index.html@tablet"]);
+  assert.deepEqual(narrowed.carouselAsked, ["chromium:index.html@tablet:dark", "chromium:index.html@tablet:light"]);
   const dialogOnly = fakeDriver();
   assert.deepEqual(
     await runGate(dialogOnly, { engines: [ENGINES[0]], pages: ["stories/index.html"], viewports: [{ name: "mobile", width: 320 }], storyDialog: { ...STORY_DIALOG, viewportNames: ["mobile"] } }),
     [],
   );
-  assert.deepEqual(dialogOnly.dialogAsked, ["chromium:stories/index.html@mobile"]);
+  assert.deepEqual(dialogOnly.dialogAsked, ["chromium:stories/index.html@mobile:dark", "chromium:stories/index.html@mobile:light"]);
   const acmmOnly = fakeDriver();
   assert.deepEqual(
     await runGate(acmmOnly, { engines: [ENGINES[0]], pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], acmm: { ...ACMM, viewportNames: ["tablet"] }, hero: { ...HERO, viewportNames: [] } }),
     [],
   );
-  assert.deepEqual(acmmOnly.acmmAsked, ["chromium:index.html@tablet"]);
+  assert.deepEqual(acmmOnly.acmmAsked, ["chromium:index.html@tablet:dark", "chromium:index.html@tablet:light"]);
   assert.deepEqual(acmmOnly.heroAsked, [], "a hero config with no viewport names is never asked");
 });
 
@@ -626,6 +727,9 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
   const driver = {
     async openPage() {
       return {
+        async schemeMarker() {
+          throw new Error("net::ERR_CONNECTION_REFUSED at 320px");
+        },
         async overflowMetrics() {
           throw new Error("net::ERR_CONNECTION_REFUSED at 320px");
         },
@@ -786,6 +890,41 @@ test("live tree: the engine matrix keeps more than one engine, each one Playwrig
     assert.ok(typeof engine.install === "string" && engine.install.length > 0, `${engine.name} needs the token npx playwright install takes`);
   }
   assert.equal(names[0], "chromium", "chromium renders first, so problem order keeps its historical meaning");
+});
+
+test("live tree: the scheme matrix keeps both palettes, each one a token Playwright's colorScheme option takes", () => {
+  // The gate rendered only the light scheme before #470 (Playwright's
+  // newContext defaults colorScheme to 'light'), so a dark-palette-only
+  // rendering regression merged green; the list must never shrink back to one
+  // scheme.
+  assert.ok(SCHEMES.length >= 2, "a single-scheme list is the #470 regression — the gate rendered the light palette alone while the site ships two");
+  assert.ok(SCHEMES.includes("dark"), "dark must stay in the scheme list — it is the site's default palette and what dark-mode OS visitors see");
+  assert.ok(SCHEMES.includes("light"), "light must stay in the scheme list — the light palette is what light-mode OS visitors see");
+  assert.equal(new Set(SCHEMES).size, SCHEMES.length, "scheme names must be unique");
+  for (const scheme of SCHEMES) {
+    assert.ok(["dark", "light", "no-preference"].includes(scheme), `${JSON.stringify(scheme)} is not a token Playwright's colorScheme option takes — browser.newContext({ colorScheme: ${JSON.stringify(scheme)} }) would throw`);
+  }
+});
+
+test("live tree: the scheme marker pages are exactly the rendered pages that link the site stylesheet, and both palettes have a comparable --bg", () => {
+  // body's background is var(--bg) only on the pages that link style.css, so
+  // the marker scope must track the stylesheet link, not a stale list — and
+  // 404.html (own inline dark-only style, page-404.test.mjs pins it) must stay
+  // out of it.
+  const linkers = PAGES.filter((page) => readFileSync(join(ROOT, page), "utf8").includes('<link rel="stylesheet" href="/style.css">'));
+  assert.ok(linkers.length >= 2, `fewer than two rendered pages link /style.css — the marker scope would pass vacuously (found ${JSON.stringify(linkers)})`);
+  assert.deepEqual(
+    [...SCHEME_MARKER.pages].sort(),
+    [...linkers].sort(),
+    "SCHEME_MARKER.pages must be exactly the rendered pages that link /style.css — a page painting var(--bg) outside the scope ships unasserted, a page inside it without the link asserts a color it does not paint",
+  );
+  // Both palettes must yield a plain hex the marker can compare, and the two
+  // must differ, or the marker could pass while the emulation is broken.
+  const palettes = paletteBackgrounds(readFileSync(join(ROOT, "style.css"), "utf8"), SCHEME_MARKER.token);
+  for (const scheme of SCHEMES) {
+    assert.ok(typeof palettes[scheme] === "string" && /^#[0-9a-f]{6}$/.test(palettes[scheme]), `style.css's ${scheme} palette must define ${SCHEME_MARKER.token} as a plain #rrggbb hex (found ${JSON.stringify(palettes[scheme])})`);
+  }
+  assert.notEqual(palettes.dark, palettes.light, "the two palettes paint the same --bg — the scheme marker could not tell an emulated scheme from a broken one");
 });
 
 test("live tree: CI's viewport job installs exactly the engines the gate renders", () => {
