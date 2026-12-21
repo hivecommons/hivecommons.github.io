@@ -62,8 +62,8 @@ baseline to compare a red PR job against.
   that loads a page in a real browser: headless Chromium (Playwright, the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html` and `stories/index.html` at 320px, 768px and 1280px and asserts the
-  invariants the two shipped layout regressions broke: no horizontal overflow
+  `index.html`, `stories/index.html` and the self-styled `404.html` at 320px, 768px and
+  1280px and asserts the invariants the two shipped layout regressions broke: no horizontal overflow
   (`documentElement.scrollWidth`
   stays within the viewport — the #364 hero-title clip on narrow screens) and the projects
   carousel reaching its last slide at the tablet and desktop widths where its track

@@ -46,10 +46,15 @@ export function pinnedPlaywrightVersion(packageJsonText) {
   }
 }
 
-// The content pages the gate renders: the two pages the availability probe
-// watches on the live site. Every other committed page is a redirect shortcut
-// or shares these pages' stylesheet and nav.
-export const PAGES = ["index.html", "stories/index.html"];
+// The content pages the gate renders: the site's self-styled pages. index.html
+// and stories/index.html carry the site stylesheet and nav; 404.html carries
+// its own inline <style> (page-404.test.mjs pins it as neither a redirect
+// shortcut nor a stylesheet-sharer), and GitHub Pages serves it for every
+// unknown path — the availability probe watches it on the live site too — so
+// a CSS edit there could ship a layout regression with every other gate
+// green. Every other committed page is a redirect shortcut or shares these
+// pages' stylesheet and nav.
+export const PAGES = ["index.html", "stories/index.html", "404.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px
 // the tablet width #408 was reported at, 1280px a common desktop width.

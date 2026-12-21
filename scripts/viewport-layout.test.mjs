@@ -264,6 +264,11 @@ test("live tree: the gate renders committed pages and queries the carousel selec
   for (const page of PAGES) {
     assert.ok(existsSync(join(ROOT, page)), `${page} is not committed`);
   }
+  // 404.html is the site's third self-styled content page: it carries its own
+  // inline <style> (no stylesheet shared with the other two) and Pages serves
+  // it for every unknown path, so only this gate can see a layout regression
+  // there (#444).
+  assert.ok(PAGES.includes("404.html"), "404.html is the site's third self-styled content page — the gate must render it");
   const index = readFileSync(join(ROOT, "index.html"), "utf8");
   for (const selector of [CAROUSEL.root, CAROUSEL.track, CAROUSEL.slide, CAROUSEL.next]) {
     assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
