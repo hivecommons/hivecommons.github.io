@@ -187,6 +187,8 @@ jobs:
         run: scripts/check-links.test.sh
       - name: Self-test check-redirects
         run: scripts/check-redirects.test.sh
+      - name: Self-test check-build-output
+        run: scripts/check-build-output.test.sh
       - name: Self-test page scripts
         run: node --test scripts/*.test.mjs
 
@@ -218,11 +220,17 @@ jobs:
         # homepage must be published, and .well-known/security.txt must come
         # through — it is served only because _config.yml's include: lists the
         # dot-directory, so a config the build silently ignored fails here.
+        # check-build-output.sh then extends those two to the full published
+        # surface (#464): every content page, shortcut redirect, root text
+        # asset and assets/ file the committed tree publishes must come out of
+        # the build present and non-empty, so a build that silently drops a
+        # file fails here instead of shipping.
         run: |
           gem install github-pages --no-document
           jekyll build
           test -f _site/index.html
           test -f _site/.well-known/security.txt
+          scripts/check-build-output.sh _site
 
   viewport:
     # The rendered-viewport layout gate (#431): the only job that loads the

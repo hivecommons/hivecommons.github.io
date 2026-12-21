@@ -34,12 +34,17 @@ Jekyll build GitHub Pages performs at deploy time: it installs the `github-pages
 set (the same Jekyll and plugin versions Pages pins, so config and plugin behavior
 match production) and runs `jekyll build` with the repository's `_config.yml`, then
 asserts the homepage and the `include:`-listed `.well-known/security.txt` were
-actually published. A change that errors the build — invalid UTF-8 in a text file, a
-`_config.yml` construct the static gates' hand-written readers happen to accept, a
-Pages toolchain change on GitHub's side — therefore fails the check instead of the
-deployment, where GitHub keeps serving the last successful build with every check
-green (#428). It is CI-only validation: contributors still need no local build step,
-and the static gates remain the fast local model of what Pages publishes.
+actually published, and hands `_site/` to `scripts/check-build-output.sh`, which
+requires every artifact the site publishes — each content page, every
+`make-redirects.sh` shortcut page, the root text assets and every file under
+`assets/` — to have come out of the build present and non-empty (#464). A change
+that errors the build — invalid UTF-8 in a text file, a `_config.yml` construct the
+static gates' hand-written readers happen to accept, a Pages toolchain change on
+GitHub's side — or one the build silently complies with by dropping a file
+therefore fails the check instead of the deployment, where GitHub keeps serving the
+last successful build with every check green (#428). It is CI-only validation:
+contributors still need no local build step, and the static gates remain the fast
+local model of what Pages publishes.
 
 - `scripts/check-links.sh [--external-warn]` — resolves every internal link/anchor and
   probes external URLs (CI runs it with `--external-warn` on PRs and pushes; the weekly
@@ -410,6 +415,30 @@ and the static gates remain the fast local model of what Pages publishes.
   `_`/`.`/`#`/`~` segment that `include:` does not list; and no published file may open
   with a `---` front matter block (Jekyll would run Liquid over it). Each rule has a
   fixture self-test. Zero dependencies.
+- `scripts/check-build-output.sh [SITE_DIR]` — the real-build counterpart of
+  `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
+  directory its `jekyll build` just produced, requiring every artifact the site
+  publishes to be present and non-empty — the content pages (`index.html`,
+  `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
+  `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
+  `github-pages` gem change, or a config construct, that silently skips or excludes
+  a file — no build error, just a missing output — therefore fails the check instead
+  of surfacing only as a missing page on the live deployment up to 6 hours later
+  (#464). The content pages and root assets are pinned in the gate's
+  `ROOT_ARTIFACTS` list; the MAP pages and `assets/` files are derived from the
+  tree. `--list` prints the expected artifacts. Needs a built `_site/` (CI-only in
+  practice; there is no local build step).
+- `scripts/check-build-output.test.sh` — fixture-based self-test of the
+  build-output gate; runs offline against throwaway trees (a small `MAP`, an
+  `assets/` directory and a hand-seeded `_site/`), covering the passing shape, each
+  missing-artifact class, an artifact published empty, a missing build directory
+  and an unreadable `MAP`, `--list`, and cwd independence. Its live case pins the
+  gate's expected-artifact list to this repository's actual tree — every root
+  artifact exists, every committed top-level page and every root directory's
+  `index.html` is asserted, and the list size matches the root artifacts plus MAP
+  pages plus assets — so a new content page fails the self-test until it joins
+  `ROOT_ARTIFACTS`.
 - `node --test scripts/redirect-targets.test.mjs` — static gate over what a browser makes
   of each shortcut-redirect page. `make-redirects.sh` interpolates every `MAP` url and
   label into HTML through its `html_escape()`, so the gate parses the `MAP`, rejects any
@@ -582,6 +611,7 @@ node --test scripts/*.test.mjs  # every Node gate (what CI runs)
 scripts/check-links.test.sh     # link-checker self-test (offline)
 scripts/check-redirects.test.sh # redirect-gate self-test (offline)
 scripts/check-redirects.sh      # redirect-page drift gate
+scripts/check-build-output.test.sh # build-output-gate self-test (offline)
 node scripts/update-csp-hashes.mjs  # after editing an inline <script>: refresh its CSP hash
 node scripts/viewport-layout.mjs    # rendered-viewport gate (needs Playwright; see Checks)
 ```
