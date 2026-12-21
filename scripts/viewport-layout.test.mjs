@@ -677,7 +677,7 @@ test("runGate: a synthetic page whose inline script throws and that references a
       };
     },
   };
-  const problems = await runGate(driver, { engines: [ENGINES[0]], pages: ["synthetic.html"], viewports: [VIEWPORTS[0]] });
+  const problems = await runGate(driver, { engines: [ENGINES[0]], pages: ["synthetic.html"], viewports: [VIEWPORTS[0]], schemes: [SCHEMES[0]] });
   assert.equal(problems.length, 2);
   assert.match(problems[0], /^\[chromium\] synthetic\.html at a 320px viewport: browser runtime error — uncaught exception: ReferenceError: initHero is not defined$/);
   assert.match(
