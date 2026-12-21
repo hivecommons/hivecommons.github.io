@@ -182,6 +182,18 @@ extract_llms_txt_urls() {
     awk -v file="$file" 'NF { print file "\t" $0 }'
 }
 
+# Markdown prose (README, CONTRIBUTING, runbooks) links out too, and the weekly
+# rot check never read it. Only absolute http(s) URLs are taken: the host must
+# start alphanumerically (skips "https://`" and "https://..." prose), backticks end
+# a URL (inline code), and localhost is a local-preview example, not a link.
+extract_markdown_urls() {
+  local file="$1"
+  grep -oE 'https?://[A-Za-z0-9][^][:space:]<>"'"'"'`)]*' "$ROOT/$file" |
+    sed -E 's/[.,;:]+$//' |
+    grep -Ev '^https?://(localhost|127\.0\.0\.1)([:/]|$)' |
+    awk -v file="$file" 'NF { print file "\t" $0 }'
+}
+
 find "$ROOT" -name '*.html' -not -path "$WORK_DIR/*" -print | sort |
   while IFS= read -r file; do
     rel="${file#$ROOT/}"
@@ -190,6 +202,10 @@ find "$ROOT" -name '*.html' -not -path "$WORK_DIR/*" -print | sort |
 extract_redirect_targets >> "$WORK_DIR/links.tsv"
 extract_security_txt_uris >> "$WORK_DIR/links.tsv"
 extract_llms_txt_urls >> "$WORK_DIR/links.tsv"
+find "$ROOT" -name '*.md' -not -path "$WORK_DIR/*" -not -path "$ROOT/node_modules/*" -not -path "$ROOT/.git/*" -print | sort |
+  while IFS= read -r file; do
+    extract_markdown_urls "${file#$ROOT/}"
+  done >> "$WORK_DIR/links.tsv"
 
 sort -u "$WORK_DIR/links.tsv" > "$WORK_DIR/links.dedup.tsv"
 

@@ -292,6 +292,26 @@ run_checker "$root"
 expect_rc 0 "no llms.txt, no extra links"
 expect_out 'Checked 1 unique links\.' "only the page link is counted"
 
+echo "case: Markdown prose URLs are checked"
+root="$(new_site markdown-prose)"
+echo '<p>home</p>' > "$root/index.html"
+mkdir -p "$root/runbooks"
+cat > "$root/README.md" <<'MD'
+See [the doc](https://example.test/broken) and `https://example.test/soft404` too.
+Local preview: http://localhost:8000/ and a bare `https://` prefix.
+MD
+cat > "$root/runbooks/guide.md" <<'MD'
+Status: https://example.test/server-error.
+Fine: https://example.test/fine
+MD
+run_checker "$root"
+expect_rc 1 "rotten Markdown URLs fail the gate"
+expect_out 'ERROR external broken: README\.md -> https://example\.test/broken \(404' "Markdown link is probed, attributed to README.md"
+expect_out 'ERROR external soft-404: README\.md -> https://example\.test/soft404 \(200' "URL in inline code stops at the backtick"
+expect_out 'ERROR external broken: runbooks/guide\.md -> https://example\.test/server-error \(500' "nested Markdown is read, trailing period stripped"
+expect_no_out 'localhost' "localhost example is not probed"
+expect_out 'External failures: 3\.' "only the three rotten URLs count"
+
 echo "case: external failures — hard 404, 5xx, curl failure, soft-404"
 root="$(new_site external)"
 cat > "$root/index.html" <<'HTML'
