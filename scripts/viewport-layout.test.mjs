@@ -218,6 +218,24 @@ test("attachRuntimeErrorCollectors: an error-level message with no location URL 
   ]);
 });
 
+test("attachRuntimeErrorCollectors: WebKit's unknown-sandbox-flag message is ignored for that engine only, and only that message", () => {
+  const origin = "http://127.0.0.1:49152";
+  const webkit = ENGINES.find((engine) => engine.name === "webkit");
+  const chromium = ENGINES.find((engine) => engine.name === "chromium");
+  const sandbox = consoleMessage({ url: `${origin}/index.html`, text: "Error while parsing the 'sandbox' attribute: 'allow-presentation' is an invalid sandbox flag." });
+  const other = consoleMessage({ url: `${origin}/index.html`, text: "Error while parsing the 'sandbox' attribute: 'allow-bogus' is an invalid sandbox flag." });
+  const webkitTab = fakeTab();
+  const webkitErrors = attachRuntimeErrorCollectors(webkitTab, origin, PROJECT_SITE_PREFIXES, webkit.ignoredConsole);
+  webkitTab.emit("console", sandbox);
+  webkitTab.emit("console", other);
+  assert.equal(webkitErrors().length, 1);
+  assert.match(webkitErrors()[0], /allow-bogus/);
+  const chromiumTab = fakeTab();
+  const chromiumErrors = attachRuntimeErrorCollectors(chromiumTab, origin, PROJECT_SITE_PREFIXES, chromium.ignoredConsole);
+  chromiumTab.emit("console", sandbox);
+  assert.equal(chromiumErrors().length, 1);
+});
+
 test("carouselProblems: a track that cannot reach its last slides is the #408 shape; a non-scrolling track has nothing to reach", () => {
   const viewport = VIEWPORTS[2];
   const clean = { scrollable: true, slideCount: 9, current: 8, scrollLeft: 2208, maxScrollLeft: 2208 };

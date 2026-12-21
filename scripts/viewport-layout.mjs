@@ -97,9 +97,17 @@ export const PAGE_HEIGHT = 800;
 // engine with `playwright[name].launch()` — and `install` is the token
 // `npx playwright install` takes; the self-test pins this list against the
 // workflow's install step so an engine cannot be silently dropped.
+//
+// `ignoredConsole` lists console-error patterns an engine emits about markup
+// that is valid elsewhere — never about the page's behavior. WebKit's parser
+// does not know the `allow-presentation` sandbox flag the YouTube embeds carry
+// (Chromium and Firefox honor it, and featured-video.test.mjs pins it), so it
+// logs "'allow-presentation' is an invalid sandbox flag" on every load. The
+// pattern is scoped to that one message on that one engine so any other
+// console error from WebKit still fails the gate.
 export const ENGINES = [
-  { name: "chromium", install: "chromium" },
-  { name: "webkit", install: "webkit" },
+  { name: "chromium", install: "chromium", ignoredConsole: [] },
+  { name: "webkit", install: "webkit", ignoredConsole: [/Error while parsing the 'sandbox' attribute: 'allow-presentation' is an invalid sandbox flag/] },
 ];
 
 // Path prefixes hivecommons.dev serves from sibling GitHub Pages project
@@ -226,13 +234,14 @@ export function overflowProblems(page, viewport, metrics) {
 // the harness produces one, so it can only be the page's own.
 // Exported so viewport-layout.test.mjs can drive it with a fake tab the same
 // way runGate is driven with a fake driver.
-export function attachRuntimeErrorCollectors(tab, origin, prefixes = PROJECT_SITE_PREFIXES) {
+export function attachRuntimeErrorCollectors(tab, origin, prefixes = PROJECT_SITE_PREFIXES, ignoredConsole = []) {
   const errors = [];
   tab.on("pageerror", (error) => {
     errors.push(`uncaught exception: ${error && error.message ? error.message : error}`);
   });
   tab.on("console", (message) => {
     if (message.type() !== "error") return;
+    if (ignoredConsole.some((pattern) => pattern.test(message.text()))) return;
     const url = message.location()?.url ?? "";
     if (url) {
       if (!url.startsWith(origin)) return;
@@ -518,7 +527,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         // Attached before navigation (#449): a page script that throws at
         // parse time, or a subresource the local server answers 404, must
         // fail the run even though no measured metric or scripted flow moves.
-        const runtimeErrors = attachRuntimeErrorCollectors(tab, origin);
+        const runtimeErrors = attachRuntimeErrorCollectors(tab, origin, PROJECT_SITE_PREFIXES, engine.ignoredConsole);
         await tab.goto(`${origin}/${page}`, { waitUntil: "load" });
         await tab.evaluate(() => document.fonts.ready.then(() => true)); // fonts change text width
         return {
