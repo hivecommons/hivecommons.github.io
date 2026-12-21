@@ -2,10 +2,12 @@
 // logic — which pages and widths to render, what counts as overflow, what
 // counts as the carousel reaching its last slides, what counts as the
 // Share-your-story dialog opening, validating and prefilling, what counts as
-// a browser runtime error and which of those the hermetic harness itself
-// causes, what to report — is pure and driven here against a fake driver and
-// a fake tab; driving a real Chromium through the same interface is CI's
-// `viewport` job (see README.md, Checks).
+// the ACMM tablist revealing a level's detail panel, what counts as the hero
+// carousel showing exactly one slide, what counts as a browser runtime error
+// and which of those the hermetic harness itself causes, what to report — is
+// pure and driven here against a fake driver and a fake tab; driving a real
+// Chromium through the same interface is CI's `viewport` job (see README.md,
+// Checks).
 // Zero dependencies.
 // Usage: node --test scripts/viewport-layout.test.mjs
 import { test } from "node:test";
@@ -15,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./html-pages.mjs";
-import { CAROUSEL, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, HERO, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -42,19 +44,50 @@ function cleanDialogFlow(over = {}) {
   };
 }
 
+// A clean ACMM tablist flow: every selector present, the clicked level's tab
+// activated, its panel visible (non-zero box, computed opacity 1, clickable)
+// and the previously active panel hidden (opacity 0, not clickable).
+function cleanAcmmFlow(over = {}) {
+  return {
+    missing: [],
+    activated: true,
+    activeBox: { width: 720, height: 260 },
+    activeOpacity: 1,
+    activePointerEvents: "auto",
+    previousOpacity: 0,
+    previousPointerEvents: "none",
+    ...over,
+  };
+}
+
+// A clean hero carousel: every selector present, exactly one slide (the first)
+// laying out at a visible size after load.
+function cleanHeroFlow(over = {}) {
+  return {
+    missing: [],
+    slideCount: 4,
+    visible: [{ index: 0, width: 1280, height: 420 }],
+    ...over,
+  };
+}
+
 // A driver whose scripted combinations (keyed "page@viewportName") report the
 // given geometry; unscripted combinations are clean. It records what it opened,
-// which combinations were asked for carousel reach and the story dialog flow,
-// and which handles closed.
+// which combinations were asked for carousel reach, the story dialog flow, the
+// ACMM tablist and the hero carousel, and which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const carouselAsked = [];
   const dialogAsked = [];
+  const acmmAsked = [];
+  const heroAsked = [];
   const closed = [];
   return {
     opened,
     carouselAsked,
     dialogAsked,
+    acmmAsked,
+    heroAsked,
     closed,
     async openPage(page, viewport) {
       const key = `${page}@${viewport.name}`;
@@ -79,6 +112,14 @@ function fakeDriver(scripted = {}) {
         async dialogFlow() {
           dialogAsked.push(key);
           return behaviour.dialog ?? cleanDialogFlow();
+        },
+        async acmmTablist() {
+          acmmAsked.push(key);
+          return behaviour.acmm ?? cleanAcmmFlow();
+        },
+        async heroVisibility() {
+          heroAsked.push(key);
+          return behaviour.hero ?? cleanHeroFlow();
         },
         async runtimeErrors() {
           return behaviour.runtimeErrors ?? [];
@@ -252,6 +293,78 @@ test("dialogProblems: selectors the markup no longer carries are named, and noth
   assert.match(problems[0], /the markup no longer carries #story-dialog, \[data-story-open\]/);
 });
 
+test("acmmProblems: a clean activation reports nothing", () => {
+  assert.deepEqual(acmmProblems(ACMM.page, VIEWPORTS[0], cleanAcmmFlow()), []);
+  // A tolerance lets a slow opacity transition pass without excusing a break.
+  assert.deepEqual(acmmProblems(ACMM.page, VIEWPORTS[0], cleanAcmmFlow({ activeOpacity: 0.995, previousOpacity: 0.005 })), []);
+});
+
+test("acmmProblems: a tab click that never activates is the #216 dead-opener shape, and nothing downstream is asserted", () => {
+  const problems = acmmProblems(ACMM.page, VIEWPORTS[2], cleanAcmmFlow({ activated: false }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 1280px viewport: clicking level 4's tab does not activate its panel/);
+  assert.match(problems[0], /#216/);
+});
+
+test("acmmProblems: an activated panel with no visible box or no full opacity is the silent CSS-composition break no stub-DOM gate can catch", () => {
+  const viewport = VIEWPORTS[0];
+  const invisible = acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ activeBox: { width: 0, height: 0 } }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /the activated ACMM panel renders into a 0x0px box, so the level's detail content is not visible/);
+  assert.match(invisible[0], /#451/);
+  const transparent = acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ activeOpacity: 0 }));
+  assert.equal(transparent.length, 1);
+  assert.match(transparent[0], /computes opacity 0, not 1 — the \.js \.level-detail\.is-active reveal rule is broken or shadowed/);
+  // A display:none panel reports NaN opacity; the box already caught it, but
+  // the opacity verdict must not throw on the parsed float either.
+  assert.match(acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ activeOpacity: Number.NaN }))[0], /computes opacity NaN/);
+});
+
+test("acmmProblems: an active panel that cannot be clicked, or a previous panel that stays visible or clickable, is reported", () => {
+  const viewport = VIEWPORTS[2];
+  const dead = acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ activePointerEvents: "none" }));
+  assert.equal(dead.length, 1);
+  assert.match(dead[0], /computes pointer-events "none", not "auto" — its links cannot be clicked/);
+  const stillVisible = acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ previousOpacity: 1 }));
+  assert.equal(stillVisible.length, 1);
+  assert.match(stillVisible[0], /the previously active ACMM panel still computes opacity 1, not 0 — two detail panels are visible at once/);
+  const stillClickable = acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ previousPointerEvents: "auto" }));
+  assert.equal(stillClickable.length, 1);
+  assert.match(stillClickable[0], /the previously active ACMM panel still computes pointer-events "auto", not "none" — it swallows clicks meant for the active panel/);
+  // Every broken part of the contract is reported together.
+  assert.equal(acmmProblems(ACMM.page, viewport, cleanAcmmFlow({ previousOpacity: 1, previousPointerEvents: "auto" })).length, 2);
+});
+
+test("acmmProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = acmmProblems(ACMM.page, VIEWPORTS[0], cleanAcmmFlow({ missing: ["[data-acmm-panel]"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries \[data-acmm-panel\]/);
+});
+
+test("heroProblems: exactly one visible slide after load reports nothing", () => {
+  assert.deepEqual(heroProblems(HERO.page, VIEWPORTS[0], cleanHeroFlow()), []);
+});
+
+test("heroProblems: a hero that never activated shows no slide; a broken hidden/inert contract shows several", () => {
+  const viewport = VIEWPORTS[2];
+  const dead = heroProblems(HERO.page, viewport, cleanHeroFlow({ visible: [] }));
+  assert.equal(dead.length, 1);
+  assert.match(dead[0], /index\.html at a 1280px viewport: no hero slide lays out at a visible size after load \(4 slides, none visible\)/);
+  assert.match(dead[0], /#451/);
+  const stacked = heroProblems(HERO.page, viewport, cleanHeroFlow({ visible: [{ index: 0, width: 1280, height: 420 }, { index: 2, width: 1280, height: 420 }] }));
+  assert.equal(stacked.length, 1);
+  assert.match(stacked[0], /2 hero slides are visible at once \(slide numbers 1, 3\)/);
+  const boxed = heroProblems(HERO.page, viewport, cleanHeroFlow({ visible: [{ index: 0, width: 0, height: 0 }] }));
+  assert.equal(boxed.length, 1);
+  assert.match(boxed[0], /the current hero slide renders into a 0x0px box, so the hero is not visible at a real size/);
+});
+
+test("heroProblems: selectors the markup no longer carries are named", () => {
+  const problems = heroProblems(HERO.page, VIEWPORTS[0], cleanHeroFlow({ missing: ["[data-hero-carousel]"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries \[data-hero-carousel\]/);
+});
+
 test("runGate: renders every page at every viewport, closes every handle and reports nothing when clean", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver), []);
@@ -269,6 +382,31 @@ test("runGate: the story dialog is driven only on its page, at every width in th
   const driver = fakeDriver();
   await runGate(driver);
   assert.deepEqual(driver.dialogAsked, VIEWPORTS.map((viewport) => `${STORY_DIALOG.page}@${viewport.name}`));
+});
+
+test("runGate: the ACMM tablist and hero carousel are driven only on their page, at the bracketing widths of the matrix", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(driver.acmmAsked, ["index.html@mobile", "index.html@desktop"]);
+  assert.deepEqual(driver.heroAsked, ["index.html@mobile", "index.html@desktop"]);
+  for (const name of ACMM.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `ACMM names viewport "${name}" but VIEWPORTS does not`);
+  }
+  for (const name of HERO.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `HERO names viewport "${name}" but VIEWPORTS does not`);
+  }
+});
+
+test("runGate: a scripted ACMM or hero regression is reported after that combination's overflow problems, in matrix order", async () => {
+  const driver = fakeDriver({
+    "index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 }, acmm: cleanAcmmFlow({ activated: false }) },
+    "index.html@desktop": { hero: cleanHeroFlow({ visible: [] }) },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /^index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^index\.html at a 320px viewport: clicking level 4's tab does not activate its panel/);
+  assert.match(problems[2], /^index\.html at a 1280px viewport: no hero slide lays out at a visible size after load/);
 });
 
 test("runGate: scripted regressions are reported per page and viewport, in matrix order", async () => {
@@ -333,6 +471,12 @@ test("runGate: a synthetic page whose inline script throws and that references a
         async dialogFlow() {
           return cleanDialogFlow();
         },
+        async acmmTablist() {
+          return cleanAcmmFlow();
+        },
+        async heroVisibility() {
+          return cleanHeroFlow();
+        },
         async runtimeErrors() {
           return runtimeErrors();
         },
@@ -355,6 +499,8 @@ test("runGate: the page, viewport and carousel matrices are configurable", async
   assert.deepEqual(driver.opened, ["a.html@tiny"]);
   assert.deepEqual(driver.carouselAsked, [], "a page outside the carousel config is not asked for carousel reach");
   assert.deepEqual(driver.dialogAsked, [], "a page outside the story dialog config is not asked for the dialog flow");
+  assert.deepEqual(driver.acmmAsked, [], "a page outside the ACMM config is not asked for the tablist flow");
+  assert.deepEqual(driver.heroAsked, [], "a page outside the hero config is not asked for hero visibility");
   const narrowed = fakeDriver();
   assert.deepEqual(
     await runGate(narrowed, { pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
@@ -367,6 +513,13 @@ test("runGate: the page, viewport and carousel matrices are configurable", async
     [],
   );
   assert.deepEqual(dialogOnly.dialogAsked, ["stories/index.html@mobile"]);
+  const acmmOnly = fakeDriver();
+  assert.deepEqual(
+    await runGate(acmmOnly, { pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], acmm: { ...ACMM, viewportNames: ["tablet"] }, hero: { ...HERO, viewportNames: [] } }),
+    [],
+  );
+  assert.deepEqual(acmmOnly.acmmAsked, ["index.html@tablet"]);
+  assert.deepEqual(acmmOnly.heroAsked, [], "a hero config with no viewport names is never asked");
 });
 
 test("runGate: a page that cannot be measured fails the run, and its handle is still closed", async () => {
@@ -381,6 +534,12 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
           throw new Error("not reached");
         },
         async dialogFlow() {
+          throw new Error("not reached");
+        },
+        async acmmTablist() {
+          throw new Error("not reached");
+        },
+        async heroVisibility() {
           throw new Error("not reached");
         },
         async runtimeErrors() {
@@ -432,6 +591,37 @@ test("live tree: the gate queries the story dialog selectors the stories page ca
   assert.ok(stories.includes(`"${STORY_DIALOG.issueOrigin}"`), "the page script no longer opens the pinned issue origin");
   assert.ok(stories.includes(`"${STORY_DIALOG.validationMessage}"`), "the page script no longer shows the pinned validation message");
   assert.ok(stories.includes(`value="${STORY_DIALOG.values.role}"`), `the role value ${JSON.stringify(STORY_DIALOG.values.role)} is no longer an option the select carries`);
+});
+
+test("live tree: the gate queries the ACMM tablist selectors the markup carries, and the clicked level exists", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  for (const selector of [ACMM.root, ACMM.level, ACMM.tab, ACMM.panel]) {
+    assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
+  }
+  // Levels and panels are paired by query order, the same pairing the page
+  // script uses, so the clicked level must exist as both a tab and a panel.
+  assert.ok(index.includes(`id="acmm-tab-${ACMM.activateLevel}"`), `index.html no longer carries the level-${ACMM.activateLevel} tab`);
+  assert.ok(index.includes(`id="acmm-panel-${ACMM.activateLevel}"`), `index.html no longer carries the level-${ACMM.activateLevel} panel`);
+  // The tab the step clicks away from: the level the markup initially marks
+  // active. A different level must be clicked, or the activation path is not
+  // exercised.
+  assert.notEqual(ACMM.activateLevel, 1, "the step must click a non-default tab, not the markup's initial is-active level");
+  assert.ok(index.includes(`classList.toggle('${ACMM.activeClass}'`), "the ACMM script no longer toggles the active class");
+  assert.ok(PAGES.includes(ACMM.page), "the ACMM tablist page must be one the gate renders");
+  for (const name of ACMM.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `ACMM names viewport "${name}" but VIEWPORTS does not`);
+  }
+});
+
+test("live tree: the gate queries the hero carousel selectors the markup carries", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  for (const selector of [HERO.root, HERO.slide]) {
+    assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
+  }
+  assert.ok(PAGES.includes(HERO.page), "the hero carousel page must be one the gate renders");
+  for (const name of HERO.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `HERO names viewport "${name}" but VIEWPORTS does not`);
+  }
 });
 
 test("live tree: the prefixes the runtime-error collector ignores are exactly the project sites check-links.sh probes live", () => {

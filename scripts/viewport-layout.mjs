@@ -24,6 +24,17 @@
 //      check until #449; the pages' inline scripts are otherwise executed
 //      only against stub DOMs, which cannot catch a call that throws against
 //      the real DOM.
+//   5. the ACMM tablist on / activates a non-default level and its detail
+//      panel actually becomes visible (#451) — the tablist's visibility is a
+//      three-part composition contract (the inline script toggles `is-active`,
+//      style.css hides every panel under `.js .level-detail` and reveals the
+//      active one only through `.js .level-detail.is-active`), and a silent
+//      break in any part leaves all six panels permanently invisible for every
+//      JavaScript visitor while every check stays green;
+//   6. the hero carousel on / shows exactly one slide at a visible size after
+//      load (#451) — its activation logic is otherwise stub-DOM tested only,
+//      and a script or CSS break that leaves the hero stage empty passes every
+//      other gate.
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -131,6 +142,44 @@ export const STORY_DIALOG = {
   issueOrigin: "https://github.com/hivecommons/hive/issues/new",
   template: "contributor-story.yml",
   titlePrefix: "📖 contributor story: ",
+};
+
+// The ACMM maturity-ladder tablist is asserted on the page that carries it, at
+// the bracketing widths of the matrix (mobile + desktop keep the run fast).
+// Panel visibility is a composition contract across three parts — the inline
+// script toggling `is-active`, style.css hiding every panel under
+// `.js .level-detail` and revealing the active one only through the single
+// `.js .level-detail.is-active` rule — and the stub-DOM and static-CSS gates
+// each pin only their own part, so nothing clicks a tab and asserts the panel
+// becomes visible (#451). The selectors are the ones the page script queries
+// (levels and panels are paired by query order, as the script pairs them);
+// `activateLevel` is the 1-based level whose tab the step clicks — a
+// non-default one, so the activation path is exercised, not the markup's
+// initial `is-active`; `settleMs` lets the panels' 0.3s opacity transition
+// finish before visibility is read.
+export const ACMM = {
+  page: "index.html",
+  viewportNames: ["mobile", "desktop"],
+  root: "[data-acmm-levels]",
+  level: "[data-acmm-level]",
+  tab: "[data-acmm-tab]",
+  panel: "[data-acmm-panel]",
+  activeClass: "is-active",
+  activateLevel: 4,
+  settleMs: 350,
+};
+
+// The hero carousel is asserted after load on the page that carries it, at the
+// same bracketing widths: its script hides every slide but the current one
+// (`hidden` + `inert`), so a page that activated correctly shows exactly one
+// slide at a visible size. Its activation logic is otherwise exercised only
+// against a stub DOM (scripts/carousels.test.mjs), and the gate's CAROUSEL
+// config targets the projects carousel alone (#451).
+export const HERO = {
+  page: "index.html",
+  viewportNames: ["mobile", "desktop"],
+  root: "[data-hero-carousel]",
+  slide: "[data-hero-slide]",
 };
 
 // One problem per overflowing page/viewport combination, none when the document
@@ -278,13 +327,81 @@ function issueUrlProblems(where, issueUrl, dialog) {
   return problems;
 }
 
+// One problem per way the ACMM tablist can fail to reveal a level's detail
+// panel in a real browser (#451). `tablist` is what the browser reports after
+// clicking the configured level's tab and letting the panels settle:
+//   { missing, activated, activeBox, activeOpacity, activePointerEvents,
+//     previousOpacity, previousPointerEvents }
+// `activated` means the clicked tab is `aria-selected="true"` and its level and
+// panel carry `is-active`; the box, opacity and pointer-events are the
+// activated panel's computed visibility, and `previous*` the same for the panel
+// the markup initially marked active. Opacity is compared with a tolerance so
+// a slow transition cannot flake the gate, and pointer-events is asserted
+// because the hidden panels must not swallow clicks meant for the active one.
+export function acmmProblems(page, viewport, tablist, acmm = ACMM) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  const problems = [];
+  if (tablist.missing?.length) {
+    problems.push(`${where}: the markup no longer carries ${tablist.missing.join(", ")} — the ACMM step cannot run`);
+    return problems;
+  }
+  if (!tablist.activated) {
+    problems.push(`${where}: clicking level ${acmm.activateLevel}'s tab does not activate its panel — the ACMM tablist is dead (the #216 dead-opener shape)`);
+    return problems;
+  }
+  if (tablist.activeBox.width <= 0 || tablist.activeBox.height <= 0) {
+    problems.push(`${where}: the activated ACMM panel renders into a ${tablist.activeBox.width}x${tablist.activeBox.height}px box, so the level's detail content is not visible — the script/CSS composition contract is broken (the #451 shape)`);
+  }
+  if (!(tablist.activeOpacity >= 0.99)) {
+    problems.push(`${where}: the activated ACMM panel computes opacity ${tablist.activeOpacity}, not 1 — the .js .level-detail.is-active reveal rule is broken or shadowed (the #451 shape)`);
+  }
+  if (tablist.activePointerEvents !== "auto") {
+    problems.push(`${where}: the activated ACMM panel computes pointer-events ${JSON.stringify(tablist.activePointerEvents)}, not "auto" — its links cannot be clicked`);
+  }
+  if (tablist.previousOpacity !== null && !(tablist.previousOpacity <= 0.01)) {
+    problems.push(`${where}: the previously active ACMM panel still computes opacity ${tablist.previousOpacity}, not 0 — two detail panels are visible at once`);
+  }
+  if (tablist.previousPointerEvents !== null && tablist.previousPointerEvents !== "none") {
+    problems.push(`${where}: the previously active ACMM panel still computes pointer-events ${JSON.stringify(tablist.previousPointerEvents)}, not "none" — it swallows clicks meant for the active panel`);
+  }
+  return problems;
+}
+
+// One problem per way the hero carousel can fail to show exactly one slide
+// after load (#451). `hero` is what the browser reports without any
+// interaction: { missing, slideCount, visible } where `visible` lists every
+// slide that lays out at a non-zero box. A correctly activated carousel shows
+// exactly one; zero means the activation is dead, more than one means the
+// hidden/inert contract broke.
+export function heroProblems(page, viewport, hero) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  if (hero.missing?.length) {
+    return [`${where}: the markup no longer carries ${hero.missing.join(", ")} — the hero step cannot run`];
+  }
+  if (hero.visible.length === 0) {
+    return [`${where}: no hero slide lays out at a visible size after load (${hero.slideCount} slides, none visible) — the hero carousel never activated (the #451 shape)`];
+  }
+  if (hero.visible.length > 1) {
+    return [`${where}: ${hero.visible.length} hero slides are visible at once (slide numbers ${hero.visible.map((slide) => slide.index + 1).join(", ")}) — the carousel's hidden/inert contract is broken`];
+  }
+  const slide = hero.visible[0];
+  if (slide.width <= 0 || slide.height <= 0) {
+    return [`${where}: the current hero slide renders into a ${slide.width}x${slide.height}px box, so the hero is not visible at a real size`];
+  }
+  return [];
+}
+
 // Renders every page at every viewport through `driver` and returns the list of
 // layout problems (empty when the layout is clean). `driver.openPage(page,
 // viewport)` resolves to a handle with `overflowMetrics()`, `carouselReach(
-// carousel)`, `dialogFlow(storyDialog)`, `runtimeErrors()` and `close()`.
+// carousel)`, `dialogFlow(storyDialog)`, `acmmTablist(acmm)`,
+// `heroVisibility(hero)`, `runtimeErrors()` and `close()`.
 // scripts/ viewport-layout.test.mjs drives a fake one; the CLI block below
 // drives a real Chromium through the same interface.
-export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG } = {}) {
+export async function runGate(
+  driver,
+  { pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO } = {},
+) {
   const problems = [];
   for (const page of pages) {
     for (const viewport of viewports) {
@@ -297,8 +414,15 @@ export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, ca
         if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
           problems.push(...dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog));
         }
-        // Read last, so errors thrown by handlers the carousel and dialog
-        // steps fire are collected with the page's own load-time ones (#449).
+        if (page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
+          problems.push(...acmmProblems(page, viewport, await handle.acmmTablist(acmm), acmm));
+        }
+        if (page === hero.page && hero.viewportNames.includes(viewport.name)) {
+          problems.push(...heroProblems(page, viewport, await handle.heroVisibility(hero)));
+        }
+        // Read last, so errors thrown by handlers the carousel, dialog, ACMM
+        // and hero steps fire are collected with the page's own load-time
+        // ones (#449).
         problems.push(...runtimeErrorProblems(page, viewport, await handle.runtimeErrors()));
       } finally {
         await handle.close();
@@ -456,6 +580,64 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             }, dialog);
             console.log(`${page} at ${viewport.width}px: story dialog ${flow.opened ? `open at ${flow.box.width}x${flow.box.height}px` : "did not open"}, validation ${flow.errorText === dialog.validationMessage ? "shown" : "not shown"}, prefilled issue ${flow.issueUrl ? "opened" : "not opened"}`);
             return flow;
+          },
+          async acmmTablist(acmm) {
+            const tablist = await tab.evaluate(async (cfg) => {
+              const flow = { missing: [], activated: false, activeBox: { width: 0, height: 0 }, activeOpacity: null, activePointerEvents: null, previousOpacity: null, previousPointerEvents: null };
+              flow.missing = [cfg.root, cfg.level, cfg.tab, cfg.panel].filter((selector) => !document.querySelector(selector));
+              if (flow.missing.length) return flow;
+              const root = document.querySelector(cfg.root);
+              const levels = Array.from(root.querySelectorAll(cfg.level));
+              const panels = Array.from(root.querySelectorAll(cfg.panel));
+              const tabs = levels.map((level) => level.querySelector(cfg.tab));
+              const clickIndex = cfg.activateLevel - 1;
+              if (!tabs[clickIndex] || !panels[clickIndex]) {
+                flow.missing = [`level ${cfg.activateLevel}`];
+                return flow;
+              }
+              const frame = () => new Promise((painted) => requestAnimationFrame(() => painted()));
+              // The panel the markup initially marks active (level 1); the
+              // step activates a different level, so this one must hide.
+              const previousIndex = panels.findIndex((panel) => panel.classList.contains(cfg.activeClass));
+              tabs[clickIndex].click();
+              // Let the panels' opacity transition finish before visibility is read.
+              await new Promise((settled) => setTimeout(settled, cfg.settleMs));
+              await frame();
+              const active = panels[clickIndex];
+              flow.activated = tabs[clickIndex].getAttribute("aria-selected") === "true" && active.classList.contains(cfg.activeClass);
+              const rect = active.getBoundingClientRect();
+              const style = getComputedStyle(active);
+              flow.activeBox = { width: Math.round(rect.width), height: Math.round(rect.height) };
+              flow.activeOpacity = parseFloat(style.opacity);
+              flow.activePointerEvents = style.pointerEvents;
+              if (previousIndex !== -1 && previousIndex !== clickIndex) {
+                const previous = getComputedStyle(panels[previousIndex]);
+                flow.previousOpacity = parseFloat(previous.opacity);
+                flow.previousPointerEvents = previous.pointerEvents;
+              }
+              return flow;
+            }, acmm);
+            console.log(
+              `${page} at ${viewport.width}px: ACMM level ${acmm.activateLevel} ${tablist.activated ? `activated at ${tablist.activeBox.width}x${tablist.activeBox.height}px, opacity ${tablist.activeOpacity}` : "did not activate"}`,
+            );
+            return tablist;
+          },
+          async heroVisibility(hero) {
+            const visibility = await tab.evaluate((cfg) => {
+              const flow = { missing: [], slideCount: 0, visible: [] };
+              flow.missing = [cfg.root, cfg.slide].filter((selector) => !document.querySelector(selector));
+              if (flow.missing.length) return flow;
+              const root = document.querySelector(cfg.root);
+              const slides = Array.from(root.querySelectorAll(cfg.slide));
+              flow.slideCount = slides.length;
+              flow.visible = slides
+                .map((slide, index) => ({ index, rect: slide.getBoundingClientRect() }))
+                .filter((slide) => slide.rect.width > 0 && slide.rect.height > 0)
+                .map((slide) => ({ index: slide.index, width: Math.round(slide.rect.width), height: Math.round(slide.rect.height) }));
+              return flow;
+            }, hero);
+            console.log(`${page} at ${viewport.width}px: hero shows ${visibility.visible.length}/${visibility.slideCount} slide(s) at a visible size`);
+            return visibility;
           },
           async close() {
             await context.close();

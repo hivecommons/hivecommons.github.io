@@ -78,17 +78,30 @@ baseline to compare a red PR job against.
   geometry, so it passed every check before), fails the run; the requests the hermetic
   run itself aborts (off-site avatars, embedded videos) and the sibling project sites
   the local server cannot serve (the software-factory and benchmarks sites — the live
-  domain fronts them) are filtered out. Every other gate stays zero-dependency; locally this
+  domain fronts them) are filtered out. It also activates the ACMM tablist on
+  `index.html` at the mobile and desktop widths (#451): clicking a non-default
+  level's tab must mark it `aria-selected="true"`, reveal its detail panel at a
+  visible non-zero size with computed `opacity: 1` and `pointer-events: auto`, and
+  hide the previously active panel — the panel-visibility contract is a composition
+  of the inline script's `is-active` toggling and the single `.js
+  .level-detail.is-active` reveal rule in `style.css`, and a silent break in either
+  part leaves every level's content invisible for JavaScript visitors while every
+  static gate stays green. And it checks the hero carousel on `index.html` shows
+  exactly one slide at a visible size after load (#451) — its activation logic is
+  otherwise stub-DOM tested only. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
-  the story-dialog flow, the browser runtime-error collectors — an uncaught page-script
+  the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
+  panel box, a transparent or unclickable activated panel and a still-visible previous
+  one are each reported — the hero carousel's after-load visibility, the browser
+  runtime-error collectors — an uncaught page-script
   exception and a 404'd same-origin asset are reported while the harness's own aborted
   off-site requests and unservable project-site paths are not — the page × viewport
   matrix, handle cleanup on failure) against a fake driver and a fake tab, checks the
   width matrix keeps the seeded regression widths, that the runtime-error collector's
-  ignored prefixes track `check-links.sh`'s project sites, and that the carousel and
-  story-dialog selectors still exist in the markup, and pins the CLI's
+  ignored prefixes track `check-links.sh`'s project sites, and that the carousel,
+  story-dialog, ACMM and hero selectors still exist in the markup, and pins the CLI's
   install hint when Playwright is absent, and holds the Playwright pin to one version
   across `package.json`, `package-lock.json` and that hint. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
