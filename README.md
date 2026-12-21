@@ -301,9 +301,14 @@ baseline to compare a red PR job against.
   to a committed page or lies under a `PROJECT_SITES` prefix of `check-links.sh` (served by a
   sibling Pages repo, so probing it is the only way to see it); every canonical page in
   `sitemap.xml`, `/404.html` and every `PROJECT_SITES` prefix is probed; at
-  least one redirect shortcut is probed; no duplicates; and the intro of
+  least one redirect shortcut is probed; no duplicates; the probe does not discard the
+  response body but fails a 200 with wrong content — the soft-404 pattern, read from
+  `check-links.sh` so it has one definition, on every probed page but the 404 page (the one
+  page meant to carry not-found wording) and the committed `index.html` `<title>` on the
+  homepage, both read from a checkout in the same job; and the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
-  every other probe verbatim), so the on-call reader is not sent to pages the job never
+  every other probe verbatim) and its triage table covers the wrong-content symptom, so
+  the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
@@ -500,7 +505,11 @@ the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, a sample of the shortcut redirects,
 `/404.html` and the /software-factory/ and /benchmarks/ project sites (served from the sibling
-`hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 (the list is
+`hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
+bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
+probed page but `/404.html` must stay clear of the soft-404 pattern
+`scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
+page served with 200 fails the probe (the list and the body checks are
 kept in step with the committed pages by `scripts/availability-probes.test.mjs`).
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check

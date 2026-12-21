@@ -5,7 +5,11 @@ job on a 6-hour schedule and on manual dispatch. It requests the live homepage,
 `/stories/`, `/docs/`, the `/code/`, `/discord/` and `/join/` shortcut redirects,
 `/llms.txt`, `/sitemap.xml`, `/robots.txt`, `/.well-known/security.txt`, `/404.html`,
 the software-factory project site (/software-factory/) and the benchmarks project site
-(/benchmarks/) over HTTPS and fails unless every one returns HTTP 200. Use this runbook when that job is red and no recent
+(/benchmarks/) over HTTPS and fails unless every one returns HTTP 200 — and, because a
+parked domain or a placeholder page also answers 200, unless the served bytes are the
+site's: the homepage must carry the `<title>` of the committed `index.html`, and every
+probed page but the 404 page must not match the soft-404 pattern `scripts/check-links.sh`
+applies to external links. Use this runbook when that job is red and no recent
 deploy explains it; for a bad commit, use the [rollback runbook](release-rollback.md).
 
 ## Who is affected
@@ -22,9 +26,9 @@ which runs only on scheduled runs. Start there: its body and comments link each
 failed run, so the number of comments shows how many probe intervals have failed.
 Manual re-runs do not add to it.
 
-1. Read the failing step's log: each `::error::` line names a URL and its HTTP status,
-   and the final `N of M probed pages did not return HTTP 200` line tells one path from
-   every path directly.
+1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
+   (or, for a 200 with wrong content, the body check that failed), and the final
+   `N of M probed pages` line tells one path from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
@@ -46,6 +50,7 @@ Manual re-runs do not add to it.
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
+| 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red

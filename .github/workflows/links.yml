@@ -22,11 +22,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The probe's body checks read the committed tree: the soft-404 pattern
+      # from scripts/check-links.sh and the homepage's expected <title> from
+      # index.html. Without a checkout those markers cannot be derived.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check live Pages availability
         shell: bash
         run: |
           # Probe every URL before failing so the log shows how many pages broke
           # (one path vs every path); runbooks/availability-failure.md relies on it.
+          # A 200 alone is not proof the right bytes were served (#439): a parked
+          # domain or a placeholder page answers 200 too. So each body is kept and
+          # (a) every page but /404.html fails on check-links.sh's soft-404 pattern
+          # (the 404 page is the one page meant to carry not-found wording), and
+          # (b) the homepage must carry the <title> of the committed index.html.
+          # Both markers are read from the checkout, so they cannot rot when the
+          # page or the pattern is edited.
+          SOFT_404_RE="$(sed -n 's/^SOFT_404_RE="\([^"]*\)".*$/\1/p' scripts/check-links.sh)"
+          expected_title="$(sed -n 's/^.*<title>\(.*\)<\/title>.*/\1/p' index.html | head -n 1)"
+          if [[ -z "$SOFT_404_RE" || -z "$expected_title" ]]; then
+            echo "::error::Could not derive the soft-404 pattern from scripts/check-links.sh or the homepage <title> from index.html"
+            exit 1
+          fi
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
           probed=0
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
@@ -40,7 +61,7 @@ jobs:
             # `|| true` keeps a curl transport failure (DNS, TLS, timeout) from
             # tripping `set -e` before the ::error:: line below is printed;
             # --write-out still yields 000 in that case, which fails the != 200 test.
-            status=$(curl --silent --show-error --output /dev/null \
+            status=$(curl --silent --show-error --output "$body" \
               --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
               --retry 2 --retry-delay 5 "$url" || true)
             probed=$((probed + 1))
@@ -49,10 +70,20 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
+            if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then
+              echo "::error::Live page $url returned HTTP 200 with an error-page body (soft 404)"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ "$url" == https://hivecommons.dev/ ]] && ! grep -qF "<title>$expected_title</title>" "$body"; then
+              echo "::error::Live homepage returned HTTP 200 without the committed <title> \"$expected_title\" (parked domain or placeholder page?)"
+              failed=$((failed + 1))
+              continue
+            fi
             echo "$url returned HTTP $status"
           done
           if (( failed > 0 )); then
-            echo "::error::$failed of $probed probed pages did not return HTTP 200"
+            echo "::error::$failed of $probed probed pages did not return HTTP 200 or returned the wrong content"
             exit 1
           fi
 
