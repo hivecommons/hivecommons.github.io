@@ -637,9 +637,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               // step activates a different level, so this one must hide.
               const previousIndex = panels.findIndex((panel) => panel.classList.contains(cfg.activeClass));
               tabs[clickIndex].click();
-              // Let the panels' opacity transition finish before visibility is read.
+              // Let the panels' opacity transition finish before visibility is
+              // read. A fixed sleep alone is racy (WebKit at 320px read opacity
+              // 0 with the 0.3s transition not yet run), so after the settle
+              // delay wait, bounded, for the panels' running animations to end;
+              // a broken reveal rule still reads its true computed value.
               await new Promise((settled) => setTimeout(settled, cfg.settleMs));
               await frame();
+              const deadline = performance.now() + 3000;
+              while (performance.now() < deadline) {
+                const running = [panels[clickIndex], panels[previousIndex]].filter(Boolean)
+                  .flatMap((panel) => panel.getAnimations())
+                  .filter((animation) => animation.playState !== "finished");
+                if (!running.length) break;
+                await Promise.allSettled(running.map((animation) => animation.finished));
+                await frame();
+              }
               const active = panels[clickIndex];
               flow.activated = tabs[clickIndex].getAttribute("aria-selected") === "true" && active.classList.contains(cfg.activeClass);
               const rect = active.getBoundingClientRect();
