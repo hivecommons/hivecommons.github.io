@@ -1,0 +1,500 @@
+#!/usr/bin/env node
+// Static gate over the workflow-embedded bash that runs only when something is
+// already broken (#457): the `availability-alert` and `weekly-alert` jobs in
+// .github/workflows/links.yml — a red scheduled run is emailed only to whoever
+// last edited the cron, so the tracking issue those jobs open or comment on is
+// the only reliable outage signal — and the FOSSA policy-test fallback in
+// .github/workflows/fossa.yml (the `fossa test` re-run without --diff for a
+// base revision that was never scanned). None of that bash executes in a green
+// CI run: the alert jobs are gated `if: failure() && ...` inside an
+// already-failing scheduled run, and the fallback only on a PR whose diff test
+// failed, so a quoting slip in the `--search` argument, a typo in the `--jq`
+// filter, a renamed variable or a plain syntax error in it fails nothing until
+// the next outage — the exact moment the alert path is needed. Every other
+// workflow-embedded script is held to a higher standard (availability-probes
+// .test.mjs pins the sibling `availability` probe line by line; the shell gates
+// under scripts/ each carry a self-test); these blocks escaped that regime only
+// because their logic lives inside YAML. This gate:
+// - extracts every `run: |` block from every workflow under .github/workflows/
+//   and hands each to `bash -n`, so an edit-time syntax slip in any block —
+//   not just the alert ones — fails the `test` job on the PR that made it;
+// - pins each alert job's contract: `if: failure() && github.event_name ==
+//   'schedule'` (plus its own cron for weekly-alert), its `needs:` list,
+//   `permissions: issues: write`, gh authenticating as the job's own token,
+//   and both branches — comment on the open tracking issue, create it when
+//   none exists, found through the quoted `--search` and exact-title `--jq`
+//   match, where a slip comments on the wrong issue or finds none;
+// - pins the FOSSA fallback's contract: `set +e` before the diff test (GitHub
+//   runs bash with -e, so without it the failing diff test ends the step
+//   before the fallback can inspect its output), the diff test against
+//   "$FOSSA_BASE_SHA" with stderr captured into the grepped output, the exact
+//   `grep -q 'was not found'` trigger, a fallback re-run of `fossa test`
+//   without --diff, and a final `exit "$rc"` so any other failure — a real
+//   policy violation — still fails the job.
+// The `node --test scripts/*.test.mjs` glob picks this file up automatically.
+// Each rule has a fixture self-test. Zero dependencies beyond the bash every
+// shell gate already uses.
+// Usage: node --test scripts/workflow-run-blocks.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..");
+const WORKFLOWS_DIR = join(ROOT, ".github", "workflows");
+
+// --- parsing ---------------------------------------------------------------
+
+// The `jobs:` block split into { name, body } entries, each body the text
+// indented under the job name. Kept local rather than imported from another
+// *.test.mjs (which would register that file's tests a second time), the same
+// tradeoff availability-probes.test.mjs makes.
+export function workflowJobs(yaml) {
+  const jobs = /^jobs:\s*$([\s\S]*)/m.exec(yaml);
+  if (!jobs) return [];
+  const out = [];
+  for (const m of jobs[1].matchAll(/^\s{2}([A-Za-z0-9_-]+):\s*$([\s\S]*?)(?=^\s{2}[A-Za-z0-9_-]+:\s*$|(?![\s\S]))/gm)) {
+    out.push({ name: m[1], body: m[2] });
+  }
+  return out;
+}
+
+// Every `run: |` (or folded `run: >`) block scalar in a workflow: the job it
+// belongs to, the step's declared `shell:` (GitHub's default is bash) and the
+// block's text with the YAML indent stripped and blank lines dropped — the
+// same normalization availability-probes.test.mjs applies. A step key may sit
+// on its `- ` item line or indented under it (ci-wiring.test.mjs's runCommands
+// accepts both shapes); single-line `run:` values are not extracted: they can
+// carry `${{ }}` expressions GitHub interpolates before bash parses the
+// script, which bash -n would judge as a template, not the bash that runs.
+export function runBlockEntries(yaml) {
+  const out = [];
+  for (const job of workflowJobs(yaml)) {
+    for (const step of job.body.split(/^(?=\s+-\s)/m).filter((chunk) => /^\s+-\s/.test(chunk))) {
+      for (const m of step.matchAll(/^[ \t]*(?:-[ \t]+)?run:[ \t]*[|>][^\n]*\n/gm)) {
+        const block = /^((?:[ \t]*\r?\n|[ \t]+\S.*\r?\n?)*)/.exec(step.slice(m.index + m[0].length))[1];
+        const lines = block.split(/\r?\n/).filter((l) => l.trim());
+        if (!lines.length) continue;
+        const indent = Math.min(...lines.map((l) => /^\s*/.exec(l)[0].length));
+        const shellMatch = /^[ \t]*(?:-[ \t]+)?shell:[ \t]*([^\s#]+)/m.exec(step);
+        out.push({
+          job: job.name,
+          shell: shellMatch ? shellMatch[1] : "bash",
+          script: lines.map((l) => l.slice(indent)).join("\n") + "\n",
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// --- rules -----------------------------------------------------------------
+
+// `bash -n` on a script: null when bash parses it, else bash's first
+// complaint. GitHub's default job shell is bash, so this is the parser the
+// runner would apply when the block actually runs.
+export function bashParseError(script) {
+  const run = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
+  return run.status === 0 ? null : run.stderr.trim().split("\n")[0];
+}
+
+// Every bash `run: |` block in every workflow must parse. A step declaring a
+// non-bash `shell:` is skipped: bash -n would misparse it, not check it. A
+// workflow set with no bash block at all is reported, not passed vacuously.
+export function bashSyntaxProblems(workflows, parseError = bashParseError) {
+  const problems = [];
+  let checked = 0;
+  for (const { file, yaml } of workflows) {
+    for (const entry of runBlockEntries(yaml)) {
+      if (!entry.shell.startsWith("bash")) continue;
+      checked++;
+      const error = parseError(entry.script);
+      if (error) problems.push(`${file}: the \`${entry.job}\` job's run block fails bash -n (${error})`);
+    }
+  }
+  if (!checked) problems.push("no bash `run: |` block found in any workflow: the bash -n check is vacuous");
+  return problems;
+}
+
+// The outage-alert contract (#457). An alert job is the only reliable signal
+// that a scheduled run failed, so it must fire exactly when a watched job
+// failed inside a scheduled run (never on a contributor's red PR, which must
+// not file issues), need exactly the jobs whose failure it reports, hold
+// `issues: write` and authenticate gh with the job's own token, and keep both
+// branches: comment on the already-open tracking issue, create it when none
+// exists, found through the quoted `--search` and the exact-title `--jq` match
+// (a slip in either comments on the wrong issue or finds none).
+export function alertJobProblems(yaml, { job, needs, cron }) {
+  const problems = [];
+  const found = workflowJobs(yaml).find((j) => j.name === job);
+  if (!found) return [`links.yml has no \`${job}\` job`];
+  const body = found.body;
+
+  const condMatch = /^\s{4}if:[ \t]*(.+)$/m.exec(body);
+  const cond = condMatch ? condMatch[1].trim() : "";
+  if (!cond.includes("failure()")) {
+    problems.push(`\`${job}\`: its \`if:\` must include failure() — the job exists to report a failed run`);
+  }
+  if (!cond.includes("github.event_name == 'schedule'")) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == 'schedule' — a red pull request must not file issues`);
+  }
+  if (cron) {
+    if (!cond.includes(`github.event.schedule == '${cron}'`)) {
+      problems.push(`\`${job}\`: its \`if:\` must include github.event.schedule == '${cron}' — only that scheduled run reports through this job`);
+    }
+  }
+
+  const needsMatch = /^\s{4}needs:[ \t]*\[([^\]]*)\]/m.exec(body);
+  const declared = needsMatch ? needsMatch[1].split(",").map((s) => s.trim()).filter(Boolean).sort() : [];
+  if (JSON.stringify(declared) !== JSON.stringify([...needs].sort())) {
+    problems.push(`\`${job}\`: must declare needs: [${[...needs].sort().join(", ")}] — exactly the jobs whose failure it reports`);
+  }
+
+  const permsMatch = /^\s{4}permissions:\s*$([\s\S]*?)(?=^\s{4}\S|(?![\s\S]))/m.exec(body);
+  const perms = permsMatch ? permsMatch[1] : "";
+  if (!/^\s{6}issues:[ \t]*write\b/m.test(perms)) {
+    problems.push(`\`${job}\`: must grant \`permissions: issues: write\` — opening or commenting on the tracking issue is all it does`);
+  }
+  if (!/GH_TOKEN:[ \t]*\$\{\{ github\.token \}\}/.test(body)) {
+    problems.push(`\`${job}\`: gh must authenticate with the job's own token (GH_TOKEN: \${{ github.token }})`);
+  }
+
+  const scripts = runBlockEntries(yaml).filter((e) => e.job === job);
+  if (scripts.length !== 1) {
+    problems.push(`\`${job}\`: must have exactly one \`run: |\` block (found ${scripts.length})`);
+    return problems;
+  }
+  const script = scripts[0].script;
+  if (!script.includes("gh issue list --state open --search \"\\\"$title\\\" in:title\" --json number,title")) {
+    problems.push(`\`${job}\`: the tracking-issue lookup must be \`gh issue list --state open --search "\\"$title\\" in:title" --json number,title\` — a quoting slip in it finds no issue`);
+  }
+  if (!/--jq "\[\.\[\] \| select\(\.title == \\"\$title\\"\)\]\[0\]\.number \/\/ empty"/.test(script)) {
+    problems.push(`\`${job}\`: the lookup's --jq filter must be \`"[.[] | select(.title == \\"$title\\")][0].number // empty"\` — an exact-title match whose absence yields empty, or the wrong issue is picked`);
+  }
+  if (!/gh issue comment "\$number"/.test(script)) {
+    problems.push(`\`${job}\`: must comment on the already-open tracking issue (gh issue comment "$number") when one exists`);
+  }
+  if (!/gh issue create --title "\$title"/.test(script)) {
+    problems.push(`\`${job}\`: must create the tracking issue (gh issue create --title "$title") when none exists`);
+  }
+  return problems;
+}
+
+// The FOSSA policy-test fallback contract (#457). On a PR whose base revision
+// has no FOSSA scan, `fossa test --diff` fails with "Revision for locator ...
+// was not found"; the fallback then re-runs `fossa test` on the PR revision
+// just uploaded. The whole block runs only inside an already-failing step on a
+// PR with the secret set, so nothing green ever executes it. The contract
+// keeps the fallback reachable and the job strict.
+export function fossaFallbackProblems(yaml) {
+  let script = null;
+  for (const entry of runBlockEntries(yaml)) {
+    if (/fossa test[^\n]*--diff/.test(entry.script)) script = entry.script;
+  }
+  if (!script) return ["fossa.yml has no run block running `fossa test --diff` (the policy-test fallback lives there)"];
+  const problems = [];
+  if (!/^\s*set \+e\b/m.test(script)) {
+    problems.push("the policy test must `set +e` first: GitHub runs bash with -e, so the failing `fossa test --diff` would end the step before the fallback can inspect its output");
+  }
+  if (!/fossa test[^\n]*--diff[^\n]*"\$FOSSA_BASE_SHA"[^\n]*2>&1/.test(script)) {
+    problems.push('the diff test must run `fossa test --diff "$FOSSA_BASE_SHA"` with stderr captured (2>&1): the fallback greps the captured output for fossa\'s error');
+  }
+  if (!/grep -q 'was not found'/.test(script)) {
+    problems.push("the fallback must trigger on fossa's exact `was not found` error (grep -q 'was not found') — a broader match would mask real failures");
+  }
+  const reruns = script.split("\n").filter((l) => /^\s*fossa test\b/.test(l)).filter((l) => !l.includes("--diff"));
+  if (!reruns.length) {
+    problems.push("the fallback must re-run `fossa test` (no --diff) on the PR revision just uploaded");
+  }
+  if (!/exit "\$rc"/.test(script)) {
+    problems.push('the step must end `exit "$rc"` so any other failure — including a failing fallback re-run — still fails the job');
+  }
+  return problems;
+}
+
+// --- fixtures ---------------------------------------------------------------
+
+const ALERT_YAML = `name: Link check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl https://hivecommons.dev/
+
+  availability-alert:
+    if: failure() && github.event_name == 'schedule'
+    needs: [availability]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the availability issue
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          title="availability: live-site probe failing"
+          number=$(gh issue list --state open --search "\\"$title\\" in:title" --json number,title \\
+            --jq "[.[] | select(.title == \\"$title\\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "failed: $RUN_URL"
+          fi
+
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/check-links.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node --test scripts/*.test.mjs
+
+  viewport:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/viewport-layout.mjs
+
+  redirects:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/check-redirects.sh
+
+  weekly-alert:
+    if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
+    needs: [links, test, viewport, redirects]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the weekly link-check issue
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          title="link check: weekly scheduled run failing"
+          number=$(gh issue list --state open --search "\\"$title\\" in:title" --json number,title \\
+            --jq "[.[] | select(.title == \\"$title\\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "failed: $RUN_URL"
+          fi
+`;
+
+const FOSSA_YAML = `name: FOSSA license scan
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  fossa:
+    name: FOSSA license scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run FOSSA policy test
+        if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request'
+        env:
+          FOSSA_BASE_SHA: \${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          out="$(fossa test --project hivecommons/hivecommons.github.io --diff "$FOSSA_BASE_SHA" 2>&1)"
+          rc=$?
+          printf '%s\\n' "$out"
+          if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'was not found'; then
+            fossa test --project hivecommons/hivecommons.github.io
+            rc=$?
+          fi
+          exit "$rc"
+`;
+
+const LOOKUP = 'gh issue list --state open --search "\\"$title\\" in:title" --json number,title';
+const JQ = '--jq "[.[] | select(.title == \\"$title\\")][0].number // empty"';
+
+test("fixture: run blocks are extracted per job, shell included, YAML indent stripped", () => {
+  const entries = runBlockEntries(ALERT_YAML);
+  assert.deepEqual(entries.map((e) => e.job), ["availability-alert", "weekly-alert"]);
+  const alert = entries[0];
+  assert.equal(alert.shell, "bash");
+  assert.match(alert.script, /^title="availability: live-site probe failing"$/m);
+  // The continuation line was indented one step past the block's base indent;
+  // stripping the base must keep that relative indent, not flatten it.
+  assert.match(alert.script, /^  --jq "/m);
+  assert.ok(alert.script.split("\n").every((l) => !/^ {10}/.test(l)), "the YAML indent is stripped from every line");
+  const declared = runBlockEntries("name: x\njobs:\n  a:\n    steps:\n      - shell: pwsh\n        run: |\n          if ($x) { Write-Host }\n");
+  assert.deepEqual(declared, [{ job: "a", shell: "pwsh", script: "if ($x) { Write-Host }\n" }]);
+});
+
+test("fixture: a workflow without jobs, a job without steps, single-line runs and empty run blocks yield no entries", () => {
+  assert.deepEqual(runBlockEntries("name: x\n"), []);
+  assert.deepEqual(runBlockEntries("name: x\njobs:\n  a:\n    uses: org/r@sha\n"), []);
+  assert.deepEqual(runBlockEntries("name: x\njobs:\n  a:\n    steps:\n      - run: echo hi\n"), []);
+  assert.deepEqual(runBlockEntries("name: x\njobs:\n  a:\n    steps:\n      - run: |\n      - run: |\n          echo hi\n"), [
+    { job: "a", shell: "bash", script: "echo hi\n" },
+  ]);
+});
+
+test("fixture: bash -n accepts a sound script and reports a broken one", () => {
+  assert.equal(bashParseError('if [ -n "$x" ]; then\n  echo "$x"\nfi\n'), null);
+  const error = bashParseError('if [ -n "$x" ]; then\n  echo "$x"\n');
+  assert.ok(error && /syntax error|unexpected end of file/.test(error), `got ${JSON.stringify(error)}`);
+});
+
+test("fixture: every bash run block is checked, a non-bash shell is skipped, and a rejected block is reported", () => {
+  const workflows = [
+    { file: ".github/workflows/links.yml", yaml: ALERT_YAML },
+    { file: ".github/workflows/mixed.yml", yaml: "name: x\njobs:\n  a:\n    steps:\n      - shell: pwsh\n        run: |\n          if ($x) { Write-Host }\n      - run: |\n          echo ok\n" },
+  ];
+  assert.deepEqual(bashSyntaxProblems(workflows, () => null), []);
+  const broken = bashSyntaxProblems(workflows, (script) => (script.includes("echo ok") ? "line 1: syntax error" : null));
+  assert.deepEqual(broken, [".github/workflows/mixed.yml: the `a` job's run block fails bash -n (line 1: syntax error)"]);
+});
+
+test("fixture: no bash run block anywhere is reported, not passed vacuously", () => {
+  const workflows = [{ file: ".github/workflows/none.yml", yaml: "name: x\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n" }];
+  assert.deepEqual(bashSyntaxProblems(workflows, () => null), ["no bash `run: |` block found in any workflow: the bash -n check is vacuous"]);
+});
+
+test("fixture: both alert jobs holding the contract pass", () => {
+  assert.deepEqual(alertJobProblems(ALERT_YAML, { job: "availability-alert", needs: ["availability"] }), []);
+  assert.deepEqual(alertJobProblems(ALERT_YAML, { job: "weekly-alert", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+});
+
+test("fixture: a missing alert job is reported", () => {
+  const yaml = ALERT_YAML.replace("  availability-alert:", "  availability-alarm:");
+  assert.deepEqual(alertJobProblems(yaml, { job: "availability-alert", needs: ["availability"] }), ["links.yml has no `availability-alert` job"]);
+});
+
+test("fixture: an if: that no longer selects failed scheduled runs is reported", () => {
+  const noFailure = alertJobProblems(ALERT_YAML.replace("    if: failure() && github.event_name == 'schedule'\n", "    if: github.event_name == 'schedule'\n"), { job: "availability-alert", needs: ["availability"] });
+  assert.ok(noFailure.some((p) => p.includes("must include failure()")), noFailure.join("\n"));
+  const onPrs = alertJobProblems(ALERT_YAML.replace("    if: failure() && github.event_name == 'schedule'\n", "    if: failure() && github.event_name == 'push'\n"), { job: "availability-alert", needs: ["availability"] });
+  assert.ok(onPrs.some((p) => p.includes("github.event_name == 'schedule'")), onPrs.join("\n"));
+  const noIf = alertJobProblems(ALERT_YAML.replace("    if: failure() && github.event_name == 'schedule'\n", ""), { job: "availability-alert", needs: ["availability"] });
+  assert.ok(noIf.some((p) => p.includes("must include failure()")), noIf.join("\n"));
+  assert.ok(noIf.some((p) => p.includes("github.event_name == 'schedule'")), noIf.join("\n"));
+});
+
+test("fixture: weekly-alert must also gate on its own cron", () => {
+  const wrongCron = alertJobProblems(ALERT_YAML.replace("github.event.schedule == '17 9 * * 1'", "github.event.schedule == '43 */6 * * *'"), { job: "weekly-alert", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" });
+  assert.deepEqual(wrongCron, ["`weekly-alert`: its `if:` must include github.event.schedule == '17 9 * * 1' — only that scheduled run reports through this job"]);
+});
+
+test("fixture: a wrong, missing or reordered needs list is reported", () => {
+  const wrong = alertJobProblems(ALERT_YAML.replace("    needs: [availability]", "    needs: [links]"), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(wrong, ["`availability-alert`: must declare needs: [availability] — exactly the jobs whose failure it reports"]);
+  const missing = alertJobProblems(ALERT_YAML.replace("    needs: [availability]\n", ""), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(missing, ["`availability-alert`: must declare needs: [availability] — exactly the jobs whose failure it reports"]);
+  const reordered = alertJobProblems(ALERT_YAML, { job: "weekly-alert", needs: ["redirects", "viewport", "test", "links"], cron: "17 9 * * 1" });
+  assert.deepEqual(reordered, []);
+});
+
+test("fixture: missing issues: write or a foreign token is reported", () => {
+  const noWrite = alertJobProblems(ALERT_YAML.replace("      issues: write", "      issues: read"), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(noWrite, ["`availability-alert`: must grant `permissions: issues: write` — opening or commenting on the tracking issue is all it does"]);
+  const noPerms = alertJobProblems(ALERT_YAML.replace("    permissions:\n      issues: write\n", ""), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(noPerms, ["`availability-alert`: must grant `permissions: issues: write` — opening or commenting on the tracking issue is all it does"]);
+  const pat = alertJobProblems(ALERT_YAML.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.GH_PAT }}"), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(pat, ["`availability-alert`: gh must authenticate with the job's own token (GH_TOKEN: ${{ github.token }})"]);
+});
+
+test("fixture: a missing or duplicated run block is reported", () => {
+  const inline = alertJobProblems(ALERT_YAML.replace("        run: |\n          title=\"availability: live-site probe failing\"", "        run: echo hi"), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(inline, ["`availability-alert`: must have exactly one `run: |` block (found 0)"]);
+});
+
+test("fixture: a quoting slip in the --search argument or a typo in the --jq filter is reported", () => {
+  const unquoted = alertJobProblems(ALERT_YAML.replace(LOOKUP, 'gh issue list --state open --search "$title in:title" --json number,title'), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(unquoted, ['`availability-alert`: the tracking-issue lookup must be `gh issue list --state open --search "\\"$title\\" in:title" --json number,title` — a quoting slip in it finds no issue']);
+  const loose = alertJobProblems(ALERT_YAML.replace(JQ, '--jq "[.[] | select(.title | contains($title))][0].number"'), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(loose, ['`availability-alert`: the lookup\'s --jq filter must be `"[.[] | select(.title == \\"$title\\")][0].number // empty"` — an exact-title match whose absence yields empty, or the wrong issue is picked']);
+});
+
+test("fixture: losing either branch — comment or create — is reported", () => {
+  // Both alert jobs share these lines; replaceAll mutates the pair so either
+  // job can be the one under test.
+  const noComment = alertJobProblems(ALERT_YAML.replaceAll('gh issue comment "$number"', "gh issue comment $number"), { job: "availability-alert", needs: ["availability"] });
+  assert.deepEqual(noComment, ['`availability-alert`: must comment on the already-open tracking issue (gh issue comment "$number") when one exists']);
+  const noCreate = alertJobProblems(ALERT_YAML.replaceAll('gh issue create --title "$title"', "gh issue create --title $title"), { job: "weekly-alert", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" });
+  assert.deepEqual(noCreate, ['`weekly-alert`: must create the tracking issue (gh issue create --title "$title") when none exists']);
+});
+
+test("fixture: the fossa fallback holding its contract passes", () => {
+  assert.deepEqual(fossaFallbackProblems(FOSSA_YAML), []);
+  assert.deepEqual(fossaFallbackProblems(ALERT_YAML), ["fossa.yml has no run block running `fossa test --diff` (the policy-test fallback lives there)"]);
+});
+
+test("fixture: each broken piece of the fossa fallback is reported", () => {
+  const cases = [
+    [
+      FOSSA_YAML.replace("          set +e\n", ""),
+      "the policy test must `set +e` first: GitHub runs bash with -e, so the failing `fossa test --diff` would end the step before the fallback can inspect its output",
+    ],
+    [
+      FOSSA_YAML.replace('--diff "$FOSSA_BASE_SHA" 2>&1', '--diff "$FOSSA_BASE_SHA"'),
+      'the diff test must run `fossa test --diff "$FOSSA_BASE_SHA"` with stderr captured (2>&1): the fallback greps the captured output for fossa\'s error',
+    ],
+    [
+      FOSSA_YAML.replace("grep -q 'was not found'", "grep -q 'not found'"),
+      "the fallback must trigger on fossa's exact `was not found` error (grep -q 'was not found') — a broader match would mask real failures",
+    ],
+    [
+      FOSSA_YAML.replace("            fossa test --project hivecommons/hivecommons.github.io", "            fossa test --project hivecommons/hivecommons.github.io --diff \"$FOSSA_BASE_SHA\""),
+      "the fallback must re-run `fossa test` (no --diff) on the PR revision just uploaded",
+    ],
+    [
+      FOSSA_YAML.replace('exit "$rc"', "exit 0"),
+      'the step must end `exit "$rc"` so any other failure — including a failing fallback re-run — still fails the job',
+    ],
+  ];
+  for (const [yaml, problem] of cases) {
+    assert.deepEqual(fossaFallbackProblems(yaml), [problem]);
+  }
+});
+
+// --- the real workflows ------------------------------------------------------
+
+const workflows = readdirSync(WORKFLOWS_DIR).filter((n) => /\.ya?ml$/.test(n)).sort()
+  .map((n) => ({ file: `.github/workflows/${n}`, yaml: readFileSync(join(WORKFLOWS_DIR, n), "utf8") }));
+const linksYaml = readFileSync(join(WORKFLOWS_DIR, "links.yml"), "utf8");
+const fossaYaml = readFileSync(join(WORKFLOWS_DIR, "fossa.yml"), "utf8");
+
+test("every run: | block in every workflow parses as bash", () => {
+  assert.deepEqual(bashSyntaxProblems(workflows), [], "a run block bash rejects executes only when something is already broken, so nothing else would ever catch it (#457)");
+});
+
+test("links.yml availability-alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(linksYaml, { job: "availability-alert", needs: ["availability"] }), []);
+});
+
+test("links.yml weekly-alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+});
+
+test("fossa.yml policy-test fallback holds its contract", () => {
+  assert.deepEqual(fossaFallbackProblems(fossaYaml), []);
+});

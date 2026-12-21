@@ -462,6 +462,29 @@ baseline to compare a red PR job against.
   sets `timeout-minutes`. OpenSSF Scorecard reads the same files but runs only on `main`
   and a lower score fails nothing, so a tag re-pin or a dropped `persist-credentials: false`
   would otherwise merge green. Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/workflow-run-blocks.test.mjs` — static gate over the
+  workflow-embedded bash that runs only when something is already broken (#457): the
+  `availability-alert` and `weekly-alert` jobs in `links.yml` — a red scheduled run is
+  emailed only to whoever last edited the cron, so the tracking issue they open or
+  comment on is the only reliable outage signal — and the FOSSA policy-test fallback in
+  `.github/workflows/fossa.yml`. None of that bash executes in a green CI run (the alert
+  jobs are gated `if: failure() && ...` inside an already-failing scheduled run; the
+  fallback fires only on a PR whose `fossa test --diff` failed), so a quoting slip in
+  the `--search` argument, a typo in the `--jq` filter or a plain syntax error in it
+  fails nothing until the next outage — the moment the alert path is needed. The gate
+  extracts every `run: |` block from every workflow under `.github/workflows/` and
+  hands each to `bash -n`, so an edit-time syntax slip in any block fails
+  `node --test scripts/*.test.mjs` on the PR that made it, and it pins the escalation
+  paths' contracts: each alert job's `if: failure() && github.event_name == 'schedule'`
+  (plus its own `github.event.schedule` gate for `weekly-alert`), its `needs:` list,
+  `permissions: issues: write`, gh authenticating as the job's own token, and both
+  branches — comment on the open tracking issue, create it when none exists, found
+  through the quoted `--search` and exact-title `--jq` match; and the FOSSA fallback's
+  `set +e` before the diff test, the diff test against `"$FOSSA_BASE_SHA"` with stderr
+  captured, the exact `grep -q 'was not found'` trigger, a fallback `fossa test` of
+  the PR revision without `--diff`, and a final `exit "$rc"` so any other failure
+  still fails the job. Each rule has a fixture self-test. Zero dependencies beyond
+  the bash every shell gate already uses.
 - `node --test scripts/dependabot-config.test.mjs` — static gate over
   `.github/dependabot.yml`, the only thing that moves the SHA pins
   `workflow-hardening.test.mjs` requires: the file exists and is `version: 2`; every
