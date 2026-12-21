@@ -196,6 +196,13 @@ jobs:
         run: scripts/check-redirects.test.sh
       - name: Self-test check-build-output
         run: scripts/check-build-output.test.sh
+      - name: Shell branch-coverage floor
+        # The V8 floor (coverage-floor.test.mjs) cannot see bash, so the shell
+        # helpers' branches were outside every floor: this re-runs the three
+        # self-tests above under xtrace and fails naming each branch line of
+        # check-links.sh / check-redirects.sh / check-build-output.sh no
+        # fixture executed (#472).
+        run: scripts/coverage-floor-sh.test.sh
       - name: Self-test page scripts
         run: node --test scripts/*.test.mjs
 

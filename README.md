@@ -347,6 +347,29 @@ local model of what Pages publishes.
   without one must be fully asserted, and a stale entry fails. Each rule has a fixture
   self-test, including real child runs over a tmp helper, a tmp page and a tmp gate with
   one dead branch each. Zero dependencies.
+- `scripts/coverage-floor-sh.test.sh` — branch-coverage floor over the shell CI helpers
+  (`check-links.sh`, `check-redirects.sh`, `check-build-output.sh`), the bash analog of
+  `coverage-floor.test.mjs`: V8 cannot see bash, so a branch added to one of those helpers
+  executed only when a fixture happened to reach it, and nothing failed when no fixture
+  asserted what that branch decides. Re-runs each helper's own self-test with line tracing
+  on (`SHELLOPTS` carries xtrace to every child bash, `PS4` stamps
+  `${BASH_SOURCE}:${LINENO}`, and `BASH_XTRACEFD` keeps the trace off stdout and stderr,
+  so a fixture's captured output never changes), reads back the set of helper lines the
+  fixtures executed — a fixture runs a byte-for-byte copy of the gate, so a copied path's
+  line numbers are the helper's own — and fails naming each branch-taking line
+  (`if`/`elif`/`else`/`case`/`while`/`until`/`for`) no trace hit, with file, line and the
+  quoted source, so the fix is a fixture rather than arithmetic. A decision line is
+  witnessed by its own trace record (bash traces the condition of an `if`, the word of a
+  `case`, the test of a `while`); an `else` line never appears in a trace on its own, so
+  it counts as hit when any line of its arm ran, the arm's end coming from a lexical
+  if/case stack. Bash reports `$LINENO` inside a multi-line `$(…)`/`<(…)` body relative
+  to the enclosing command, so the floor refuses a helper that carries one — the body
+  belongs in a named function, which attributes correctly however it is called — and
+  `check-redirects.sh`'s committed-redirect walk lives in `committed_redirect_pages()`
+  for exactly that reason. Unreached branch lines are ratcheted per helper through
+  `BRANCH_BASELINE` (empty at landing: the self-tests already assert every branch line),
+  the same lower-only/delete-at-zero rule `TEST_HELPER_BASELINE` applies. Each rule has a
+  fixture self-test. Offline; needs only bash.
 - `node --test scripts/llms-txt.test.mjs` — static gate keeping `llms.txt` in step with
   `index.html`: the agent CLIs it names must equal the Agent CLIs chips, the inference
   engines/gateways it names must equal the engine and gateway chips (classifier chips
@@ -634,6 +657,7 @@ scripts/check-links.test.sh     # link-checker self-test (offline)
 scripts/check-redirects.test.sh # redirect-gate self-test (offline)
 scripts/check-redirects.sh      # redirect-page drift gate
 scripts/check-build-output.test.sh # build-output-gate self-test (offline)
+scripts/coverage-floor-sh.test.sh # shell branch-coverage floor (offline)
 node scripts/update-csp-hashes.mjs  # after editing an inline <script>: refresh its CSP hash
 node scripts/viewport-layout.mjs    # rendered-viewport gate (needs Playwright; see Checks)
 ```
