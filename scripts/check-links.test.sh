@@ -3,7 +3,9 @@
 #
 # Each case builds a tiny site under a temp dir, copies the checker next to it
 # (the checker derives its site root from its own location), and runs it with a
-# fake `curl` on PATH so no network is needed. Usage: scripts/check-links.test.sh
+# fake `curl` on PATH so no network is needed. The Markdown-walk coverage case
+# instead copies this repository's own tree and appends rotten marker URLs to
+# its prose files — still offline. Usage: scripts/check-links.test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -292,6 +294,69 @@ run_checker "$root"
 expect_rc 0 "no llms.txt, no extra links"
 expect_out 'Checked 1 unique links\.' "only the page link is counted"
 
+echo "case: Markdown prose links are extracted — inline, angle-bracket and bare autolinks"
+root="$(new_site markdown-links)"
+echo '<a href="/">home</a>' > "$root/index.html"
+mkdir -p "$root/runbooks"
+cat > "$root/README.md" <<'MD'
+# Prose
+
+See [the guide](https://example.test/broken), the
+[status page](https://example.test/soft404), <https://example.test/withdrawn>
+and bare https://example.test/server-error. The
+[runbook](runbooks/availability-failure.md) and
+[missing runbook](runbooks/gone.md) are relative, and
+[CONTRIBUTING](CONTRIBUTING.md#checks) plus [a section](#intro) carry anchors.
+MD
+cat > "$root/runbooks/availability-failure.md" <<'MD'
+# Runbook
+
+## Intro
+MD
+printf '# Contributing\n\n## Checks\n' > "$root/CONTRIBUTING.md"
+run_checker "$root"
+expect_rc 1 "rotten Markdown URLs fail the gate"
+expect_out 'ERROR external broken: README\.md -> https://example\.test/broken \(404' "inline Markdown link is probed and attributed to the .md file"
+expect_out 'ERROR external soft-404: README\.md -> https://example\.test/soft404 \(200' "a second inline link is probed"
+expect_out 'ERROR external broken: README\.md -> https://example\.test/withdrawn \(410' "angle-bracket autolink is probed without its brackets"
+expect_out 'ERROR external broken: README\.md -> https://example\.test/server-error \(500' "bare autolink is probed, trailing period stripped"
+expect_no_out 'server-error\.' "the bare autolink's sentence period is not part of the URL"
+expect_out 'ERROR internal target missing: README\.md -> runbooks/gone\.md' "a relative Markdown link target must exist"
+expect_no_out 'runbooks/availability-failure\.md' "a resolvable relative Markdown link is not flagged"
+expect_no_out 'anchor missing' "Markdown #fragments are heading slugs (page-meta.test.mjs's job), not false anchors here"
+expect_out 'Internal errors: 1\. External failures: 4\.' "only the missing runbook and the four rotten URLs count"
+
+echo "case: Markdown URLs inside code fences and inline code spans are ignored"
+root="$(new_site markdown-code)"
+echo '<a href="/">home</a>' > "$root/index.html"
+cat > "$root/README.md" <<'MD'
+Run `curl https://example.test/broken` locally, or:
+
+```sh
+open https://example.test/unreachable
+```
+
+Back to prose.
+MD
+run_checker "$root"
+expect_rc 0 "code-span and fenced URLs are not checked"
+expect_no_out 'broken|unreachable' "neither the code span nor the fence leaks a URL"
+expect_out 'Checked 1 unique links\.' "only the page link is counted"
+
+echo "case: the Markdown walk reaches nested and dot directories but not node_modules"
+root="$(new_site markdown-walk)"
+echo '<a href="/">home</a>' > "$root/index.html"
+mkdir -p "$root/.github" "$root/notes/deep" "$root/node_modules/pkg"
+printf '[x](https://example.test/broken)\n' > "$root/.github/pull_request_template.md"
+printf '[x](https://example.test/unreachable)\n' > "$root/notes/deep/guide.md"
+printf '[x](https://example.test/withdrawn)\n' > "$root/node_modules/pkg/README.md"
+run_checker "$root"
+expect_rc 1 "broken links in walked Markdown files fail"
+expect_out 'ERROR external broken: \.github/pull_request_template\.md -> https://example\.test/broken \(404' ".github template Markdown is walked"
+expect_out 'ERROR external broken: notes/deep/guide\.md -> https://example\.test/unreachable \(000 curl_failed\)' "Markdown in nested directories is walked"
+expect_no_out 'node_modules' "packaged READMEs under node_modules are not repo prose"
+expect_out 'External failures: 2\.' "only the two walked files count"
+
 echo "case: external failures — hard 404, 5xx, curl failure, soft-404"
 root="$(new_site external)"
 cat > "$root/index.html" <<'HTML'
@@ -516,6 +581,33 @@ root="$(new_site empty)"
 run_checker "$root"
 expect_rc 1 "no pages/links is an error, not a pass"
 expect_out 'no links found' "explains why"
+
+echo "case: the Markdown walk covers this repository's own six prose files"
+# Not a throwaway sketch: copy the real tree this test lives in (the checker
+# derives its site root from its own location), append a rotten marker URL to
+# each of the six prose files, and run the copy. Every marker must be reported
+# with its Markdown source, which pins the walk to the repository's actual
+# prose — README, CONTRIBUTING, the runbooks and the pull request template —
+# rather than to an enumerated list; any other *.md file is picked up by the
+# same find, as the nested- and dot-directory fixtures above show. Still
+# offline: the fake curl answers every probe.
+root="$TMP/real-tree"
+mkdir -p "$root"
+(cd "$HERE/.." && tar -cf - --exclude=.git --exclude=.linkcheck-work --exclude=node_modules .) | tar -xf - -C "$root"
+for f in README.md CONTRIBUTING.md runbooks/availability-failure.md \
+         runbooks/release-rollback.md runbooks/postmortem-template.md \
+         .github/pull_request_template.md; do
+  printf '\nRot marker <https://example.test/broken-in-%s> in prose.\n' "${f//\//-}" >> "$root/$f"
+done
+run_checker "$root"
+expect_rc 1 "a rotten Markdown URL in any prose file fails the gate"
+expect_out 'ERROR external broken: README\.md -> https://example\.test/broken-in-README\.md \(404' "README.md is walked"
+expect_out 'ERROR external broken: CONTRIBUTING\.md -> https://example\.test/broken-in-CONTRIBUTING\.md \(404' "CONTRIBUTING.md is walked"
+expect_out 'ERROR external broken: runbooks/availability-failure\.md -> https://example\.test/broken-in-runbooks-availability-failure\.md \(404' "runbooks/availability-failure.md is walked"
+expect_out 'ERROR external broken: runbooks/release-rollback\.md -> https://example\.test/broken-in-runbooks-release-rollback\.md \(404' "runbooks/release-rollback.md is walked"
+expect_out 'ERROR external broken: runbooks/postmortem-template\.md -> https://example\.test/broken-in-runbooks-postmortem-template\.md \(404' "runbooks/postmortem-template.md is walked"
+expect_out 'ERROR external broken: \.github/pull_request_template\.md -> https://example\.test/broken-in-\.github-pull_request_template\.md \(404' ".github/pull_request_template.md is walked"
+expect_out 'Internal errors: 0\. External failures: 6\.' "the copied tree's own links all resolve; only the six markers rot"
 
 echo
 echo "check-links self-test: $passes passed, $failures failed"

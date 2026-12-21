@@ -117,7 +117,9 @@ check_internal() {
     ((internal_errors++))
     return
   fi
-  if [[ -n "$anchor" ]] && ! has_id "$target" "$anchor"; then
+  # A Markdown target's #fragment names a GitHub heading slug, not an HTML id;
+  # page-meta.test.mjs owns those. Only the target's existence is checked here.
+  if [[ -n "$anchor" && "$target" != *.md ]] && ! has_id "$target" "$anchor"; then
     echo "ERROR internal anchor missing: $source -> $url"
     ((internal_errors++))
   fi
@@ -182,11 +184,43 @@ extract_llms_txt_urls() {
     awk -v file="$file" 'NF { print file "\t" $0 }'
 }
 
+# Markdown prose (README, CONTRIBUTING, runbooks, the .github templates) is the
+# repo's largest link-bearing surface GitHub renders, and no extractor above
+# reads it: a URL there could rot with every check green. Pull [label](url)
+# targets, <angle-bracket> autolinks and bare autolinks, skipping fenced code
+# blocks and inline code spans first so examples and placeholders
+# (`http://localhost:8000/`, `https://hivecommons.dev/<redirect>/`) never
+# produce junk entries. A #fragment on Markdown names a GitHub heading slug,
+# not an HTML id attribute; page-meta.test.mjs slugs headings the way GitHub
+# does and owns those anchors. The path half of a relative Markdown link is
+# still resolved against the tree like any internal link.
+extract_markdown_urls() {
+  local file="$1"
+  awk '
+    /^[[:space:]]*(```|~~~)/ { infence = !infence; next }
+    infence { next }
+    { gsub(/`[^`]*`/, " "); print }
+  ' "$file" |
+    grep -oE '\]\([^)[:space:]]+\)|<https?://[^>[:space:]]+>|https?://[^[:space:]<>]+' |
+    sed -E -e 's/^\]\(//; s/\)$//' -e 's/^<//; s/>$//' -e 's/[.,;:)]+$//' |
+    awk -v file="$file" 'NF { print file "\t" $0 }'
+}
+
 find "$ROOT" -name '*.html' -not -path "$WORK_DIR/*" -print | sort |
   while IFS= read -r file; do
     rel="${file#$ROOT/}"
     extract_html_links "$rel"
   done > "$WORK_DIR/links.tsv"
+# Every committed *.md file, with the same skips doc-paths.test.mjs uses for
+# "every committed *.md": node_modules appears only after `npm ci` for the
+# viewport gate and ships third-party packaged READMEs; .git and the work dir
+# are not repo content.
+find "$ROOT" -name '*.md' -not -path "$WORK_DIR/*" -not -path "$ROOT/.git/*" \
+  -not -path "$ROOT/node_modules/*" -print | sort |
+  while IFS= read -r file; do
+    rel="${file#$ROOT/}"
+    extract_markdown_urls "$rel"
+  done >> "$WORK_DIR/links.tsv"
 extract_redirect_targets >> "$WORK_DIR/links.tsv"
 extract_security_txt_uris >> "$WORK_DIR/links.tsv"
 extract_llms_txt_urls >> "$WORK_DIR/links.tsv"
@@ -209,7 +243,9 @@ while IFS=$'\t' read -r source url; do
 
   if [[ "$url" == \#* ]]; then
     id="${url#\#}"
-    if ! has_id "$ROOT/$source" "$id"; then
+    # On Markdown prose a same-document #fragment names a GitHub heading slug,
+    # not an HTML id; page-meta.test.mjs owns those. The link is still counted.
+    if [[ "$source" != *.md ]] && ! has_id "$ROOT/$source" "$id"; then
       echo "ERROR internal anchor missing: $source -> $url"
       ((internal_errors++))
     fi

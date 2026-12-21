@@ -49,7 +49,13 @@ and the static gates remain the fast local model of what Pages publishes.
   `Acknowledgments`, `Hiring`) and every `https?://` URL in `llms.txt`, so a rotted
   security-contact link or machine-readable-summary link is reported too. It
   also checks `og:image`/`og:url`/`twitter:image` `content=` URLs and JSON-LD
-  `url`/`logo`/`codeRepository`/`sameAs`/`license` values.
+  `url`/`logo`/`codeRepository`/`sameAs`/`license` values. It also extracts
+  Markdown inline-link targets and bare and angle-bracket autolinks from every
+  committed `*.md` file — README, CONTRIBUTING, the runbooks and the
+  `.github` templates — skipping fenced code blocks and inline code spans, so
+  a rotted prose link is reported too; a Markdown link's `#heading` fragment
+  stays `scripts/page-meta.test.mjs`'s job (it slugs headings the way GitHub
+  does), while the link's target path must resolve like any internal link.
   Paths listed in its `PROJECT_SITES` array (currently /software-factory/ and /benchmarks/, served on
   hivecommons.dev by the sibling `hivecommons/software-factory` and `hivecommons/benchmarks` Pages repos) have no file in
   this tree and are probed live instead of being resolved against it.
