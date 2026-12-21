@@ -314,6 +314,18 @@ baseline to compare a red PR job against.
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/deploy-freshness.test.mjs` — self-test of
+  `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
+  `availability` job runs after the live probe (see
+  [Availability monitoring](#availability-monitoring)): a 200 with the right bytes
+  cannot tell a healthy deploy from a stalled one, because a failed Pages build keeps
+  serving the last successful build. Fixtures cover each verdict — a failed or errored
+  deployment (the post-merge blind spot of #428), a build stuck pending past the
+  staleness window, a deployment stalled behind `main` beyond it, one diverged from
+  `main`'s history, one in flight, one catching up, and a quiet repository whose
+  deployment is old but current (never a false positive) — plus the wiring of the step
+  into `links.yml` (the step, its `deployments: read` permission and its `HEAD_SHA`
+  input) and the CLI end to end against a fake `gh`. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
   `scripts/schedule-freshness.mjs`, the run-history check behind the `schedule-freshness`
   job (see [Availability monitoring](#availability-monitoring)): fixtures for reading the
@@ -521,6 +533,19 @@ kept in step with the committed pages by `scripts/availability-probes.test.mjs`)
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
 the checkout; they do not probe the production site.
+
+Those 200-and-body checks cannot tell a healthy deploy from a stalled one: when a
+Pages build fails after merge, or the deployment pipeline stops picking up pushes to
+`main`, GitHub keeps serving the last successful build and it satisfies every marker
+(issue #442, the deferred follow-up to #428). So the same job also runs
+`node scripts/deploy-freshness.mjs`, which asks the deployments API for the newest
+`github-pages` deployment and fails unless it succeeded and is current: it deployed
+exactly the commit the run's `main` HEAD names, or a recent (within 48 hours)
+ancestor of it while the deploy catches up. A deployment that already matches HEAD
+is healthy however old it is, so a quiet repository is never a false positive. A
+failed or stuck deployment, or one stalled behind `main` past the window, turns the
+job red and flows into the same `availability-alert` tracking issue as a probe
+failure.
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one
 issue titled `availability: live-site probe failing`, or comments on it with the run
