@@ -80,9 +80,9 @@ local model of what Pages publishes.
   resize debounce), and projects scroll-sync (debounced scroll, `scrollend`,
   IntersectionObserver). Zero dependencies.
 - `node scripts/viewport-layout.mjs` — the rendered-viewport layout gate, the only check
-  that loads a page in a real browser: headless Chromium and WebKit, because layout,
-  scrolling and event-firing behavior differs per engine and a Safari-only break must
-  not merge green (#453). Playwright (the gate's single
+  that loads a page in a real browser: headless Chromium, WebKit and Firefox, because layout,
+  scrolling and event-firing behavior differs per engine and a Safari- or Firefox-only break
+  must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
   `index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
@@ -113,7 +113,7 @@ local model of what Pages publishes.
   static gate stays green. And it checks the hero carousel on `index.html` shows
   exactly one slide at a visible size after load (#451) — its activation logic is
   otherwise stub-DOM tested only. Every other gate stays zero-dependency; locally this
-  one needs `npm ci` and `npx playwright install chromium webkit` first.
+  one needs `npm ci` and `npx playwright install chromium webkit firefox` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
@@ -601,7 +601,7 @@ local model of what Pages publishes.
 Prerequisites: Python 3 (any recent version) for previewing, and Node.js 26 (the `node --test`
 runner; the `test` job pins that major with `actions/setup-node`) for the gates; no
 `npm install` is needed. The rendered-viewport layout gate is the one exception — it drives
-real headless browsers (Chromium and WebKit), so it needs Playwright: `npm ci` installs the
+real headless browsers (Chromium, WebKit and Firefox), so it needs Playwright: `npm ci` installs the
 pinned version (the tree's one dependency, rotated by Dependabot's npm ecosystem); run it
 locally only when changing page layout.
 

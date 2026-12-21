@@ -241,8 +241,9 @@ jobs:
     # that the browser reports no runtime error — no uncaught page-script
     # exception, no 404'd same-origin subresource (#449). It renders one
     # browser per engine in scripts/viewport-layout.mjs's ENGINES list
-    # (Chromium and WebKit, #453), so a Safari-only layout break cannot merge
-    # green. Kept in its own job because headless browser engines are a
+    # (Chromium, WebKit and Firefox, #453/#466), so a Safari-only or
+    # Firefox-only layout break cannot merge green. Kept in its own job
+    # because headless browser engines are a
     # dependency no other gate has; it carries the same `if:` as `test` so it
     # runs on every PR and push to `main` (and on the weekly run, not the
     # 6-hourly availability-only runs).
@@ -269,7 +270,7 @@ jobs:
         # One engine per entry in scripts/viewport-layout.mjs's ENGINES list;
         # viewport-layout.test.mjs pins this line to that list, so an engine
         # cannot be silently dropped (#453).
-        run: npx playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps chromium webkit firefox
       - name: Rendered-viewport layout gate
         run: node scripts/viewport-layout.mjs
 

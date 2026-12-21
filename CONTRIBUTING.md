@@ -21,12 +21,12 @@ scripts/check-redirects.sh
 scripts/check-build-output.test.sh
 ```
 
-CI additionally renders the pages in headless real browsers — Chromium and WebKit (the
-`viewport` job running `scripts/viewport-layout.mjs`, which catches viewport layout
+CI additionally renders the pages in headless real browsers — Chromium, WebKit and Firefox
+(the `viewport` job running `scripts/viewport-layout.mjs`, which catches viewport layout
 regressions the static gates cannot see, and drives the Share-your-story dialog's open →
 validate → prefilled-issue flow in a real browser). It is the one gate with a local
-dependency, so run it locally only when changing page layout: `npm ci && npx playwright install
-chromium webkit`, then `node scripts/viewport-layout.mjs` (the Playwright version is
+dependency, so run it locally only when changing page layout: `npm ci && npx playwright
+install chromium webkit firefox`, then `node scripts/viewport-layout.mjs` (the Playwright version is
 pinned in `package.json` / `package-lock.json` and rotated by Dependabot).
 
 CI also runs the real Jekyll build GitHub Pages performs at deploy time (its `build`

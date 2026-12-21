@@ -779,6 +779,7 @@ test("live tree: the engine matrix keeps more than one engine, each one Playwrig
   const names = ENGINES.map((engine) => engine.name);
   assert.ok(names.includes("chromium"), "chromium must stay in the engine list — it is the engine both seeded regressions shipped on");
   assert.ok(names.includes("webkit"), "webkit must stay in the engine list (#453) — a Safari-only layout break otherwise merges green");
+  assert.ok(names.includes("firefox"), "firefox must stay in the engine list (#466) — a Firefox-only layout break otherwise merges green");
   assert.equal(new Set(names).size, names.length, "engine names must be unique");
   for (const engine of ENGINES) {
     assert.ok(["chromium", "firefox", "webkit"].includes(engine.name), `${JSON.stringify(engine.name)} is not an engine Playwright exports — playwright[${JSON.stringify(engine.name)}].launch() would throw`);

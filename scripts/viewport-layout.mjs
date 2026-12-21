@@ -8,7 +8,7 @@
 // (#364), and the projects carousel could not reach its last slides on desktop
 // and tablet widths (#408); both were caught on the live site after deploy.
 // This gate renders each page in the headless browser engines ENGINES lists
-// (Chromium and WebKit, #453) at a small width matrix and asserts the
+// (Chromium, WebKit and Firefox, #453/#466) at a small width matrix and asserts the
 // invariants those regressions broke:
 //   1. no horizontal overflow — documentElement.scrollWidth stays within the
 //      viewport (would have caught #364);
@@ -41,7 +41,7 @@
 // The browser is the gate's single dependency: CI's `viewport` job installs
 // Playwright pinned (package.json / package-lock.json, rotated by Dependabot's
 // npm ecosystem) and the browsers ENGINES names; locally, run
-//   npm ci && npx playwright install chromium webkit
+//   npm ci && npx playwright install chromium webkit firefox
 // first (see README.md, Local preview and running the checks).
 // Usage: node scripts/viewport-layout.mjs
 import { createServer } from "node:http";
@@ -88,13 +88,16 @@ export const VIEWPORTS = [
 // Viewport height only needs to be tall enough to lay the pages out.
 export const PAGE_HEIGHT = 800;
 
-// The browser engines the gate renders through (#453). Geometry, scrolling and
-// event-firing are exactly the class of behavior that differs per engine, and
+// The browser engines the gate renders through (#453, #466). Geometry, scrolling
+// and event-firing are exactly the class of behavior that differs per engine, and
 // the pages rely on features with known cross-engine differences (`scrollend`
 // with its debounced-scroll fallback, `<dialog>`, `:focus-visible`,
 // `color-mix()`, `backdrop-filter`), so a Safari-only or Firefox-only layout
-// break merged green while the gate ran Chromium alone. Playwright ships WebKit
-// in the same package the tree already pins, so the second engine adds no
+// break merged green while the gate ran Chromium alone. Adding WebKit (#453)
+// closed only the Safari half of that sentence; Firefox (#466) closes the
+// Firefox half — the site targets a developer audience, where Firefox's share
+// runs well above the consumer average. Playwright ships WebKit and Firefox
+// in the same package the tree already pins, so neither engine adds a
 // dependency. `name` is the property Playwright exports — the CLI launches each
 // engine with `playwright[name].launch()` — and `install` is the token
 // `npx playwright install` takes; the self-test pins this list against the
@@ -110,6 +113,12 @@ export const PAGE_HEIGHT = 800;
 export const ENGINES = [
   { name: "chromium", install: "chromium", ignoredConsole: [] },
   { name: "webkit", install: "webkit", ignoredConsole: [/Error while parsing the 'sandbox' attribute: 'allow-presentation' is an invalid sandbox flag/] },
+  // Firefox (#466): no console noise is scoped away yet — `ignoredConsole`
+  // starts empty so any error-level message Firefox emits about the pages
+  // fails the gate; a harness-born message gets a pattern here only after a
+  // real run shows it, scoped to that exact message the way WebKit's
+  // sandbox-flag warning is.
+  { name: "firefox", install: "firefox", ignoredConsole: [] },
 ];
 
 // Path prefixes hivecommons.dev serves from sibling GitHub Pages project
