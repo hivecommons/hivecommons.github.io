@@ -136,7 +136,9 @@ baseline to compare a red PR job against.
   by the script); every custom property a script sets (`--hero-h`) is read by CSS; every
   local `url()` (self-hosted `@font-face` files, images) names a committed file whose magic
   bytes match its `format()` hint or extension; and every font file under `assets/fonts/`
-  is referenced by some `url()`. Each rule has a fixture self-test. Zero dependencies.
+  is referenced by some `url()`; and every text and button color-token pair in the dark and
+  light palettes reaches WCAG AA contrast (4.5:1). Each rule has a fixture self-test. Zero
+  dependencies.
 - `node --test scripts/no-js-controls.test.mjs` — static gate over every committed
   non-redirect page's script-only controls: each `<button type="button">` (the kind that
   does nothing until an inline script attaches a handler) must be unreachable without

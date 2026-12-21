@@ -465,6 +465,34 @@ const CLEAN_HTML = `<!doctype html><html lang="en" class="no-js"><head><title>t<
 </script>
 </body></html>`;
 
+test("fixture: contrastRatio matches the WCAG reference values", () => {
+  assert.equal(contrastRatio("000000", "ffffff").toFixed(2), "21.00");
+  assert.equal(contrastRatio("ffffff", "ffffff").toFixed(2), "1.00");
+  assert.equal(contrastRatio("7d7460", "14110b").toFixed(2), "4.07");
+});
+
+test("fixture: a passing palette pair is clean and a failing one is reported per palette and token", () => {
+  const ok = ":root { --bg: #000000; --ink: #ffffff; }";
+  assert.deepEqual(paletteContrastProblems(ok), []);
+  const bad = ":root { --bg: #14110b; --ink-3: #7d7460; }\n@media (prefers-color-scheme: light) {\n  :root { --bg: #f6efe0; --ink-3: #8a7f68; }\n}";
+  const problems = paletteContrastProblems(bad, "s.css");
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^s\.css: dark palette --ink-3 #7d7460 on --bg #14110b is 4\.07:1/);
+  assert.match(problems[1], /^s\.css: light palette --ink-3 #8a7f68 on --bg #f6efe0 is 3\.45:1/);
+});
+
+test("fixture: the light palette inherits tokens it does not redefine, and commented or non-hex tokens are skipped", () => {
+  const css = "/* :root { --ink: #000000; } */\n:root { --bg: #000000; --ink: #ffffff; --honey: var(--x); }\n@media (prefers-color-scheme: light) { :root { --bg: #ffffff; } }";
+  const problems = paletteContrastProblems(css);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /light palette --ink #ffffff on --bg #ffffff is 1\.00:1/);
+});
+
+test("fixture: a filled button pair under 4.5:1 is reported", () => {
+  const css = ":root { --honey: #b8791a; --honey-ink: #fff8e8; }";
+  assert.match(paletteContrastProblems(css).join("\n"), /--honey-ink #fff8e8 on --honey #b8791a is 3\.43:1/);
+});
+
 test("fixture: clean CSS and page pass every rule", () => {
   assert.deepEqual(cssStructureProblems(CLEAN_CSS), []);
   const defs = new Set([...cssCustomPropertyDefinitions(CLEAN_CSS), ...pageCustomPropertyDefinitions(CLEAN_HTML)]);
@@ -725,6 +753,64 @@ test("fixture: fontFilesUnder returns nothing for a missing directory and recurs
 });
 
 // ---------------------------------------------------------------------------
+// Palette contrast: the token pairs the stylesheet paints text with. The dark
+// palette is the top-level `:root`; the light one is the `:root` inside
+// `@media (prefers-color-scheme: light)`, which overrides it. Each pair must
+// reach the WCAG 2.x AA ratio for normal-size text (4.5:1).
+// ---------------------------------------------------------------------------
+
+export const CONTRAST_MIN = 4.5;
+const TEXT_TOKENS = ["--ink", "--ink-2", "--ink-3", "--honey"];
+const SURFACE_TOKENS = ["--bg", "--bg-2", "--bg-3"];
+const FILLED_PAIRS = [["--honey-ink", "--honey"], ["--cta-accent-ink", "--cta-accent"], ["--cta-accent-ink", "--cta-accent-deep"]];
+
+function rootBlocks(css) {
+  const clean = stripComments(css);
+  const light = /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(clean);
+  const lightRange = light ? [light.index, light.index + light[0].length] : null;
+  let dark = "";
+  for (const m of clean.matchAll(/(^|\})\s*:root\s*\{([^}]*)\}/g)) {
+    const at = m.index + m[0].indexOf(":root");
+    if (!lightRange || at < lightRange[0] || at > lightRange[1]) dark += m[2] + ";";
+  }
+  return { dark, light: light ? light[1] : "" };
+}
+
+function hexTokens(block) {
+  const out = {};
+  for (const m of block.matchAll(/(--[\w-]+)\s*:\s*#([0-9a-f]{6})\s*(?=;|$)/gi)) out[m[1]] = m[2].toLowerCase();
+  return out;
+}
+
+export function contrastRatio(a, b) {
+  const lum = (hex) => {
+    const [r, g, bl] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Problems for every token pair under 4.5:1, per palette. A pair is skipped
+// when either token is not a plain #rrggbb in that palette; the light palette
+// inherits what it does not redefine from the dark one.
+export function paletteContrastProblems(css, rel = "css") {
+  const { dark, light } = rootBlocks(css);
+  const palettes = { dark: hexTokens(dark) };
+  if (light) palettes.light = { ...palettes.dark, ...hexTokens(light) };
+  const pairs = [...TEXT_TOKENS.flatMap((fg) => SURFACE_TOKENS.map((bg) => [fg, bg])), ...FILLED_PAIRS];
+  const problems = [];
+  for (const [name, tokens] of Object.entries(palettes)) {
+    for (const [fg, bg] of pairs) {
+      if (!tokens[fg] || !tokens[bg]) continue;
+      const ratio = contrastRatio(tokens[fg], tokens[bg]);
+      if (ratio < CONTRAST_MIN) problems.push(`${rel}: ${name} palette ${fg} #${tokens[fg]} on ${bg} #${tokens[bg]} is ${ratio.toFixed(2)}:1, below ${CONTRAST_MIN}:1`);
+    }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
 // Live gate over the committed site.
 // ---------------------------------------------------------------------------
 
@@ -766,6 +852,10 @@ for (const [rel, { file, pages: linkedBy }] of stylesheets) {
 
   test(`${rel}: comments, strings, braces and parens balance and every declaration is name: value`, () => {
     assert.deepEqual(cssStructureProblems(css, rel), []);
+  });
+
+  test(`${rel}: every text and button token pair reaches WCAG AA (4.5:1) in the dark and light palettes`, () => {
+    assert.deepEqual(paletteContrastProblems(css, rel), []);
   });
 
   test(`${rel}: every var(--x) without a fallback names a custom property defined somewhere`, () => {
