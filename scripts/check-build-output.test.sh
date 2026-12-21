@@ -72,13 +72,13 @@ run_gate() { # run_gate TREE [args...] -> sets OUT and RC
 }
 
 expect_rc() { # expect_rc WANT LABEL
-  if [[ "$RC" == "$1" ]]; then pass "$2 (exit $RC)"; else fail "$2 (want exit $1, got $RC)"; echo "$OUT" | sed 's/^/    | /'; fi
+  if [[ "$RC" == "$1" ]]; then pass "$2 (exit $RC)"; else fail "$2 (want exit $1, got $RC)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 }
 expect_out() { # expect_out REGEX LABEL
-  if grep -Eq -- "$1" <<<"$OUT"; then pass "$2"; else fail "$2 (no match for: $1)"; echo "$OUT" | sed 's/^/    | /'; fi
+  if grep -Eq -- "$1" <<<"$OUT"; then pass "$2"; else fail "$2 (no match for: $1)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 }
 expect_no_out() { # expect_no_out REGEX LABEL
-  if grep -Eq -- "$1" <<<"$OUT"; then fail "$2 (unexpected match for: $1)"; echo "$OUT" | sed 's/^/    | /'; else pass "$2"; fi
+  if grep -Eq -- "$1" <<<"$OUT"; then fail "$2 (unexpected match for: $1)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; else pass "$2"; fi
 }
 
 echo "case: a build output containing every published artifact passes"
@@ -165,7 +165,7 @@ for rel in index.html stories/index.html 404.html sitemap.xml robots.txt \
            assets/logo.png assets/fonts/x.woff2; do
   if grep -qx "$rel" <<<"$OUT"; then pass "--list names $rel"; else fail "--list names $rel"; fi
 done
-if [[ "$(grep -c . <<<"$OUT")" -eq 12 ]]; then pass "--list names exactly twelve artifacts"; else fail "--list names exactly twelve artifacts (got $(grep -c . <<<"$OUT"))"; echo "$OUT" | sed 's/^/    | /'; fi
+if [[ "$(grep -c . <<<"$OUT")" -eq 12 ]]; then pass "--list names exactly twelve artifacts"; else fail "--list names exactly twelve artifacts (got $(grep -c . <<<"$OUT"))"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 
 echo "case: the result does not depend on the caller's cwd"
 root="$(new_tree other-cwd)"
@@ -203,7 +203,7 @@ if (( listed == root_artifacts + map_count + asset_count )); then
   pass "list size $listed matches 8 root artifacts + $map_count MAP pages + $asset_count assets"
 else
   fail "list size $listed does not match 8 root artifacts + $map_count MAP pages + $asset_count assets"
-  echo "$OUT" | sed 's/^/    | /'
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
 fi
 
 echo

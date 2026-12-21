@@ -8,7 +8,8 @@
 // `*.test.mjs` is skipped by the glob without a word, a shell script whose
 // executable bit was lost fails only at run time, and README `## Checks` and the
 // pull request template's `## Checks run locally` are the only inventories a
-// contributor reads. Each rule has a fixture self-test.
+// contributor reads. The shellcheck step over those shell scripts (#468) is
+// pinned too, or deleting it would merge green. Each rule has a fixture self-test.
 // Zero dependencies.
 // Usage: node --test scripts/ci-wiring.test.mjs
 import { test } from "node:test";
@@ -24,6 +25,7 @@ const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
 const README = join(ROOT, "README.md");
 const PR_TEMPLATE = join(ROOT, ".github", "pull_request_template.md");
 const NODE_GLOB = "node --test scripts/*.test.mjs";
+const SHELL_LINT = "shellcheck make-redirects.sh scripts/*.sh";
 
 // --- parsing ---------------------------------------------------------------
 
@@ -98,6 +100,11 @@ export function wiringProblems(yaml, { scripts, readme, prTemplate, nodeSources 
   if (!globRuns.length) problems.push(`no job runs \`${NODE_GLOB}\` (every scripts/*.test.mjs gate depends on that one step)`);
   else if (globRuns.some((j) => isGatedByCondition(j.body))) problems.push(`the job running \`${NODE_GLOB}\` carries an \`if:\`, so node gates can be skipped`);
 
+  // Exact match, so `|| true` or a --severity that hides findings does not count.
+  const lintJobs = jobs.filter((j) => runCommands(j.body).includes(SHELL_LINT));
+  if (!lintJobs.length) problems.push(`no job runs \`${SHELL_LINT}\` (nothing else statically analyzes the shell gates)`);
+  else if (lintJobs.every((j) => isGatedByCondition(j.body))) problems.push(`\`${SHELL_LINT}\` runs only in conditional jobs (${lintJobs.map((j) => j.name).join(", ")})`);
+
   for (const gate of shellGates) {
     const runs = invocations(jobs, gate);
     if (!runs.length) problems.push(`scripts/${gate} is a gate but no links.yml step runs it`);
@@ -134,6 +141,7 @@ export function wiringProblems(yaml, { scripts, readme, prTemplate, nodeSources 
     if (local === undefined) problems.push(".github/pull_request_template.md has no `## Checks run locally` section");
     else {
       if (!local.includes(NODE_GLOB)) problems.push(`.github/pull_request_template.md \`## Checks run locally\` does not list \`${NODE_GLOB}\``);
+      if (!local.includes(SHELL_LINT)) problems.push(`.github/pull_request_template.md \`## Checks run locally\` does not list \`${SHELL_LINT}\``);
       for (const s of [...shellGates, ...shellTests]) {
         if (!local.includes(`scripts/${s}`)) problems.push(`.github/pull_request_template.md \`## Checks run locally\` does not list scripts/${s}`);
       }
@@ -232,6 +240,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@sha
+      - name: Lint shell scripts
+        run: shellcheck make-redirects.sh scripts/*.sh
       - name: Self-test check-links
         run: scripts/check-links.test.sh
       - name: Self-test check-redirects
@@ -248,7 +258,7 @@ jobs:
 
 const SCRIPTS = ["check-links.sh", "check-links.test.sh", "check-redirects.sh", "check-redirects.test.sh", "page-x.test.mjs"];
 const SOURCES = { "page-x.test.mjs": 'import { test } from "node:test";\n' };
-const PR_TEMPLATE_OK = `## Summary\n\n## Checks run locally\n\n- [ ] \`node --test scripts/*.test.mjs\`\n- [ ] \`scripts/check-links.sh --external-warn\`\n- [ ] \`scripts/check-links.test.sh\`\n- [ ] \`scripts/check-redirects.test.sh\`\n- [ ] \`scripts/check-redirects.sh\`\n\n## Checklist\n`;
+const PR_TEMPLATE_OK = `## Summary\n\n## Checks run locally\n\n- [ ] \`node --test scripts/*.test.mjs\`\n- [ ] \`shellcheck make-redirects.sh scripts/*.sh\`\n- [ ] \`scripts/check-links.sh --external-warn\`\n- [ ] \`scripts/check-links.test.sh\`\n- [ ] \`scripts/check-redirects.test.sh\`\n- [ ] \`scripts/check-redirects.sh\`\n\n## Checklist\n`;
 const README_OK = `# Site\n\n## Checks\n\n- \`scripts/check-links.sh\` — a\n- \`scripts/check-links.test.sh\` — b\n- \`scripts/check-redirects.sh\` — c\n- \`scripts/check-redirects.test.sh\` — d\n- \`node --test scripts/page-x.test.mjs\` — e\n\n## Next\n`;
 
 test("fixture: jobs, run commands (inline and block) and if: gating are parsed", () => {
@@ -256,7 +266,7 @@ test("fixture: jobs, run commands (inline and block) and if: gating are parsed",
   assert.deepEqual(jobs.map((j) => j.name), ["availability", "links", "test", "redirects"]);
   assert.ok(isGatedByCondition(jobs[0].body));
   assert.ok(!isGatedByCondition(jobs[2].body));
-  assert.deepEqual(runCommands(jobs[2].body), ["scripts/check-links.test.sh", "scripts/check-redirects.test.sh", "node --test scripts/*.test.mjs"]);
+  assert.deepEqual(runCommands(jobs[2].body), [SHELL_LINT, "scripts/check-links.test.sh", "scripts/check-redirects.test.sh", "node --test scripts/*.test.mjs"]);
   const block = runCommands(jobs[0].body);
   assert.equal(block.length, 1);
   assert.match(block[0], /^for url in https:\/\/a\.test\/ \\\n\s+https:\/\/a\.test\/x\/; do\n\s+curl "\$url"\ndone$/, "block scalar keeps relative indentation, drops the YAML indent");
@@ -310,6 +320,18 @@ test("fixture: the node glob step is required and must be unconditional", () => 
   assert.ok(wiringProblems(opaque, { scripts: SCRIPTS, nodeSources: SOURCES }).some((p) => p.includes("carries an `if:`")));
   const enumerated = YAML.replace("node --test scripts/*.test.mjs", "node --test scripts/page-x.test.mjs");
   assert.ok(wiringProblems(enumerated, { scripts: SCRIPTS, nodeSources: SOURCES }).some((p) => p.startsWith("no job runs `node --test scripts/*.test.mjs`")));
+});
+
+test("fixture: the shellcheck step is required, unweakened and unconditional", () => {
+  const missing = `no job runs \`${SHELL_LINT}\` (nothing else statically analyzes the shell gates)`;
+  const check = (yaml) => wiringProblems(yaml, { scripts: SCRIPTS, nodeSources: SOURCES });
+  assert.deepEqual(check(YAML.replace(`        run: ${SHELL_LINT}\n`, "")), [missing]);
+  assert.deepEqual(check(YAML.replace(SHELL_LINT, `${SHELL_LINT} || true`)), [missing]);
+  assert.deepEqual(check(YAML.replace(SHELL_LINT, "shellcheck --severity=error make-redirects.sh scripts/*.sh")), [missing]);
+  const gated = check(YAML.replace("  test:\n    runs-on", "  test:\n    if: github.event_name == 'schedule'\n    runs-on"));
+  assert.ok(gated.includes(`\`${SHELL_LINT}\` runs only in conditional jobs (test)`), gated.join("\n"));
+  const unlisted = wiringProblems(YAML, { scripts: SCRIPTS, prTemplate: PR_TEMPLATE_OK.replace(SHELL_LINT, ""), nodeSources: SOURCES });
+  assert.deepEqual(unlisted, [`.github/pull_request_template.md \`## Checks run locally\` does not list \`${SHELL_LINT}\``]);
 });
 
 test("fixture: an `if:` that only trims schedule/dispatch events leaves the job unconditional for PR/push", () => {

@@ -206,24 +206,26 @@ extract_markdown_urls() {
     awk -v file="$file" 'NF { print file "\t" $0 }'
 }
 
-find "$ROOT" -name '*.html' -not -path "$WORK_DIR/*" -print | sort |
-  while IFS= read -r file; do
-    rel="${file#$ROOT/}"
-    extract_html_links "$rel"
-  done > "$WORK_DIR/links.tsv"
-# Every committed *.md file, with the same skips doc-paths.test.mjs uses for
-# "every committed *.md": node_modules appears only after `npm ci` for the
-# viewport gate and ships third-party packaged READMEs; .git and the work dir
-# are not repo content.
-find "$ROOT" -name '*.md' -not -path "$WORK_DIR/*" -not -path "$ROOT/.git/*" \
-  -not -path "$ROOT/node_modules/*" -print | sort |
-  while IFS= read -r file; do
-    rel="${file#$ROOT/}"
-    extract_markdown_urls "$rel"
-  done >> "$WORK_DIR/links.tsv"
-extract_redirect_targets >> "$WORK_DIR/links.tsv"
-extract_security_txt_uris >> "$WORK_DIR/links.tsv"
-extract_llms_txt_urls >> "$WORK_DIR/links.tsv"
+{
+  find "$ROOT" -name '*.html' -not -path "$WORK_DIR/*" -print | sort |
+    while IFS= read -r file; do
+      rel="${file#"$ROOT"/}"
+      extract_html_links "$rel"
+    done
+  # Every committed *.md file, with the same skips doc-paths.test.mjs uses for
+  # "every committed *.md": node_modules appears only after `npm ci` for the
+  # viewport gate and ships third-party packaged READMEs; .git and the work dir
+  # are not repo content.
+  find "$ROOT" -name '*.md' -not -path "$WORK_DIR/*" -not -path "$ROOT/.git/*" \
+    -not -path "$ROOT/node_modules/*" -print | sort |
+    while IFS= read -r file; do
+      rel="${file#"$ROOT"/}"
+      extract_markdown_urls "$rel"
+    done
+  extract_redirect_targets
+  extract_security_txt_uris
+  extract_llms_txt_urls
+} > "$WORK_DIR/links.tsv"
 
 sort -u "$WORK_DIR/links.tsv" > "$WORK_DIR/links.dedup.tsv"
 

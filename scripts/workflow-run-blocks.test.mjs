@@ -18,6 +18,8 @@
 // - extracts every `run: |` block from every workflow under .github/workflows/
 //   and hands each to `bash -n`, so an edit-time syntax slip in any block —
 //   not just the alert ones — fails the `test` job on the PR that made it;
+// - pipes the same blocks through shellcheck (#468) for the semantic slips
+//   bash -n accepts; skipped when shellcheck is not installed, except in CI;
 // - pins each alert job's contract: `if: failure() && github.event_name ==
 //   'schedule'` (plus its own cron for weekly-alert), its `needs:` list,
 //   `permissions: issues: write`, gh authenticating as the job's own token,
@@ -33,7 +35,7 @@
 //   policy violation — still fails the job.
 // The `node --test scripts/*.test.mjs` glob picks this file up automatically.
 // Each rule has a fixture self-test. Zero dependencies beyond the bash every
-// shell gate already uses.
+// shell gate already uses and, for that one check, shellcheck.
 // Usage: node --test scripts/workflow-run-blocks.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -101,10 +103,18 @@ export function bashParseError(script) {
   return run.status === 0 ? null : run.stderr.trim().split("\n")[0];
 }
 
-// Every bash `run: |` block in every workflow must parse. A step declaring a
+// shellcheck on a script: null when clean, else its findings (or why it could
+// not run). --shell=bash because a run block has no shebang to declare it.
+export function shellcheckFindings(script, spawn = spawnSync) {
+  const run = spawn("shellcheck", ["--shell=bash", "--format=gcc", "-"], { input: script, encoding: "utf8" });
+  return run.status === 0 ? null : (run.stdout || run.stderr || String(run.error)).trim();
+}
+
+// Every bash `run: |` block in every workflow must satisfy the checker: bash -n
+// by default, or shellcheckFindings with its `tool` name. A step declaring a
 // non-bash `shell:` is skipped: bash -n would misparse it, not check it. A
 // workflow set with no bash block at all is reported, not passed vacuously.
-export function bashSyntaxProblems(workflows, parseError = bashParseError) {
+export function bashSyntaxProblems(workflows, parseError = bashParseError, tool = "bash -n") {
   const problems = [];
   let checked = 0;
   for (const { file, yaml } of workflows) {
@@ -112,10 +122,10 @@ export function bashSyntaxProblems(workflows, parseError = bashParseError) {
       if (!entry.shell.startsWith("bash")) continue;
       checked++;
       const error = parseError(entry.script);
-      if (error) problems.push(`${file}: the \`${entry.job}\` job's run block fails bash -n (${error})`);
+      if (error) problems.push(`${file}: the \`${entry.job}\` job's run block fails ${tool} (${error})`);
     }
   }
-  if (!checked) problems.push("no bash `run: |` block found in any workflow: the bash -n check is vacuous");
+  if (!checked) problems.push(`no bash \`run: |\` block found in any workflow: the ${tool} check is vacuous`);
   return problems;
 }
 
@@ -364,6 +374,16 @@ test("fixture: bash -n accepts a sound script and reports a broken one", () => {
   assert.ok(error && /syntax error|unexpected end of file/.test(error), `got ${JSON.stringify(error)}`);
 });
 
+test("fixture: shellcheck findings are reported, and so is a shellcheck that cannot run", () => {
+  assert.equal(shellcheckFindings("echo ok\n", () => ({ status: 0, stdout: "" })), null);
+  assert.equal(shellcheckFindings("rm $x\n", () => ({ status: 1, stdout: "-:1:4: note: SC2086\n" })), "-:1:4: note: SC2086");
+  assert.equal(shellcheckFindings("", () => ({ status: 3, stdout: "", stderr: "bad option\n" })), "bad option");
+  assert.equal(shellcheckFindings("", () => ({ status: null, stdout: null, stderr: null, error: new Error("ENOENT") })), "Error: ENOENT");
+  const workflows = [{ file: "w.yml", yaml: "name: x\njobs:\n  a:\n    steps:\n      - run: |\n          rm $x\n" }];
+  assert.deepEqual(bashSyntaxProblems(workflows, () => "SC2086", "shellcheck"), ["w.yml: the `a` job's run block fails shellcheck (SC2086)"]);
+  assert.deepEqual(bashSyntaxProblems([], () => null, "shellcheck"), ["no bash `run: |` block found in any workflow: the shellcheck check is vacuous"]);
+});
+
 test("fixture: every bash run block is checked, a non-bash shell is skipped, and a rejected block is reported", () => {
   const workflows = [
     { file: ".github/workflows/links.yml", yaml: ALERT_YAML },
@@ -485,6 +505,12 @@ const fossaYaml = readFileSync(join(WORKFLOWS_DIR, "fossa.yml"), "utf8");
 
 test("every run: | block in every workflow parses as bash", () => {
   assert.deepEqual(bashSyntaxProblems(workflows), [], "a run block bash rejects executes only when something is already broken, so nothing else would ever catch it (#457)");
+});
+
+// A contributor without shellcheck can still run the suite; CI may never skip.
+const skipLint = !process.env.CI && spawnSync("shellcheck", ["--version"]).status !== 0 ? "shellcheck is not installed" : false;
+test("every run: | block in every workflow passes shellcheck", { skip: skipLint }, () => {
+  assert.deepEqual(bashSyntaxProblems(workflows, shellcheckFindings, "shellcheck"), [], "fix the block, or add an inline `# shellcheck disable=SCnnnn` with its reason (#468)");
 });
 
 test("links.yml availability-alert holds the outage-alert contract", () => {

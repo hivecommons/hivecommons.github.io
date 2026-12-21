@@ -10,11 +10,12 @@ were written for `hivecommons/hive` and do not apply here.
 
 Run the checks from the repository root. The README's
 [Local preview and running the checks](README.md#local-preview-and-running-the-checks)
-section lists them, and they need only Python 3 and Node.js 26, the version CI pins
-(no `npm install`):
+section lists them, and they need only Python 3, Node.js 26, the version CI pins
+(no `npm install`), and [ShellCheck](https://www.shellcheck.net/) for the shell lint:
 
 ```sh
 node --test scripts/*.test.mjs
+shellcheck make-redirects.sh scripts/*.sh
 scripts/check-links.test.sh
 scripts/check-redirects.test.sh
 scripts/check-redirects.sh

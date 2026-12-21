@@ -183,6 +183,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
+      - name: Lint shell scripts
+        # The self-tests below only execute the paths their fixtures reach; this
+        # reads every line (#468). No --severity: unquoted expansions (SC2086,
+        # SC2295) are only info-level. shellcheck ships in the runner image, and
+        # a missing binary fails the step. A deliberate idiom gets an inline
+        # `# shellcheck disable=SCnnnn` with its reason, not a looser flag here.
+        run: shellcheck make-redirects.sh scripts/*.sh
       - name: Self-test check-links
         run: scripts/check-links.test.sh
       - name: Self-test check-redirects

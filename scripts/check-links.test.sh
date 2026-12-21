@@ -67,13 +67,13 @@ run_checker() {
 }
 
 expect_rc() { # expect_rc WANT LABEL
-  if [[ "$RC" == "$1" ]]; then pass "$2 (exit $RC)"; else fail "$2 (want exit $1, got $RC)"; echo "$OUT" | sed 's/^/    | /'; fi
+  if [[ "$RC" == "$1" ]]; then pass "$2 (exit $RC)"; else fail "$2 (want exit $1, got $RC)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 }
 expect_out() { # expect_out REGEX LABEL
-  if grep -Eq -- "$1" <<<"$OUT"; then pass "$2"; else fail "$2 (no match for: $1)"; echo "$OUT" | sed 's/^/    | /'; fi
+  if grep -Eq -- "$1" <<<"$OUT"; then pass "$2"; else fail "$2 (no match for: $1)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 }
 expect_no_out() { # expect_no_out REGEX LABEL
-  if grep -Eq -- "$1" <<<"$OUT"; then fail "$2 (unexpected match for: $1)"; echo "$OUT" | sed 's/^/    | /'; else pass "$2"; fi
+  if grep -Eq -- "$1" <<<"$OUT"; then fail "$2 (unexpected match for: $1)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; else pass "$2"; fi
 }
 
 echo "case: clean site with every internal link form resolving"

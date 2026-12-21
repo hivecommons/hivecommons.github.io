@@ -64,6 +64,12 @@ local model of what Pages publishes.
   Paths listed in its `PROJECT_SITES` array (currently /software-factory/ and /benchmarks/, served on
   hivecommons.dev by the sibling `hivecommons/software-factory` and `hivecommons/benchmarks` Pages repos) have no file in
   this tree and are probed live instead of being resolved against it.
+- `shellcheck make-redirects.sh scripts/*.sh` — static analysis of every shell script in
+  the repository (#468). The self-tests execute only the paths their fixtures reach, so an
+  unquoted expansion or a masked exit code elsewhere would merge green. It runs in the
+  `test` job at shellcheck's own default severity, which includes the info-level quoting
+  findings; a deliberate idiom gets an inline `# shellcheck disable=SCnnnn` comment with
+  its reason. `scripts/ci-wiring.test.mjs` pins the step.
 - `scripts/check-links.test.sh` — fixture-based self-test of the link checker; runs
   offline (fake `curl`).
 - `node --test scripts/story-dialog.test.mjs` — runs the Share-your-story dialog script
@@ -468,7 +474,8 @@ local model of what Pages publishes.
   `availability` alone is accepted, while an unrecognised expression is not; every
   `scripts/*.sh` gate has a sibling self-test; no `.mjs` that imports `node:test` sits
   outside the glob's `*.test.mjs` name; the workflow runs on `pull_request` and on push
-  to `main`; every shell script is executable; and this `## Checks` section names every
+  to `main`; every shell script is executable; an unconditional job runs the `shellcheck`
+  command above verbatim; and this `## Checks` section names every
   gate and self-test. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/actions-if.test.mjs` — direct unit test of `scripts/actions-if.mjs`,
   the job-level `if:` evaluator `ci-wiring.test.mjs` and `workflow-docs.test.mjs` share: `==`/`!=` on
@@ -531,7 +538,9 @@ local model of what Pages publishes.
   fails nothing until the next outage — the moment the alert path is needed. The gate
   extracts every `run: |` block from every workflow under `.github/workflows/` and
   hands each to `bash -n`, so an edit-time syntax slip in any block fails
-  `node --test scripts/*.test.mjs` on the PR that made it, and it pins the escalation
+  `node --test scripts/*.test.mjs` on the PR that made it, and through `shellcheck` for
+  the semantic slips `bash -n` accepts (skipped where shellcheck is not installed, never
+  in CI); and it pins the escalation
   paths' contracts: each alert job's `if: failure() && github.event_name == 'schedule'`
   (plus its own `github.event.schedule` gate for `weekly-alert`), its `needs:` list,
   `permissions: issues: write`, gh authenticating as the job's own token, and both
@@ -541,7 +550,7 @@ local model of what Pages publishes.
   captured, the exact `grep -q 'was not found'` trigger, a fallback `fossa test` of
   the PR revision without `--diff`, and a final `exit "$rc"` so any other failure
   still fails the job. Each rule has a fixture self-test. Zero dependencies beyond
-  the bash every shell gate already uses.
+  the bash every shell gate already uses and shellcheck.
 - `node --test scripts/dependabot-config.test.mjs` — static gate over
   `.github/dependabot.yml`, the only thing that moves the SHA pins
   `workflow-hardening.test.mjs` requires: the file exists and is `version: 2`; every
@@ -599,7 +608,8 @@ local model of what Pages publishes.
 ## Local preview and running the checks
 
 Prerequisites: Python 3 (any recent version) for previewing, and Node.js 26 (the `node --test`
-runner; the `test` job pins that major with `actions/setup-node`) for the gates; no
+runner; the `test` job pins that major with `actions/setup-node`) and
+[ShellCheck](https://www.shellcheck.net/) (preinstalled on CI's runner) for the gates; no
 `npm install` is needed. The rendered-viewport layout gate is the one exception — it drives
 real headless browsers (Chromium, WebKit and Firefox), so it needs Playwright: `npm ci` installs the
 pinned version (the tree's one dependency, rotated by Dependabot's npm ecosystem); run it
@@ -608,6 +618,7 @@ locally only when changing page layout.
 ```sh
 python3 -m http.server 8000     # then open http://localhost:8000/
 node --test scripts/*.test.mjs  # every Node gate (what CI runs)
+shellcheck make-redirects.sh scripts/*.sh # shell lint (needs ShellCheck)
 scripts/check-links.test.sh     # link-checker self-test (offline)
 scripts/check-redirects.test.sh # redirect-gate self-test (offline)
 scripts/check-redirects.sh      # redirect-page drift gate
