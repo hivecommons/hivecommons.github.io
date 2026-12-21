@@ -163,7 +163,11 @@ baseline to compare a red PR job against.
   local `url()` (self-hosted `@font-face` files, images) names a committed file whose magic
   bytes match its `format()` hint or extension; and every font file under `assets/fonts/`
   is referenced by some `url()`; and every text and button color-token pair in the dark and
-  light palettes reaches WCAG AA contrast (4.5:1). Each rule has a fixture self-test. Zero
+  light palettes reaches WCAG AA contrast (4.5:1); and every `:focus`/`:focus-visible` rule
+  that suppresses the outline must paint a replacement indicator (`box-shadow`, `border`
+  or `background`) in the same block, while some rule keeps a visible focus ring on the
+  bare `a`, `button` and `[tabindex]` selectors, so the keyboard focus indicator cannot be
+  dropped or narrowed silently (WCAG 2.4.7, #454). Each rule has a fixture self-test. Zero
   dependencies.
 - `node --test scripts/no-js-controls.test.mjs` — static gate over every committed
   non-redirect page's script-only controls: each `<button type="button">` (the kind that

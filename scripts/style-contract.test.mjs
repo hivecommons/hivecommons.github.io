@@ -431,6 +431,161 @@ export function unguardedSmoothScroll(css, label = "css") {
 }
 
 // ---------------------------------------------------------------------------
+// Keyboard focus visibility (WCAG 2.4.7). The focus ring is painted entirely
+// by CSS: a global rule for `a`/`button`/`[tabindex]` plus component rules
+// that trade the outline for a box-shadow. Neither the stub-DOM tests (they
+// prove keyboard *handler* logic) nor the rendered-viewport gate (it drives
+// everything by mouse click) can see the ring, so two regressions ship
+// silently: an `outline: none` whose box-shadow half was dropped leaves the
+// control with no indicator at all, and a deleted or narrowed global rule
+// takes the ring off every link and button on the site. These rules keep
+// both failures loud. Zero dependencies.
+// ---------------------------------------------------------------------------
+
+// Leaf rule blocks (a prelude that is a selector, not an at-statement) with
+// their declarations as [name, value] pairs, so a rule can be read together
+// with what it declares. Same string/comment/paren discipline as
+// cssStructureProblems; the prelude is whitespace-normalized for matching.
+export function cssRuleBlocks(css) {
+  const clean = stripComments(css);
+  const blocks = [];
+  const stack = [{ prelude: null, line: 1, text: "" }];
+  const top = () => stack[stack.length - 1];
+  let line = 1;
+  let paren = 0;
+  let i = 0;
+  while (i < clean.length) {
+    const ch = clean[i];
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < clean.length && clean[j] !== ch && clean[j] !== "\n") j += clean[j] === "\\" ? 2 : 1;
+      top().text += ch + " ".repeat(Math.max(0, j - i - 1)) + ch;
+      i = j + 1;
+      continue;
+    }
+    if (ch === "\n") line++;
+    if (ch === "(") paren++;
+    else if (ch === ")") paren--;
+    if (ch === "{" && paren === 0) {
+      const frame = top();
+      const cut = frame.text.lastIndexOf(";") + 1;
+      const prelude = frame.text.slice(cut).trim().replace(/\s+/g, " ");
+      frame.text = frame.text.slice(0, cut);
+      stack.push({ prelude: prelude || "?", line, text: "" });
+      i++;
+      continue;
+    }
+    if (ch === "}" && paren === 0) {
+      if (stack.length > 1) {
+        const frame = stack.pop();
+        if (!frame.prelude.startsWith("@")) {
+          const decls = splitDeclarations(frame.text).map(parseDeclaration).filter(Boolean);
+          blocks.push({ prelude: frame.prelude, line: frame.line, decls });
+        }
+      }
+      i++;
+      continue;
+    }
+    top().text += ch;
+    i++;
+  }
+  return blocks;
+}
+
+function parseDeclaration(chunk) {
+  const m = /^([-\w]+)\s*:\s*([\s\S]+)$/.exec(chunk.trim());
+  return m ? [m[1].toLowerCase(), m[2].replace(/!\s*important\s*$/i, "").trim()] : null;
+}
+
+// Comma-separated selectors of a prelude, split outside () and [].
+function selectorList(prelude) {
+  const parts = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of prelude) {
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
+    if (ch === "," && depth === 0) { parts.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+// A selector that styles the focused element itself (not `:focus-within`, not
+// a descendant of a focused element).
+function isFocusSelector(sel) {
+  return /:focus(?:-visible)?\s*$/.test(sel);
+}
+
+// `none`, `0`, `0px`, the CSS-wide keywords and `transparent` paint nothing.
+const INERT_VALUE = /^(?:none|0[a-z]*|transparent|initial|inherit|unset|revert)$/i;
+
+function outlineSuppressed(decls) {
+  return decls.some(([name, value]) => (name === "outline" || name === "outline-width") && INERT_VALUE.test(value));
+}
+
+const REPLACEMENT_PROPS = new Set(["box-shadow", "border", "border-color", "background", "background-color"]);
+
+function hasReplacementIndicator(decls) {
+  return decls.some(([name, value]) => REPLACEMENT_PROPS.has(name) && !INERT_VALUE.test(value));
+}
+
+// Whether the block paints a ring a keyboard user can see: an outline whose
+// width token is not zero/none and whose color is not transparent, or a
+// box-shadow. A var() width cannot be resolved statically and counts as
+// visible (the var-without-fallback rule already keeps it defined).
+function paintsVisibleRing(decls) {
+  for (const [name, value] of decls) {
+    if (name === "box-shadow" && !INERT_VALUE.test(value)) return true;
+    if (name === "outline" || name === "outline-width") {
+      if (INERT_VALUE.test(value)) continue;
+      if (/(?:^|\s)transparent(?:\s|$)/i.test(value)) continue;
+      const width = value.split(/\s+/)[0].toLowerCase();
+      if (INERT_VALUE.test(width)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Rule 1: a block that styles a focused element may suppress the outline only
+// if the same block paints a replacement (box-shadow, border, background).
+export function focusSuppressionProblems(css, label = "css") {
+  const problems = [];
+  for (const block of cssRuleBlocks(css)) {
+    if (!selectorList(block.prelude).some(isFocusSelector)) continue;
+    if (outlineSuppressed(block.decls) && !hasReplacementIndicator(block.decls)) {
+      problems.push(`${label} line ${block.line}: "${block.prelude}" suppresses the outline but sets no replacement indicator (box-shadow, border or background) in the same block`);
+    }
+  }
+  return problems;
+}
+
+// Rule 2: some :focus/:focus-visible rule must paint a visible ring for every
+// catch-all part (`a`, `button`, `[tabindex]`), so the global indicator
+// cannot be deleted or narrowed to a subset of controls. Coverage may be
+// split across blocks, but only a selector that is exactly the bare part
+// (`a:focus-visible`, not `.card a:focus-visible` or `a.x:focus-visible`)
+// covers it — anything else styles a subset of those elements.
+export const GLOBAL_FOCUS_PARTS = ["a", "button", "[tabindex]"];
+
+export function missingGlobalFocusRule(css, label = "css") {
+  const covered = new Set();
+  for (const block of cssRuleBlocks(css)) {
+    if (!paintsVisibleRing(block.decls)) continue;
+    for (const sel of selectorList(block.prelude)) {
+      for (const part of GLOBAL_FOCUS_PARTS) {
+        if (sel === `${part}:focus` || sel === `${part}:focus-visible`) covered.add(part);
+      }
+    }
+  }
+  const missing = GLOBAL_FOCUS_PARTS.filter((p) => !covered.has(p));
+  if (!missing.length) return [];
+  return [`${label}: no :focus rule paints a visible ring for ${missing.map((p) => `\`${p}\``).join(", ")} — the global focus indicator was deleted or narrowed (WCAG 2.4.7 Focus Visible)`];
+}
+
+// ---------------------------------------------------------------------------
 // Fixture self-tests: prove every rule both passes clean input and fires.
 // ---------------------------------------------------------------------------
 
@@ -445,6 +600,8 @@ const CLEAN_CSS = `/* header */
 .js .e.is-on { display: block; }
 .no-js .e { display: none; }
 .f { --i: 2; animation-delay: calc(var(--i) * 1s); height: var(--hero-h); }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--bg); }
+.g:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--bg); }
 `;
 
 const CLEAN_HTML = `<!doctype html><html lang="en" class="no-js"><head><title>t</title>
@@ -513,6 +670,8 @@ test("fixture: clean CSS and page pass every rule", () => {
   assert.deepEqual(missingCssDataSelectors(CLEAN_CSS, [markupOnly(CLEAN_HTML)]), []);
   assert.deepEqual(localStylesheetHrefs(CLEAN_HTML), ["/style.css"]);
   assert.deepEqual(unguardedSmoothScroll(CLEAN_CSS), []);
+  assert.deepEqual(focusSuppressionProblems(CLEAN_CSS), []);
+  assert.deepEqual(missingGlobalFocusRule(CLEAN_CSS), []);
 });
 
 test("fixture: unbalanced braces are reported with the opening line", () => {
@@ -623,6 +782,61 @@ test("fixture: an unguarded, wrongly guarded, !important or last-in-block scroll
   assert.deepEqual(unguardedSmoothScroll(`@media screen and (not (prefers-reduced-motion: no-preference)) { html { scroll-behavior: smooth } }`).length, 1);
   // A prelude mentioning scroll-behavior must not hide the declarations nested inside it.
   assert.deepEqual(unguardedSmoothScroll(`@supports (scroll-behavior: smooth) {\n html { scroll-behavior: smooth; }\n}`).map((e) => /line (\d+)/.exec(e)[1]), ["2"]);
+});
+
+test("fixture: a :focus rule may suppress the outline only when the same block paints a replacement", () => {
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--bg); }`), []);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus { outline: 0; border-color: var(--honey); }`), []);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { outline: 2px solid red; }`), []);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus { outline-width: 2px; }`), []);
+  // Not a focus rule, or a focus rule with nothing suppressed.
+  assert.deepEqual(focusSuppressionProblems(`.a:hover { outline: none; }`), []);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-within { outline: none; }`), []);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible .child { outline: none; }`), []);
+  assert.deepEqual(focusSuppressionProblems(`/* .a:focus-visible { outline: none; } */ .b { color: red; }`), []);
+  assert.deepEqual(focusSuppressionProblems(`.b { content: "}"; }\n.a:focus-visible { outline: none; background: var(--bg); }`), []);
+  // Suppressed with no replacement in the same block: reported with its line.
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { outline: none; }`, "style.css"), [
+    'style.css line 1: ".a:focus-visible" suppresses the outline but sets no replacement indicator (box-shadow, border or background) in the same block',
+  ]);
+  assert.deepEqual(focusSuppressionProblems(`@media (min-width: 40em) {\n  .a:focus-visible { outline-width: 0; }\n}`, "style.css"), [
+    'style.css line 2: ".a:focus-visible" suppresses the outline but sets no replacement indicator (box-shadow, border or background) in the same block',
+  ]);
+  // An inert replacement value is no replacement.
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { outline: none; box-shadow: none; }`).length, 1);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { outline: 0; background: transparent; }`).length, 1);
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { outline: 0; border: 0; }`).length, 1);
+  // A mixed :hover/:focus-visible selector list still guards its focus half.
+  assert.deepEqual(focusSuppressionProblems(`.a:hover,\n.b:focus-visible { outline: none; color: red; }`), [
+    'css line 2: ".a:hover, .b:focus-visible" suppresses the outline but sets no replacement indicator (box-shadow, border or background) in the same block',
+  ]);
+  // A backslash-escaped quote inside a string and a "{" with no prelude are
+  // walked without tripping the block scanner (cssStructureProblems flags the
+  // prelude-less "{" separately).
+  assert.deepEqual(focusSuppressionProblems(`.a:focus-visible { content: "a\\"b { ; }"; outline: none; box-shadow: 0 0 0 2px red; }`), []);
+  assert.deepEqual(focusSuppressionProblems(`{ outline: none; }`), []);
+});
+
+test("fixture: the global a/button/[tabindex] focus ring cannot be deleted or narrowed", () => {
+  const ring = `a:focus-visible, button:focus-visible, [tabindex]:focus-visible {\n  outline: 2px solid var(--focus);\n}`;
+  assert.deepEqual(missingGlobalFocusRule(ring), []);
+  // Coverage may be split across blocks, and :focus counts like :focus-visible.
+  assert.deepEqual(missingGlobalFocusRule(`a:focus { outline: 2px solid red; }\nbutton:focus-visible, [tabindex]:focus-visible { box-shadow: 0 0 0 2px red; }`), []);
+  // A box-shadow ring counts; a rule without a ring does not.
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible, button:focus-visible, [tabindex]:focus-visible { box-shadow: 0 0 0 2px red; }`), []);
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline-offset: 2px; }`, "s.css"), [
+    "s.css: no :focus rule paints a visible ring for `a`, `button`, `[tabindex]` — the global focus indicator was deleted or narrowed (WCAG 2.4.7 Focus Visible)",
+  ]);
+  // Deleted, narrowed to a subset, or made invisible.
+  assert.deepEqual(missingGlobalFocusRule(``).length, 1);
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible, [tabindex]:focus-visible { outline: 2px solid red; }`).length, 1);
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: none; }`).length, 1);
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid transparent; }`).length, 1);
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible { outline: 0 solid red; }`).length, 1);
+  // A rule for a descendant of a focused element, or a narrowed compound, covers nothing.
+  assert.deepEqual(missingGlobalFocusRule(`.card a:focus-visible { outline: 2px solid red; }`).length, 1);
+  assert.deepEqual(missingGlobalFocusRule(`a:focus-visible .child { outline: 2px solid red; }`).length, 1);
+  assert.deepEqual(missingGlobalFocusRule(`a.x:focus-visible { outline: 2px solid red; }`).length, 1);
 });
 
 test("fixture: a CSS data-* selector that no page's markup carries is reported", () => {
@@ -930,6 +1144,25 @@ for (const p of pages) {
   for (const s of inlineStyles(p.html)) {
     test(`${p.rel}: inline <style> at line ${s.line} guards scroll-behavior: smooth behind prefers-reduced-motion`, () => {
       assert.deepEqual(unguardedSmoothScroll(s.css, `${p.rel}:${s.line}`), []);
+    });
+  }
+}
+
+for (const [rel, { file }] of stylesheets) {
+  if (!existsSync(file)) continue;
+  const css = readFileSync(file, "utf8");
+  test(`${rel}: every :focus rule that suppresses the outline replaces it in the same block`, () => {
+    assert.deepEqual(focusSuppressionProblems(css, rel), []);
+  });
+
+  test(`${rel}: a visible :focus ring covers a, button and [tabindex]`, () => {
+    assert.deepEqual(missingGlobalFocusRule(css, rel), []);
+  });
+}
+for (const p of pages) {
+  for (const s of inlineStyles(p.html)) {
+    test(`${p.rel}: inline <style> at line ${s.line} replaces any outline it suppresses on :focus`, () => {
+      assert.deepEqual(focusSuppressionProblems(s.css, `${p.rel}:${s.line}`), []);
     });
   }
 }
