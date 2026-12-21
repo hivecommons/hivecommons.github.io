@@ -488,6 +488,13 @@ test("fixture: the light palette inherits tokens it does not redefine, and comme
   assert.match(problems[0], /light palette --ink #ffffff on --bg #ffffff is 1\.00:1/);
 });
 
+test("fixture: a top-level :root after the light media block still counts toward the dark palette", () => {
+  const css = "@media (prefers-color-scheme: light) { :root { --bg: #ffffff; --ink: #000000; } }\n:root { --bg: #000000; --ink: #101010; }";
+  const problems = paletteContrastProblems(css, "s.css");
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^s\.css: dark palette --ink #101010 on --bg #000000 is 1\.10:1/);
+});
+
 test("fixture: a filled button pair under 4.5:1 is reported", () => {
   const css = ":root { --honey: #b8791a; --honey-ink: #fff8e8; }";
   assert.match(paletteContrastProblems(css).join("\n"), /--honey-ink #fff8e8 on --honey #b8791a is 3\.43:1/);
