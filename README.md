@@ -77,8 +77,8 @@ baseline to compare a red PR job against.
   local server answered 404 for (a missing stylesheet, font or image changes no
   geometry, so it passed every check before), fails the run; the requests the hermetic
   run itself aborts (off-site avatars, embedded videos) and the sibling project sites
-  the local server cannot serve (`/software-factory/`, `/benchmarks/` — the live domain
-  fronts them) are filtered out. Every other gate stays zero-dependency; locally this
+  the local server cannot serve (the software-factory and benchmarks sites — the live
+  domain fronts them) are filtered out. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,

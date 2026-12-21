@@ -101,7 +101,8 @@ function fakeTab() {
       listeners.set(event, [...(listeners.get(event) ?? []), listener]);
     },
     emit(event, argument) {
-      for (const listener of listeners.get(event) ?? []) listener(argument);
+      // An event nothing subscribed to is a harness mistake, so fail loudly.
+      for (const listener of listeners.get(event)) listener(argument);
     },
   };
 }
