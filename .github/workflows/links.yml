@@ -249,7 +249,10 @@ jobs:
     # exception, no 404'd same-origin subresource (#449). It renders one
     # browser per engine in scripts/viewport-layout.mjs's ENGINES list
     # (Chromium, WebKit and Firefox, #453/#466), so a Safari-only or
-    # Firefox-only layout break cannot merge green. Kept in its own job
+    # Firefox-only layout break cannot merge green, and one context per
+    # color scheme in its SCHEMES list (dark and light, #470) — asserted
+    # against each palette's own --bg on body — so a dark-palette-only
+    # rendering regression cannot merge green either. Kept in its own job
     # because headless browser engines are a
     # dependency no other gate has; it carries the same `if:` as `test` so it
     # runs on every PR and push to `main` (and on the weekly run, not the
