@@ -188,9 +188,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Same pinned Node major as every other gate: this job's node/npx
+      # commands must not float onto another major on a runner-image update
+      # either (playwright 1.66.1 declares "engines": ">=20", so 26 is
+      # supported). Keep in step with CONTRIBUTING.md.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
       - name: Install Playwright (pinned; the gate's single dependency)
         # npm ci installs exactly what package-lock.json pins; Dependabot's npm
         # ecosystem (see .github/dependabot.yml) rotates that pin, which a

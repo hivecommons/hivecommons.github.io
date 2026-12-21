@@ -151,26 +151,44 @@ export function triggerProblems(yaml) {
   return problems;
 }
 
-// The job running the node glob must pin its Node major with an
-// `actions/setup-node` step placed before the glob step, so a runner-image
-// update cannot move node:test (and the V8 coverage JSON coverage-floor parses)
-// onto another major unreviewed. CONTRIBUTING.md must name the same major, so
-// local runs match CI.
+// A `run:` command (possibly a multi-line block) that invokes node or npx —
+// the interpreters whose major a setup-node pin governs.
+const NODE_CMD = /^(?:node|npx)\s+\S/;
+function invokesNode(cmd) {
+  return cmd.split("\n").some((l) => NODE_CMD.test(l.trim()));
+}
+
+// Every workflow job that both uses `actions/setup-node` and runs a `node`/
+// `npx` command must pin an explicit numeric Node major with that step, placed
+// before the first such command, so a runner-image update cannot move node:test
+// (and the V8 coverage JSON coverage-floor parses) onto another major
+// unreviewed. The job running the node test glob must carry the step at all:
+// every scripts/*.test.mjs gate depends on that one job's Node. When
+// CONTRIBUTING.md is passed, each pinned major must be one it names, so local
+// runs match CI — a setup-node step in any other job used to be invisible to
+// this rule, which is how the viewport job drifted to Node 24 while every
+// other gate ran 26 (#447).
 export function nodePinProblems(yaml, contributing) {
-  const job = workflowJobs(yaml).find((j) => runCommands(j.body).some((c) => c.split("\n").some((l) => l.trim() === NODE_GLOB)));
-  if (!job) return []; // reported by wiringProblems
-  // One chunk per `- ` step item under `steps:`.
-  const steps = job.body.split(/^(?=\s+-\s)/m).filter((s) => /^\s+-\s/.test(s));
-  const setupAt = steps.findIndex((s) => /^\s+-\s+uses:\s*["']?actions\/setup-node@/.test(s));
-  const globAt = steps.findIndex((s) => runCommands(s).some((c) => c.split("\n").some((l) => l.trim() === NODE_GLOB)));
-  if (setupAt < 0) return [`job \`${job.name}\` runs \`${NODE_GLOB}\` without an actions/setup-node step, so Node is whatever the runner image ships`];
   const problems = [];
-  if (setupAt > globAt) problems.push(`job \`${job.name}\`: the actions/setup-node step comes after \`${NODE_GLOB}\``);
-  const version = /^\s*node-version:\s*["']?(\d+)(?:\.\d+){0,2}["']?\s*(?:#.*)?$/m.exec(steps[setupAt])?.[1];
-  if (!version) {
-    problems.push(`job \`${job.name}\`: actions/setup-node has no explicit numeric \`node-version:\` (e.g. "26"; lts/* and node-version-file floats do not count)`);
-  } else if (contributing !== undefined && !new RegExp(`Node\\.js ${version}(?!\\d)`).test(contributing)) {
-    problems.push(`CONTRIBUTING.md does not name Node.js ${version}, the major links.yml pins`);
+  const jobs = workflowJobs(yaml);
+  const globJob = jobs.find((j) => runCommands(j.body).some((c) => c.split("\n").some((l) => l.trim() === NODE_GLOB)));
+  for (const job of jobs) {
+    // One chunk per `- ` step item under `steps:`.
+    const steps = job.body.split(/^(?=\s+-\s)/m).filter((s) => /^\s+-\s/.test(s));
+    const setupAt = steps.findIndex((s) => /^\s+-\s+uses:\s*["']?actions\/setup-node@/.test(s));
+    const nodeAt = steps.findIndex((s) => runCommands(s).some(invokesNode));
+    if (setupAt < 0) {
+      if (job === globJob) problems.push(`job \`${job.name}\` runs \`${NODE_GLOB}\` without an actions/setup-node step, so Node is whatever the runner image ships`);
+      continue; // only the glob job must carry the step; other jobs are wiringProblems' to catch
+    }
+    if (nodeAt < 0) continue; // setup-node but no node/npx command: nothing runs on the pinned major
+    if (setupAt > nodeAt) problems.push(`job \`${job.name}\`: the actions/setup-node step comes after its first \`node\`/\`npx\` command`);
+    const version = /^\s*node-version:\s*["']?(\d+)(?:\.\d+){0,2}["']?\s*(?:#.*)?$/m.exec(steps[setupAt])?.[1];
+    if (!version) {
+      problems.push(`job \`${job.name}\`: actions/setup-node has no explicit numeric \`node-version:\` (e.g. "26"; lts/* and node-version-file floats do not count)`);
+    } else if (contributing !== undefined && !new RegExp(`Node\\.js ${version}(?!\\d)`).test(contributing)) {
+      problems.push(`CONTRIBUTING.md does not name Node.js ${version}, the major job \`${job.name}\` pins`);
+    }
   }
   return problems;
 }
@@ -373,9 +391,69 @@ test("fixture: the node glob job must pin a numeric Node major with setup-node b
   assert.ok(nodePinProblems(elsewhere, CONTRIB)[0].includes("no explicit numeric `node-version:`"));
   const late = YAML.replace("        run: node --test scripts/*.test.mjs\n", "        run: node --test scripts/*.test.mjs\n" + SETUP);
   assert.ok(nodePinProblems(late, CONTRIB).some((p) => p.includes("comes after")));
-  assert.deepEqual(nodePinProblems(pinned, "Python 3 and Node.js (no npm install)"), ["CONTRIBUTING.md does not name Node.js 26, the major links.yml pins"]);
-  assert.deepEqual(nodePinProblems(pinned, "Python 3 and Node.js 260"), ["CONTRIBUTING.md does not name Node.js 26, the major links.yml pins"]);
+  assert.deepEqual(nodePinProblems(pinned, "Python 3 and Node.js (no npm install)"), ["CONTRIBUTING.md does not name Node.js 26, the major job `test` pins"]);
+  assert.deepEqual(nodePinProblems(pinned, "Python 3 and Node.js 260"), ["CONTRIBUTING.md does not name Node.js 26, the major job `test` pins"]);
   assert.deepEqual(nodePinProblems("name: x\n", CONTRIB), [], "a missing glob job is wiringProblems' report");
+});
+
+test("fixture: a second setup-node job running node/npx must pin the major CONTRIBUTING names (#447)", () => {
+  const SETUP = '      - uses: actions/setup-node@0123456789abcdef0123456789abcdef01234567 # v7.2.0\n        with:\n          node-version: "26"\n';
+  const pinned = YAML.replace("      - name: Self-test check-links\n", SETUP + "      - name: Self-test check-links\n");
+  const CONTRIB = "they need only Python 3 and Node.js 26, the version CI pins";
+  // The viewport shape: a second job with its own setup-node and node/npx
+  // commands, not the node test glob.
+  const VIEWPORT = `  viewport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@sha
+      - uses: actions/setup-node@0123456789abcdef0123456789abcdef01234567 # v7.2.0
+        with:
+          node-version: "26"
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Rendered-viewport layout gate
+        run: node scripts/viewport-layout.mjs
+
+`;
+  const second = pinned.replace("  redirects:\n", VIEWPORT + "  redirects:\n");
+  assert.notEqual(second, pinned, "fixture anchor present");
+  assert.deepEqual(nodePinProblems(second, CONTRIB), [], "two jobs pinning the documented major pass");
+  // The drift that landed unnoticed: the second job pins another major.
+  const drifted = second.replace('          node-version: "26"\n      - name: Install Chromium', '          node-version: "24"\n      - name: Install Chromium');
+  assert.notEqual(drifted, second, "fixture anchor present");
+  assert.deepEqual(nodePinProblems(drifted, CONTRIB), ["CONTRIBUTING.md does not name Node.js 24, the major job `viewport` pins"]);
+  // A second job whose setup-node floats is reported just like the glob job's.
+  const floating = second.replace('          node-version: "26"\n      - name: Install Chromium', '          node-version: "lts/*"\n      - name: Install Chromium');
+  assert.deepEqual(nodePinProblems(floating, CONTRIB), ['job `viewport`: actions/setup-node has no explicit numeric `node-version:` (e.g. "26"; lts/* and node-version-file floats do not count)']);
+  // A setup-node step placed after the job's first node/npx command pins nothing.
+  const VIEWPORT_LATE = `  viewport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@sha
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Rendered-viewport layout gate
+        run: node scripts/viewport-layout.mjs
+      - uses: actions/setup-node@0123456789abcdef0123456789abcdef01234567 # v7.2.0
+        with:
+          node-version: "26"
+
+`;
+  const lateSecond = pinned.replace("  redirects:\n", VIEWPORT_LATE + "  redirects:\n");
+  assert.ok(nodePinProblems(lateSecond, CONTRIB).some((p) => p.includes("comes after")), nodePinProblems(lateSecond, CONTRIB).join("\n"));
+  // A job that uses setup-node but runs no node/npx command is out of scope:
+  // nothing in it runs on the pinned major.
+  const shellOnly = pinned.replace("  redirects:\n", `  shelljob:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@0123456789abcdef0123456789abcdef01234567 # v7.2.0
+        with:
+          node-version: "22"
+      - run: scripts/check-redirects.sh
+
+  redirects:
+`);
+  assert.deepEqual(nodePinProblems(shellOnly, CONTRIB), []);
 });
 
 test("fixture: shell scripts without an executable bit are reported", () => {
@@ -393,7 +471,7 @@ test("links.yml: every scripts/ gate and self-test is run by an unconditional st
   assert.deepEqual(wiringProblems(yaml, { scripts: names, readme: readFileSync(README, "utf8"), prTemplate: readFileSync(PR_TEMPLATE, "utf8"), nodeSources }), [], "fixing a missing step needs a workflow edit; fixing a README or PR-template gap does not");
 });
 
-test("links.yml: the node gates run on a pinned Node major that CONTRIBUTING.md names", () => {
+test("links.yml: every job that runs node/npx on a setup-node pin uses a Node major CONTRIBUTING.md names", () => {
   assert.deepEqual(nodePinProblems(yaml, readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
 });
 
