@@ -72,13 +72,23 @@ baseline to compare a red PR job against.
   non-zero size, submitting the empty form must show the validation state, and submitting
   a filled form must produce the prefilled GitHub issue URL `story-dialog.test.mjs` pins
   (template, title prefix, field ids) — with `window.open` stubbed so the run stays
-  hermetic. Every other gate stays zero-dependency; locally this one needs
-  `npm ci` and `npx playwright install chromium` first.
+  hermetic. It also collects browser runtime errors (#449): an uncaught exception in a
+  page script, or an error-level console message from a same-origin subresource the
+  local server answered 404 for (a missing stylesheet, font or image changes no
+  geometry, so it passed every check before), fails the run; the requests the hermetic
+  run itself aborts (off-site avatars, embedded videos) and the sibling project sites
+  the local server cannot serve (`/software-factory/`, `/benchmarks/` — the live domain
+  fronts them) are filtered out. Every other gate stays zero-dependency; locally this
+  one needs `npm ci` and `npx playwright install chromium` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
-  the story-dialog flow, the page × viewport matrix, handle cleanup on failure) against
-  a fake driver, checks the width matrix keeps the seeded regression widths and the
-  carousel and story-dialog selectors still exist in the markup, and pins the CLI's
+  the story-dialog flow, the browser runtime-error collectors — an uncaught page-script
+  exception and a 404'd same-origin asset are reported while the harness's own aborted
+  off-site requests and unservable project-site paths are not — the page × viewport
+  matrix, handle cleanup on failure) against a fake driver and a fake tab, checks the
+  width matrix keeps the seeded regression widths, that the runtime-error collector's
+  ignored prefixes track `check-links.sh`'s project sites, and that the carousel and
+  story-dialog selectors still exist in the markup, and pins the CLI's
   install hint when Playwright is absent, and holds the Playwright pin to one version
   across `package.json`, `package-lock.json` and that hint. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,

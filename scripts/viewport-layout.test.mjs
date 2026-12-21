@@ -1,9 +1,11 @@
 // Fixture tests for the rendered-viewport layout gate. The gate's decision
 // logic — which pages and widths to render, what counts as overflow, what
 // counts as the carousel reaching its last slides, what counts as the
-// Share-your-story dialog opening, validating and prefilling, what to report —
-// is pure and driven here against a fake driver; driving a real Chromium
-// through the same interface is CI's `viewport` job (see README.md, Checks).
+// Share-your-story dialog opening, validating and prefilling, what counts as
+// a browser runtime error and which of those the hermetic harness itself
+// causes, what to report — is pure and driven here against a fake driver and
+// a fake tab; driving a real Chromium through the same interface is CI's
+// `viewport` job (see README.md, Checks).
 // Zero dependencies.
 // Usage: node --test scripts/viewport-layout.test.mjs
 import { test } from "node:test";
@@ -13,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./html-pages.mjs";
-import { CAROUSEL, PAGES, STORY_DIALOG, VIEWPORTS, carouselProblems, dialogProblems, overflowProblems, pinnedPlaywrightVersion, runGate } from "./viewport-layout.mjs";
+import { CAROUSEL, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -78,12 +80,37 @@ function fakeDriver(scripted = {}) {
           dialogAsked.push(key);
           return behaviour.dialog ?? cleanDialogFlow();
         },
+        async runtimeErrors() {
+          return behaviour.runtimeErrors ?? [];
+        },
         async close() {
           closed.push(key);
         },
       };
     },
   };
+}
+
+// A tab with just enough of a Playwright Page's event surface for the
+// runtime-error collectors to attach to, driven by hand with the events a
+// real browser reports for a page.
+function fakeTab() {
+  const listeners = new Map();
+  return {
+    on(event, listener) {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+    },
+    emit(event, argument) {
+      for (const listener of listeners.get(event) ?? []) listener(argument);
+    },
+  };
+}
+
+// A Chromium console message: `type()` is "error" for a failed subresource or
+// a page's own console.error, and `location()` carries the URL the message is
+// about (the resource that failed, or the script that logged).
+function consoleMessage({ type = "error", url = "", text = "" }) {
+  return { type: () => type, location: () => (url ? { url } : {}), text: () => text };
 }
 
 test("overflowProblems: a document wider than its viewport is the #364 shape; 1px of rounding is tolerated", () => {
@@ -93,6 +120,58 @@ test("overflowProblems: a document wider than its viewport is the #364 shape; 1p
   const problems = overflowProblems("index.html", viewport, { scrollWidth: 348, clientWidth: 320 });
   assert.equal(problems.length, 1);
   assert.match(problems[0], /index\.html at a 320px viewport: the document is 348px wide but the viewport only 320px/);
+});
+
+test("runtimeErrorProblems: every collected browser runtime error is one problem naming the page, viewport and message", () => {
+  const viewport = VIEWPORTS[0];
+  assert.deepEqual(runtimeErrorProblems("index.html", viewport, []), []);
+  assert.deepEqual(runtimeErrorProblems("index.html", viewport, undefined), [], "a driver that collects nothing reports nothing");
+  const problems = runtimeErrorProblems("index.html", viewport, [
+    "uncaught exception: TypeError: Cannot read properties of null (reading 'addEventListener')",
+    "console error from http://127.0.0.1:49152/missing.png: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  ]);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^index\.html at a 320px viewport: browser runtime error — uncaught exception: TypeError: Cannot read properties of null/);
+  assert.match(problems[1], /^index\.html at a 320px viewport: browser runtime error — console error from http:\/\/127\.0\.0\.1:49152\/missing\.png: Failed to load resource/);
+});
+
+test("attachRuntimeErrorCollectors: an uncaught page-script exception and a 404'd same-origin subresource are collected; the harness's own noise is not", () => {
+  const origin = "http://127.0.0.1:49152";
+  const tab = fakeTab();
+  const runtimeErrors = attachRuntimeErrorCollectors(tab, origin);
+  // What a real browser reports for a page whose inline script throws and
+  // that references a missing local asset — the two failures no metric or
+  // scripted flow sees (#449).
+  tab.emit("pageerror", new Error("TypeError: Cannot read properties of null (reading 'addEventListener')"));
+  tab.emit("console", consoleMessage({ url: `${origin}/assets/missing.png`, text: "Failed to load resource: the server responded with a status of 404 (Not Found)" }));
+  // Harness noise, never collected: the run aborts off-site requests (the
+  // story avatars, the embedded videos) and Chromium logs each abort as an
+  // error-level message.
+  tab.emit("console", consoleMessage({ type: "log", url: `${origin}/`, text: "a log message is not an error" }));
+  tab.emit("console", consoleMessage({ url: "https://www.youtube-nocookie.com/embed/bUhCBYi4dys", text: "Failed to load resource: net::ERR_FAILED" }));
+  tab.emit("console", consoleMessage({ url: "https://github.com/hanthor.png?size=96", text: "Failed to load resource: net::ERR_FAILED" }));
+  // ...and the local server cannot serve the sibling project sites the live
+  // domain fronts (the software-factory iframe in index.html is one).
+  tab.emit("console", consoleMessage({ url: `${origin}/software-factory/?speed=1&mode=present`, text: "Failed to load resource: the server responded with a status of 404 (Not Found)" }));
+  tab.emit("console", consoleMessage({ url: `${origin}/benchmarks/`, text: "Failed to load resource: the server responded with a status of 404 (Not Found)" }));
+  assert.deepEqual(runtimeErrors(), [
+    "uncaught exception: TypeError: Cannot read properties of null (reading 'addEventListener')",
+    `console error from ${origin}/assets/missing.png: Failed to load resource: the server responded with a status of 404 (Not Found)`,
+  ]);
+});
+
+test("attachRuntimeErrorCollectors: an error-level message with no location URL is kept, and so is a page error that is not an Error", () => {
+  const origin = "http://127.0.0.1:49152";
+  const tab = fakeTab();
+  const runtimeErrors = attachRuntimeErrorCollectors(tab, origin);
+  // Only the page's own scripts can produce a message with no location URL.
+  tab.emit("console", consoleMessage({ text: "Uncaught TypeError: initHero is not defined" }));
+  // A rejected promise with a string reason reaches `pageerror` unwrapped.
+  tab.emit("pageerror", "a rejected promise with a string reason");
+  assert.deepEqual(runtimeErrors(), [
+    "console error: Uncaught TypeError: initHero is not defined",
+    "uncaught exception: a rejected promise with a string reason",
+  ]);
 });
 
 test("carouselProblems: a track that cannot reach its last slides is the #408 shape; a non-scrolling track has nothing to reach", () => {
@@ -216,6 +295,59 @@ test("runGate: a scripted dialog regression is reported after that combination's
   assert.match(problems[1], /^stories\/index\.html at a 320px viewport: clicking \[data-story-open\]/);
 });
 
+test("runGate: scripted browser runtime errors are reported after that combination's other problems", async () => {
+  const driver = fakeDriver({
+    "stories/index.html@mobile": {
+      overflow: { scrollWidth: 400, clientWidth: 320 },
+      runtimeErrors: ["uncaught exception: TypeError: story form submit handler is gone"],
+    },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^stories\/index\.html at a 320px viewport: browser runtime error — uncaught exception: TypeError: story form submit handler is gone$/);
+});
+
+test("runGate: a synthetic page whose inline script throws and that references a missing asset fails with the page, viewport and both messages", async () => {
+  // The #449 fixture: geometry clean, both scripted flows clean — the browser
+  // is the only witness. Each combination opens a fake tab the real
+  // collectors attach to, then reports the events a real browser would emit
+  // for such a page: one uncaught exception, one 404'd same-origin asset,
+  // and the harness's own aborted off-site requests.
+  const origin = "http://127.0.0.1:49152";
+  const driver = {
+    async openPage(page, viewport) {
+      const tab = fakeTab();
+      const runtimeErrors = attachRuntimeErrorCollectors(tab, origin);
+      tab.emit("pageerror", new Error("ReferenceError: initHero is not defined"));
+      tab.emit("console", consoleMessage({ url: `${origin}/assets/fonts/missing.woff2`, text: "Failed to load resource: the server responded with a status of 404 (Not Found)" }));
+      tab.emit("console", consoleMessage({ url: "https://github.com/someone.png?size=96", text: "Failed to load resource: net::ERR_FAILED" }));
+      return {
+        async overflowMetrics() {
+          return { scrollWidth: viewport.width, clientWidth: viewport.width };
+        },
+        async carouselReach() {
+          return { scrollable: false, slideCount: 0, current: -1, scrollLeft: 0, maxScrollLeft: 0 };
+        },
+        async dialogFlow() {
+          return cleanDialogFlow();
+        },
+        async runtimeErrors() {
+          return runtimeErrors();
+        },
+        async close() {},
+      };
+    },
+  };
+  const problems = await runGate(driver, { pages: ["synthetic.html"], viewports: [VIEWPORTS[0]] });
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^synthetic\.html at a 320px viewport: browser runtime error — uncaught exception: ReferenceError: initHero is not defined$/);
+  assert.match(
+    problems[1],
+    /^synthetic\.html at a 320px viewport: browser runtime error — console error from http:\/\/127\.0\.0\.1:49152\/assets\/fonts\/missing\.woff2: Failed to load resource: the server responded with a status of 404 \(Not Found\)$/,
+  );
+});
+
 test("runGate: the page, viewport and carousel matrices are configurable", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver, { pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
@@ -248,6 +380,9 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
           throw new Error("not reached");
         },
         async dialogFlow() {
+          throw new Error("not reached");
+        },
+        async runtimeErrors() {
           throw new Error("not reached");
         },
         async close() {
@@ -296,6 +431,21 @@ test("live tree: the gate queries the story dialog selectors the stories page ca
   assert.ok(stories.includes(`"${STORY_DIALOG.issueOrigin}"`), "the page script no longer opens the pinned issue origin");
   assert.ok(stories.includes(`"${STORY_DIALOG.validationMessage}"`), "the page script no longer shows the pinned validation message");
   assert.ok(stories.includes(`value="${STORY_DIALOG.values.role}"`), `the role value ${JSON.stringify(STORY_DIALOG.values.role)} is no longer an option the select carries`);
+});
+
+test("live tree: the prefixes the runtime-error collector ignores are exactly the project sites check-links.sh probes live", () => {
+  // A project site referenced as a subresource (the software-factory iframe
+  // is one in index.html) 404s on the local server while the live domain
+  // serves it, so the collector must skip it — and the list must not drift
+  // from the one check-links.sh already maintains.
+  const checkLinks = readFileSync(join(ROOT, "scripts", "check-links.sh"), "utf8");
+  const projectSites = [...(/PROJECT_SITES=\(([\s\S]*?)\)/.exec(checkLinks)?.[1] ?? "").matchAll(/(\/[\w-]+\/)/g)].map((m) => m[1]);
+  assert.ok(projectSites.length >= 2, `could not read PROJECT_SITES from scripts/check-links.sh (found ${JSON.stringify(projectSites)})`);
+  assert.deepEqual(
+    [...PROJECT_SITE_PREFIXES].sort(),
+    [...projectSites].sort(),
+    "PROJECT_SITE_PREFIXES must track check-links.sh's PROJECT_SITES — a project site the gate renders as a subresource would otherwise fail on a clean tree",
+  );
 });
 
 test("live tree: the width matrix keeps the widths the seeded regressions shipped on", () => {

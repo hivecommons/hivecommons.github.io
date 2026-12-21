@@ -16,7 +16,14 @@
 //   3. the Share-your-story dialog on /stories/ opens at a real visible size,
 //      shows its validation state, and produces the prefilled issue URL the
 //      stub-DOM test pins (#435) — the dialog's script is otherwise exercised
-//      only against a stub DOM, and it already shipped one dead opener (#216).
+//      only against a stub DOM, and it already shipped one dead opener (#216);
+//   4. the browser reports no runtime error — an uncaught exception in a page
+//      script, or an error-level console message a same-origin subresource
+//      produced (the local server answers a missing file with a plain 404),
+//      changes no geometry and breaks no scripted flow, so it passed every
+//      check until #449; the pages' inline scripts are otherwise executed
+//      only against stub DOMs, which cannot catch a call that throws against
+//      the real DOM.
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -66,6 +73,15 @@ export const VIEWPORTS = [
 
 // Viewport height only needs to be tall enough to lay the pages out.
 export const PAGE_HEIGHT = 800;
+
+// Path prefixes hivecommons.dev serves from sibling GitHub Pages project
+// repos (PROJECT_SITES in scripts/check-links.sh): they have no file in this
+// tree, so the local test server answers them 404 while the live domain
+// serves them. A subresource under one of them (the software-factory iframe
+// in index.html is one) failing to load is a property of the hermetic
+// harness, not of the page, so the runtime-error collector must ignore it.
+// viewport-layout.test.mjs pins this list to check-links.sh's.
+export const PROJECT_SITE_PREFIXES = ["/software-factory/", "/benchmarks/"];
 
 // The projects carousel is asserted only on the page and at the widths where
 // #408 shipped: the widths at which its track actually scrolls. The selectors
@@ -126,6 +142,48 @@ export function overflowProblems(page, viewport, metrics) {
     ];
   }
   return [];
+}
+
+// Attaches the browser runtime-error collectors to a Playwright page and
+// returns a snapshot function for the errors collected so far. Must be called
+// before navigation so a script that throws at parse time is caught (#449):
+//   - `pageerror` — every uncaught exception in a page script;
+//   - `console` filtered to `type() === "error"` — error-level messages,
+//     which is how Chromium reports a subresource the local server answered
+//     404 for (a missing stylesheet, font or image; such a failure changes no
+//     geometry, so every other dimension of this gate stays green).
+// Two classes of error-level message belong to the hermetic harness, not the
+// page, and are filtered out: off-site requests the run aborts (avatars, the
+// embedded videos — Chromium logs each abort as an error), and the sibling
+// project sites the local server cannot serve while the live domain does
+// (`prefixes`). A message whose location carries no URL is kept: nothing in
+// the harness produces one, so it can only be the page's own.
+// Exported so viewport-layout.test.mjs can drive it with a fake tab the same
+// way runGate is driven with a fake driver.
+export function attachRuntimeErrorCollectors(tab, origin, prefixes = PROJECT_SITE_PREFIXES) {
+  const errors = [];
+  tab.on("pageerror", (error) => {
+    errors.push(`uncaught exception: ${error && error.message ? error.message : error}`);
+  });
+  tab.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const url = message.location()?.url ?? "";
+    if (url) {
+      if (!url.startsWith(origin)) return;
+      if (prefixes.some((prefix) => new URL(url).pathname.startsWith(prefix))) return;
+    }
+    errors.push(`console error${url ? ` from ${url}` : ""}: ${message.text()}`);
+  });
+  return () => errors.slice();
+}
+
+// One problem per browser runtime error the collectors caught on a page (the
+// #449 shape: no metric moves and no scripted flow fails, so only the browser
+// sees it). `errors` is what the driver collected over the page's whole
+// lifetime — including errors thrown by handlers the carousel and dialog
+// steps fire after navigation.
+export function runtimeErrorProblems(page, viewport, errors) {
+  return (errors ?? []).map((error) => `${page} at a ${viewport.width}px viewport: browser runtime error — ${error}`);
 }
 
 // One problem per way the carousel can fail to reach its last slides. A track
@@ -223,9 +281,9 @@ function issueUrlProblems(where, issueUrl, dialog) {
 // Renders every page at every viewport through `driver` and returns the list of
 // layout problems (empty when the layout is clean). `driver.openPage(page,
 // viewport)` resolves to a handle with `overflowMetrics()`, `carouselReach(
-// carousel)`, `dialogFlow(storyDialog)` and `close()`. scripts/
-// viewport-layout.test.mjs drives a fake one; the CLI block below drives a real
-// Chromium through the same interface.
+// carousel)`, `dialogFlow(storyDialog)`, `runtimeErrors()` and `close()`.
+// scripts/ viewport-layout.test.mjs drives a fake one; the CLI block below
+// drives a real Chromium through the same interface.
 export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG } = {}) {
   const problems = [];
   for (const page of pages) {
@@ -239,6 +297,9 @@ export async function runGate(driver, { pages = PAGES, viewports = VIEWPORTS, ca
         if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
           problems.push(...dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog));
         }
+        // Read last, so errors thrown by handlers the carousel and dialog
+        // steps fire are collected with the page's own load-time ones (#449).
+        problems.push(...runtimeErrorProblems(page, viewport, await handle.runtimeErrors()));
       } finally {
         await handle.close();
       }
@@ -302,9 +363,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           route.request().url().startsWith(origin) ? route.continue() : route.abort(),
         );
         const tab = await context.newPage();
+        // Attached before navigation (#449): a page script that throws at
+        // parse time, or a subresource the local server answers 404, must
+        // fail the run even though no measured metric or scripted flow moves.
+        const runtimeErrors = attachRuntimeErrorCollectors(tab, origin);
         await tab.goto(`${origin}/${page}`, { waitUntil: "load" });
         await tab.evaluate(() => document.fonts.ready.then(() => true)); // fonts change text width
         return {
+          async runtimeErrors() {
+            return runtimeErrors();
+          },
           async overflowMetrics() {
             const metrics = await tab.evaluate(() => ({
               scrollWidth: document.documentElement.scrollWidth,
@@ -399,7 +467,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const problems = await runGate(driver);
       if (problems.length) {
         for (const problem of problems) console.error(`viewport-layout: ${problem}`);
-        console.error(`viewport-layout: ${problems.length} layout problem(s)`);
+        console.error(`viewport-layout: ${problems.length} problem(s) — layout or browser runtime error`);
         process.exitCode = 1;
       } else {
         console.log(`viewport-layout: ${PAGES.length * VIEWPORTS.length} page/viewport combination(s) rendered clean`);
