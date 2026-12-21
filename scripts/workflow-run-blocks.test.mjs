@@ -492,7 +492,7 @@ test("links.yml availability-alert holds the outage-alert contract", () => {
 });
 
 test("links.yml weekly-alert holds the outage-alert contract", () => {
-  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
 test("fossa.yml policy-test fallback holds its contract", () => {

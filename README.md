@@ -26,10 +26,20 @@ entry has no committed page, or a committed page differs from what the script em
 
 ## Checks
 
-The **Link check** workflow (`.github/workflows/links.yml`) runs its `links`, `test`,
-`viewport` and `redirects` jobs on every pull request and on every push to `main`, so
-commits pushed straight to `main` are checked too and `main` carries a same-named
-baseline to compare a red PR job against.
+The **Link check** workflow (`.github/workflows/links.yml`) runs its `build`, `links`,
+`test`, `viewport` and `redirects` jobs on every pull request and on every push to
+`main`, so commits pushed straight to `main` are checked too and `main` carries a
+same-named baseline to compare a red PR job against. The `build` job runs the real
+Jekyll build GitHub Pages performs at deploy time: it installs the `github-pages` gem
+set (the same Jekyll and plugin versions Pages pins, so config and plugin behavior
+match production) and runs `jekyll build` with the repository's `_config.yml`, then
+asserts the homepage and the `include:`-listed `.well-known/security.txt` were
+actually published. A change that errors the build — invalid UTF-8 in a text file, a
+`_config.yml` construct the static gates' hand-written readers happen to accept, a
+Pages toolchain change on GitHub's side — therefore fails the check instead of the
+deployment, where GitHub keeps serving the last successful build with every check
+green (#428). It is CI-only validation: contributors still need no local build step,
+and the static gates remain the fast local model of what Pages publishes.
 
 - `scripts/check-links.sh [--external-warn]` — resolves every internal link/anchor and
   probes external URLs (CI runs it with `--external-warn` on PRs and pushes; the weekly

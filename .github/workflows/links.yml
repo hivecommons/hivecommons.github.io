@@ -171,6 +171,40 @@ jobs:
       - name: Self-test page scripts
         run: node --test scripts/*.test.mjs
 
+  build:
+    # The real Jekyll build GitHub Pages runs at deploy time (#428). The static
+    # gates model what Pages publishes (pages-build.test.mjs parses _config.yml
+    # with a minimal hand-written reader and pattern-matches the documented drop
+    # rules), but nothing executed the build itself, so a change that errors it
+    # — invalid UTF-8 in a text file, a _config.yml construct the hand-written
+    # readers happen to accept, a Pages toolchain change on GitHub's side —
+    # merged green and surfaced only as a failed Pages deployment, which keeps
+    # serving the last successful build with every check green. Installing the
+    # github-pages gem pins the same Jekyll and plugin versions Pages uses, so
+    # plugin and config behavior match production. The build is CI-only
+    # validation; contributors still need no local build step. Carries the same
+    # `if:` as `test` so the 6-hourly availability-only runs skip it too.
+    if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.3"
+      - name: Build the site the way Pages does
+        # The trailing assertions keep the job from passing vacuously: the
+        # homepage must be published, and .well-known/security.txt must come
+        # through — it is served only because _config.yml's include: lists the
+        # dot-directory, so a config the build silently ignored fails here.
+        run: |
+          gem install github-pages --no-document
+          jekyll build
+          test -f _site/index.html
+          test -f _site/.well-known/security.txt
+
   viewport:
     # The rendered-viewport layout gate (#431): the only job that loads the
     # committed pages in a real browser, asserting no horizontal overflow and
@@ -224,7 +258,7 @@ jobs:
     # a red scheduled run is emailed only to whoever last edited the cron; open one
     # tracking issue so the failure is seen, as availability-alert does for outages.
     if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [links, test, viewport, redirects]
+    needs: [build, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -243,5 +277,5 @@ jobs:
             gh issue comment "$number" --body "Still failing: $RUN_URL"
           else
             gh issue create --title "$title" \
-              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page."
+              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
           fi

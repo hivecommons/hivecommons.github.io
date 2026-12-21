@@ -3,7 +3,7 @@
 GitHub Pages publishes directly from the configured branch on every push to
 `main` — there is no staging environment or review gate between a merged commit
 and the live `hivecommons.dev` domain. Treat any push to `main` as an immediate
-production deploy. However, the **Link check** workflow (`.github/workflows/links.yml`) runs on pull requests and on push to `main`, with jobs `links`, `test`, and `redirects` that validate links, redirects, and page markup before any change reaches production. The workflow's separate `availability` job probes the live site on a 6-hour schedule and on manual dispatch, but not on PRs or pushes. The full link check also runs on Mondays at 09:17 UTC.
+production deploy. However, the **Link check** workflow (`.github/workflows/links.yml`) runs on pull requests and on push to `main`, with jobs `build`, `links`, `test`, and `redirects` that run the same Jekyll build GitHub Pages performs and validate links, redirects, and page markup before any change reaches production. The workflow's separate `availability` job probes the live site on a 6-hour schedule and on manual dispatch, but not on PRs or pushes. The full link check also runs on Mondays at 09:17 UTC.
 
 ## Who is affected
 
@@ -26,7 +26,10 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
   tab, filter to `main` branch, or run
   `gh run list --workflow links.yml --branch main --limit 1 --repo hivecommons/hivecommons.github.io`.
   If the latest run failed, it already pinpointed the broken link, anchor, redirect, or
-  markup — use the error output to guide the fix. If it passed, the breakage is
+  markup — use the error output to guide the fix. A red `build` job there means the
+  Jekyll build itself errored, so the commit never deployed and the live site is still
+  serving the last successful build: fix or revert the Jekyll error and the site picks
+  the change up on the next green push. If the run passed, the breakage is
   likely a live-only issue (e.g. a content deploy race, CDN cache, or Pages build
   delay). **Note: the `availability` job did not run on that push** (it only runs
   every 6 hours or via manual dispatch). Trigger a fresh live-site probe with
