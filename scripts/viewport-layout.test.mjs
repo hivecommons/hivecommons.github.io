@@ -1,13 +1,14 @@
 // Fixture tests for the rendered-viewport layout gate. The gate's decision
-// logic — which pages and widths to render, what counts as overflow, what
-// counts as the carousel reaching its last slides, what counts as the
+// logic — which pages, widths and browser engines to render, what counts as
+// overflow, what counts as the carousel reaching its last slides, what counts
+// as the
 // Share-your-story dialog opening, validating and prefilling, what counts as
 // the ACMM tablist revealing a level's detail panel, what counts as the hero
 // carousel showing exactly one slide, what counts as a browser runtime error
 // and which of those the hermetic harness itself causes, what to report — is
 // pure and driven here against a fake driver and a fake tab; driving a real
-// Chromium through the same interface is CI's `viewport` job (see README.md,
-// Checks).
+// browser for each engine through the same interface is CI's `viewport` job
+// (see README.md, Checks).
 // Zero dependencies.
 // Usage: node --test scripts/viewport-layout.test.mjs
 import { test } from "node:test";
@@ -17,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, HERO, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, PAGES, PROJECT_SITE_PREFIXES, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, pinnedPlaywrightVersion, runGate, runtimeErrorProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -71,10 +72,11 @@ function cleanHeroFlow(over = {}) {
   };
 }
 
-// A driver whose scripted combinations (keyed "page@viewportName") report the
-// given geometry; unscripted combinations are clean. It records what it opened,
-// which combinations were asked for carousel reach, the story dialog flow, the
-// ACMM tablist and the hero carousel, and which handles closed.
+// A driver whose scripted combinations (keyed "engine:page@viewportName")
+// report the given geometry; unscripted combinations are clean. It records
+// what it opened, which combinations were asked for carousel reach, the story
+// dialog flow, the ACMM tablist and the hero carousel, and which handles
+// closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const carouselAsked = [];
@@ -89,8 +91,8 @@ function fakeDriver(scripted = {}) {
     acmmAsked,
     heroAsked,
     closed,
-    async openPage(page, viewport) {
-      const key = `${page}@${viewport.name}`;
+    async openPage(page, viewport, engine) {
+      const key = `${engine.name}:${page}@${viewport.name}`;
       opened.push(key);
       const behaviour = scripted[key] ?? {};
       return {
@@ -365,30 +367,39 @@ test("heroProblems: selectors the markup no longer carries are named", () => {
   assert.match(problems[0], /the markup no longer carries \[data-hero-carousel\]/);
 });
 
-test("runGate: renders every page at every viewport, closes every handle and reports nothing when clean", async () => {
+test("runGate: renders every page at every viewport in every engine, closes every handle and reports nothing when clean", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver), []);
-  assert.deepEqual(driver.opened, PAGES.flatMap((page) => VIEWPORTS.map((viewport) => `${page}@${viewport.name}`)));
+  assert.deepEqual(
+    driver.opened,
+    ENGINES.flatMap((engine) => PAGES.flatMap((page) => VIEWPORTS.map((viewport) => `${engine.name}:${page}@${viewport.name}`))),
+  );
   assert.deepEqual(driver.closed, driver.opened);
 });
 
 test("runGate: the carousel is asserted only on its page, and only at the widths its track scrolls", async () => {
   const driver = fakeDriver();
   await runGate(driver);
-  assert.deepEqual(driver.carouselAsked, [`${CAROUSEL.page}@tablet`, `${CAROUSEL.page}@desktop`]);
+  assert.deepEqual(
+    driver.carouselAsked,
+    ENGINES.flatMap((engine) => [`${engine.name}:${CAROUSEL.page}@tablet`, `${engine.name}:${CAROUSEL.page}@desktop`]),
+  );
 });
 
 test("runGate: the story dialog is driven only on its page, at every width in the matrix", async () => {
   const driver = fakeDriver();
   await runGate(driver);
-  assert.deepEqual(driver.dialogAsked, VIEWPORTS.map((viewport) => `${STORY_DIALOG.page}@${viewport.name}`));
+  assert.deepEqual(
+    driver.dialogAsked,
+    ENGINES.flatMap((engine) => VIEWPORTS.map((viewport) => `${engine.name}:${STORY_DIALOG.page}@${viewport.name}`)),
+  );
 });
 
 test("runGate: the ACMM tablist and hero carousel are driven only on their page, at the bracketing widths of the matrix", async () => {
   const driver = fakeDriver();
   await runGate(driver);
-  assert.deepEqual(driver.acmmAsked, ["index.html@mobile", "index.html@desktop"]);
-  assert.deepEqual(driver.heroAsked, ["index.html@mobile", "index.html@desktop"]);
+  assert.deepEqual(driver.acmmAsked, ENGINES.flatMap((engine) => [`${engine.name}:index.html@mobile`, `${engine.name}:index.html@desktop`]));
+  assert.deepEqual(driver.heroAsked, ENGINES.flatMap((engine) => [`${engine.name}:index.html@mobile`, `${engine.name}:index.html@desktop`]));
   for (const name of ACMM.viewportNames) {
     assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `ACMM names viewport "${name}" but VIEWPORTS does not`);
   }
@@ -399,52 +410,64 @@ test("runGate: the ACMM tablist and hero carousel are driven only on their page,
 
 test("runGate: a scripted ACMM or hero regression is reported after that combination's overflow problems, in matrix order", async () => {
   const driver = fakeDriver({
-    "index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 }, acmm: cleanAcmmFlow({ activated: false }) },
-    "index.html@desktop": { hero: cleanHeroFlow({ visible: [] }) },
+    "chromium:index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 }, acmm: cleanAcmmFlow({ activated: false }) },
+    "chromium:index.html@desktop": { hero: cleanHeroFlow({ visible: [] }) },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 3);
-  assert.match(problems[0], /^index\.html at a 320px viewport: the document is 400px wide/);
-  assert.match(problems[1], /^index\.html at a 320px viewport: clicking level 4's tab does not activate its panel/);
-  assert.match(problems[2], /^index\.html at a 1280px viewport: no hero slide lays out at a visible size after load/);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 320px viewport: clicking level 4's tab does not activate its panel/);
+  assert.match(problems[2], /^\[chromium\] index\.html at a 1280px viewport: no hero slide lays out at a visible size after load/);
+});
+
+test("runGate: an engine-only regression is reported under its engine, and the clean engine's render reports nothing", async () => {
+  // The #453 shape: a layout break only one engine's rendering sees. The
+  // problem must name the engine, or a failing run cannot say which browser
+  // broke — and the other engine's clean render must not be reported.
+  const driver = fakeDriver({
+    "webkit:index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^\[webkit\] index\.html at a 320px viewport: the document is 400px wide/);
 });
 
 test("runGate: scripted regressions are reported per page and viewport, in matrix order", async () => {
   const driver = fakeDriver({
-    "stories/index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 } },
-    "index.html@desktop": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
+    "chromium:stories/index.html@mobile": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+    "chromium:index.html@desktop": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 3);
-  assert.match(problems[0], /^index\.html at a 1280px viewport: .* never the last/);
-  assert.match(problems[1], /^index\.html at a 1280px viewport: .* maximum scroll/);
-  assert.match(problems[2], /^stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 1280px viewport: .* never the last/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 1280px viewport: .* maximum scroll/);
+  assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
 });
 
 test("runGate: a scripted dialog regression is reported after that combination's overflow problems", async () => {
   const driver = fakeDriver({
-    "stories/index.html@mobile": {
+    "chromium:stories/index.html@mobile": {
       overflow: { scrollWidth: 400, clientWidth: 320 },
       dialog: cleanDialogFlow({ opened: false }),
     },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 2);
-  assert.match(problems[0], /^stories\/index\.html at a 320px viewport: the document is 400px wide/);
-  assert.match(problems[1], /^stories\/index\.html at a 320px viewport: clicking \[data-story-open\]/);
+  assert.match(problems[0], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^\[chromium\] stories\/index\.html at a 320px viewport: clicking \[data-story-open\]/);
 });
 
 test("runGate: scripted browser runtime errors are reported after that combination's other problems", async () => {
   const driver = fakeDriver({
-    "stories/index.html@mobile": {
+    "chromium:stories/index.html@mobile": {
       overflow: { scrollWidth: 400, clientWidth: 320 },
       runtimeErrors: ["uncaught exception: TypeError: story form submit handler is gone"],
     },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 2);
-  assert.match(problems[0], /^stories\/index\.html at a 320px viewport: the document is 400px wide/);
-  assert.match(problems[1], /^stories\/index\.html at a 320px viewport: browser runtime error — uncaught exception: TypeError: story form submit handler is gone$/);
+  assert.match(problems[0], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^\[chromium\] stories\/index\.html at a 320px viewport: browser runtime error — uncaught exception: TypeError: story form submit handler is gone$/);
 });
 
 test("runGate: a synthetic page whose inline script throws and that references a missing asset fails with the page, viewport and both messages", async () => {
@@ -484,41 +507,44 @@ test("runGate: a synthetic page whose inline script throws and that references a
       };
     },
   };
-  const problems = await runGate(driver, { pages: ["synthetic.html"], viewports: [VIEWPORTS[0]] });
+  const problems = await runGate(driver, { engines: [ENGINES[0]], pages: ["synthetic.html"], viewports: [VIEWPORTS[0]] });
   assert.equal(problems.length, 2);
-  assert.match(problems[0], /^synthetic\.html at a 320px viewport: browser runtime error — uncaught exception: ReferenceError: initHero is not defined$/);
+  assert.match(problems[0], /^\[chromium\] synthetic\.html at a 320px viewport: browser runtime error — uncaught exception: ReferenceError: initHero is not defined$/);
   assert.match(
     problems[1],
-    /^synthetic\.html at a 320px viewport: browser runtime error — console error from http:\/\/127\.0\.0\.1:49152\/assets\/fonts\/missing\.woff2: Failed to load resource: the server responded with a status of 404 \(Not Found\)$/,
+    /^\[chromium\] synthetic\.html at a 320px viewport: browser runtime error — console error from http:\/\/127\.0\.0\.1:49152\/assets\/fonts\/missing\.woff2: Failed to load resource: the server responded with a status of 404 \(Not Found\)$/,
   );
 });
 
-test("runGate: the page, viewport and carousel matrices are configurable", async () => {
+test("runGate: the engine, page, viewport and carousel matrices are configurable", async () => {
   const driver = fakeDriver();
-  assert.deepEqual(await runGate(driver, { pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
-  assert.deepEqual(driver.opened, ["a.html@tiny"]);
+  assert.deepEqual(await runGate(driver, { engines: [ENGINES[0]], pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
+  assert.deepEqual(driver.opened, ["chromium:a.html@tiny"]);
   assert.deepEqual(driver.carouselAsked, [], "a page outside the carousel config is not asked for carousel reach");
   assert.deepEqual(driver.dialogAsked, [], "a page outside the story dialog config is not asked for the dialog flow");
   assert.deepEqual(driver.acmmAsked, [], "a page outside the ACMM config is not asked for the tablist flow");
   assert.deepEqual(driver.heroAsked, [], "a page outside the hero config is not asked for hero visibility");
+  const webkitOnly = fakeDriver();
+  assert.deepEqual(await runGate(webkitOnly, { engines: [ENGINES[1]], pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }] }), []);
+  assert.deepEqual(webkitOnly.opened, ["webkit:a.html@tiny"], "a single-engine list renders that engine alone");
   const narrowed = fakeDriver();
   assert.deepEqual(
-    await runGate(narrowed, { pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
+    await runGate(narrowed, { engines: [ENGINES[0]], pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
     [],
   );
-  assert.deepEqual(narrowed.carouselAsked, ["index.html@tablet"]);
+  assert.deepEqual(narrowed.carouselAsked, ["chromium:index.html@tablet"]);
   const dialogOnly = fakeDriver();
   assert.deepEqual(
-    await runGate(dialogOnly, { pages: ["stories/index.html"], viewports: [{ name: "mobile", width: 320 }], storyDialog: { ...STORY_DIALOG, viewportNames: ["mobile"] } }),
+    await runGate(dialogOnly, { engines: [ENGINES[0]], pages: ["stories/index.html"], viewports: [{ name: "mobile", width: 320 }], storyDialog: { ...STORY_DIALOG, viewportNames: ["mobile"] } }),
     [],
   );
-  assert.deepEqual(dialogOnly.dialogAsked, ["stories/index.html@mobile"]);
+  assert.deepEqual(dialogOnly.dialogAsked, ["chromium:stories/index.html@mobile"]);
   const acmmOnly = fakeDriver();
   assert.deepEqual(
-    await runGate(acmmOnly, { pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], acmm: { ...ACMM, viewportNames: ["tablet"] }, hero: { ...HERO, viewportNames: [] } }),
+    await runGate(acmmOnly, { engines: [ENGINES[0]], pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], acmm: { ...ACMM, viewportNames: ["tablet"] }, hero: { ...HERO, viewportNames: [] } }),
     [],
   );
-  assert.deepEqual(acmmOnly.acmmAsked, ["index.html@tablet"]);
+  assert.deepEqual(acmmOnly.acmmAsked, ["chromium:index.html@tablet"]);
   assert.deepEqual(acmmOnly.heroAsked, [], "a hero config with no viewport names is never asked");
 });
 
@@ -648,6 +674,36 @@ test("live tree: the width matrix keeps the widths the seeded regressions shippe
   }
 });
 
+test("live tree: the engine matrix keeps more than one engine, each one Playwright exports", () => {
+  // The gate ran Chromium alone before #453, so a Safari-only or Firefox-only
+  // layout break merged green; the list must never shrink back to one engine.
+  assert.ok(ENGINES.length >= 2, "a single-engine list is the #453 regression — the gate rendered Chromium alone while the pages rely on behavior that differs per engine");
+  const names = ENGINES.map((engine) => engine.name);
+  assert.ok(names.includes("chromium"), "chromium must stay in the engine list — it is the engine both seeded regressions shipped on");
+  assert.ok(names.includes("webkit"), "webkit must stay in the engine list (#453) — a Safari-only layout break otherwise merges green");
+  assert.equal(new Set(names).size, names.length, "engine names must be unique");
+  for (const engine of ENGINES) {
+    assert.ok(["chromium", "firefox", "webkit"].includes(engine.name), `${JSON.stringify(engine.name)} is not an engine Playwright exports — playwright[${JSON.stringify(engine.name)}].launch() would throw`);
+    assert.ok(typeof engine.install === "string" && engine.install.length > 0, `${engine.name} needs the token npx playwright install takes`);
+  }
+  assert.equal(names[0], "chromium", "chromium renders first, so problem order keeps its historical meaning");
+});
+
+test("live tree: CI's viewport job installs exactly the engines the gate renders", () => {
+  // The gate launches one browser per ENGINES entry, so an engine missing from
+  // the workflow's install step fails the CI run loudly (launch throws when
+  // the engine's browser is absent) — this pin is what keeps an engine from
+  // being silently dropped from either list (#453).
+  const workflow = readFileSync(join(ROOT, ".github", "workflows", "links.yml"), "utf8");
+  const installed = /npx playwright install(?: --with-deps)? ((?:[a-z]+)(?: [a-z]+)*)/.exec(workflow)?.[1]?.split(" ");
+  assert.ok(installed, "links.yml no longer runs `npx playwright install` — the viewport job cannot render anything");
+  assert.deepEqual(
+    [...installed].sort(),
+    [...ENGINES.map((engine) => engine.install)].sort(),
+    "the engines links.yml installs must be exactly the engines viewport-layout.mjs renders — an engine on one list but not the other either fails CI or renders nothing",
+  );
+});
+
 test("CLI without Playwright installed prints the install hint and fails", () => {
   const dir = mkdtempSync(join(tmpdir(), "viewport-layout-"));
   try {
@@ -660,7 +716,7 @@ test("CLI without Playwright installed prints the install hint and fails", () =>
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /playwright/);
     assert.match(result.stderr, /npm ci/);
-    assert.match(result.stderr, /npx playwright install chromium/);
+    assert.match(result.stderr, new RegExp(`npx playwright install ${ENGINES.map((engine) => engine.install).join(" ")}`), "the hint must install every engine the gate renders");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

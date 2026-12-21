@@ -178,11 +178,13 @@ jobs:
     # regression shapes), that the Share-your-story dialog opens, shows
     # its validation state and produces its prefilled issue URL (#435), and
     # that the browser reports no runtime error — no uncaught page-script
-    # exception, no 404'd same-origin subresource (#449). Kept
-    # in its own job because headless Chromium is a dependency no other gate
-    # has; it carries the same `if:` as `test` so it runs on every PR and
-    # push to `main` (and on the weekly run, not the 6-hourly
-    # availability-only runs).
+    # exception, no 404'd same-origin subresource (#449). It renders one
+    # browser per engine in scripts/viewport-layout.mjs's ENGINES list
+    # (Chromium and WebKit, #453), so a Safari-only layout break cannot merge
+    # green. Kept in its own job because headless browser engines are a
+    # dependency no other gate has; it carries the same `if:` as `test` so it
+    # runs on every PR and push to `main` (and on the weekly run, not the
+    # 6-hourly availability-only runs).
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -198,8 +200,11 @@ jobs:
         # ecosystem (see .github/dependabot.yml) rotates that pin, which a
         # version literal in this step could never be (#436).
         run: npm ci
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install browser engines
+        # One engine per entry in scripts/viewport-layout.mjs's ENGINES list;
+        # viewport-layout.test.mjs pins this line to that list, so an engine
+        # cannot be silently dropped (#453).
+        run: npx playwright install --with-deps chromium webkit
       - name: Rendered-viewport layout gate
         run: node scripts/viewport-layout.mjs
 

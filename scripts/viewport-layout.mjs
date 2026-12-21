@@ -7,8 +7,9 @@
 // hero title clipped on 320px viewports after a `white-space: nowrap` change
 // (#364), and the projects carousel could not reach its last slides on desktop
 // and tablet widths (#408); both were caught on the live site after deploy.
-// This gate renders each page in headless Chromium at a small width matrix and
-// asserts the invariants those regressions broke:
+// This gate renders each page in the headless browser engines ENGINES lists
+// (Chromium and WebKit, #453) at a small width matrix and asserts the
+// invariants those regressions broke:
 //   1. no horizontal overflow — documentElement.scrollWidth stays within the
 //      viewport (would have caught #364);
 //   2. the projects carousel reaches its last slide wherever its track scrolls
@@ -39,8 +40,8 @@
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
 // Playwright pinned (package.json / package-lock.json, rotated by Dependabot's
-// npm ecosystem) and its Chromium; locally, run
-//   npm ci && npx playwright install chromium
+// npm ecosystem) and the browsers ENGINES names; locally, run
+//   npm ci && npx playwright install chromium webkit
 // first (see README.md, Local preview and running the checks).
 // Usage: node scripts/viewport-layout.mjs
 import { createServer } from "node:http";
@@ -84,6 +85,22 @@ export const VIEWPORTS = [
 
 // Viewport height only needs to be tall enough to lay the pages out.
 export const PAGE_HEIGHT = 800;
+
+// The browser engines the gate renders through (#453). Geometry, scrolling and
+// event-firing are exactly the class of behavior that differs per engine, and
+// the pages rely on features with known cross-engine differences (`scrollend`
+// with its debounced-scroll fallback, `<dialog>`, `:focus-visible`,
+// `color-mix()`, `backdrop-filter`), so a Safari-only or Firefox-only layout
+// break merged green while the gate ran Chromium alone. Playwright ships WebKit
+// in the same package the tree already pins, so the second engine adds no
+// dependency. `name` is the property Playwright exports — the CLI launches each
+// engine with `playwright[name].launch()` — and `install` is the token
+// `npx playwright install` takes; the self-test pins this list against the
+// workflow's install step so an engine cannot be silently dropped.
+export const ENGINES = [
+  { name: "chromium", install: "chromium" },
+  { name: "webkit", install: "webkit" },
+];
 
 // Path prefixes hivecommons.dev serves from sibling GitHub Pages project
 // repos (PROJECT_SITES in scripts/check-links.sh): they have no file in this
@@ -391,41 +408,47 @@ export function heroProblems(page, viewport, hero) {
   return [];
 }
 
-// Renders every page at every viewport through `driver` and returns the list of
-// layout problems (empty when the layout is clean). `driver.openPage(page,
-// viewport)` resolves to a handle with `overflowMetrics()`, `carouselReach(
-// carousel)`, `dialogFlow(storyDialog)`, `acmmTablist(acmm)`,
-// `heroVisibility(hero)`, `runtimeErrors()` and `close()`.
+// Renders every page at every viewport in every engine through `driver` and
+// returns the list of layout problems (empty when the layout is clean).
+// `driver.openPage(page, viewport, engine)` resolves to a handle with
+// `overflowMetrics()`, `carouselReach(carousel)`, `dialogFlow(storyDialog)`,
+// `acmmTablist(acmm)`, `heroVisibility(hero)`, `runtimeErrors()` and `close()`.
 // scripts/ viewport-layout.test.mjs drives a fake one; the CLI block below
-// drives a real Chromium through the same interface.
+// drives a real browser for each engine in ENGINES through the same interface.
+// Every problem is prefixed with the engine that reported it, so a failing run
+// names the engine whose rendering broke (#453) — the whole point of rendering
+// more than one.
 export async function runGate(
   driver,
-  { pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO } = {},
 ) {
   const problems = [];
-  for (const page of pages) {
-    for (const viewport of viewports) {
-      const handle = await driver.openPage(page, viewport);
-      try {
-        problems.push(...overflowProblems(page, viewport, await handle.overflowMetrics()));
-        if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
-          problems.push(...carouselProblems(page, viewport, await handle.carouselReach(carousel)));
+  for (const engine of engines) {
+    for (const page of pages) {
+      for (const viewport of viewports) {
+        const handle = await driver.openPage(page, viewport, engine);
+        const forEngine = (found) => found.map((problem) => `[${engine.name}] ${problem}`);
+        try {
+          problems.push(...forEngine(overflowProblems(page, viewport, await handle.overflowMetrics())));
+          if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
+            problems.push(...forEngine(carouselProblems(page, viewport, await handle.carouselReach(carousel))));
+          }
+          if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
+            problems.push(...forEngine(dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog)));
+          }
+          if (page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
+            problems.push(...forEngine(acmmProblems(page, viewport, await handle.acmmTablist(acmm), acmm)));
+          }
+          if (page === hero.page && hero.viewportNames.includes(viewport.name)) {
+            problems.push(...forEngine(heroProblems(page, viewport, await handle.heroVisibility(hero))));
+          }
+          // Read last, so errors thrown by handlers the carousel, dialog, ACMM
+          // and hero steps fire are collected with the page's own load-time
+          // ones (#449).
+          problems.push(...forEngine(runtimeErrorProblems(page, viewport, await handle.runtimeErrors())));
+        } finally {
+          await handle.close();
         }
-        if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
-          problems.push(...dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog));
-        }
-        if (page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
-          problems.push(...acmmProblems(page, viewport, await handle.acmmTablist(acmm), acmm));
-        }
-        if (page === hero.page && hero.viewportNames.includes(viewport.name)) {
-          problems.push(...heroProblems(page, viewport, await handle.heroVisibility(hero)));
-        }
-        // Read last, so errors thrown by handlers the carousel, dialog, ACMM
-        // and hero steps fire are collected with the page's own load-time
-        // ones (#449).
-        problems.push(...runtimeErrorProblems(page, viewport, await handle.runtimeErrors()));
-      } finally {
-        await handle.close();
       }
     }
   }
@@ -440,7 +463,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error("viewport-layout: the playwright package is not installed — this gate's single dependency.");
     const pin = pinnedPlaywrightVersion() ?? "the version package.json pins";
     console.error(`Install it as CI does: npm ci (package.json pins playwright@${pin})`);
-    console.error("Then install the browser it drives: npx playwright install chromium");
+    console.error(`Then install the browsers it drives: npx playwright install ${ENGINES.map((engine) => engine.install).join(" ")}`);
     process.exitCode = 1;
   }
   if (playwright) {
@@ -471,9 +494,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     });
     await new Promise((started) => server.listen(0, "127.0.0.1", started));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    const browser = await playwright.chromium.launch();
+    // One browser per engine in ENGINES: `name` is the property Playwright
+    // exports, so playwright[engine.name].launch() is that engine's launcher —
+    // and an engine the install step left out fails here, loudly, instead of
+    // the gate silently rendering fewer engines than ENGINES lists.
+    const browsers = new Map();
     const driver = {
-      async openPage(page, viewport) {
+      async openPage(page, viewport, engine) {
+        const browser = browsers.get(engine.name);
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: PAGE_HEIGHT },
           // Reduced motion makes the carousel scroll instantly (behavior
@@ -502,7 +530,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               scrollWidth: document.documentElement.scrollWidth,
               clientWidth: document.documentElement.clientWidth,
             }));
-            console.log(`${page} at ${viewport.width}px: document ${metrics.scrollWidth}px wide, viewport ${metrics.clientWidth}px`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px: document ${metrics.scrollWidth}px wide, viewport ${metrics.clientWidth}px`);
             if (metrics.scrollWidth > metrics.clientWidth + 1) {
               // Name what sticks out so a failing run points at the element, not just the width.
               const offenders = await tab.evaluate((limit) => [...document.body.querySelectorAll("*")]
@@ -533,7 +561,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               reach.scrollLeft = track.scrollLeft;
               return reach;
             }, carousel);
-            console.log(`${page} at ${viewport.width}px: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
             return reach;
           },
           async dialogFlow(dialog) {
@@ -578,7 +606,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               flow.issueUrl = opened.length === 1 ? opened[0].location : "";
               return flow;
             }, dialog);
-            console.log(`${page} at ${viewport.width}px: story dialog ${flow.opened ? `open at ${flow.box.width}x${flow.box.height}px` : "did not open"}, validation ${flow.errorText === dialog.validationMessage ? "shown" : "not shown"}, prefilled issue ${flow.issueUrl ? "opened" : "not opened"}`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px: story dialog ${flow.opened ? `open at ${flow.box.width}x${flow.box.height}px` : "did not open"}, validation ${flow.errorText === dialog.validationMessage ? "shown" : "not shown"}, prefilled issue ${flow.issueUrl ? "opened" : "not opened"}`);
             return flow;
           },
           async acmmTablist(acmm) {
@@ -618,7 +646,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               return flow;
             }, acmm);
             console.log(
-              `${page} at ${viewport.width}px: ACMM level ${acmm.activateLevel} ${tablist.activated ? `activated at ${tablist.activeBox.width}x${tablist.activeBox.height}px, opacity ${tablist.activeOpacity}` : "did not activate"}`,
+              `[${engine.name}] ${page} at ${viewport.width}px: ACMM level ${acmm.activateLevel} ${tablist.activated ? `activated at ${tablist.activeBox.width}x${tablist.activeBox.height}px, opacity ${tablist.activeOpacity}` : "did not activate"}`,
             );
             return tablist;
           },
@@ -636,7 +664,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
                 .map((slide) => ({ index: slide.index, width: Math.round(slide.rect.width), height: Math.round(slide.rect.height) }));
               return flow;
             }, hero);
-            console.log(`${page} at ${viewport.width}px: hero shows ${visibility.visible.length}/${visibility.slideCount} slide(s) at a visible size`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px: hero shows ${visibility.visible.length}/${visibility.slideCount} slide(s) at a visible size`);
             return visibility;
           },
           async close() {
@@ -646,19 +674,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       },
     };
     try {
+      for (const engine of ENGINES) {
+        browsers.set(engine.name, await playwright[engine.name].launch());
+      }
       const problems = await runGate(driver);
       if (problems.length) {
         for (const problem of problems) console.error(`viewport-layout: ${problem}`);
         console.error(`viewport-layout: ${problems.length} problem(s) — layout or browser runtime error`);
         process.exitCode = 1;
       } else {
-        console.log(`viewport-layout: ${PAGES.length * VIEWPORTS.length} page/viewport combination(s) rendered clean`);
+        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length} page/viewport/engine combination(s) rendered clean`);
       }
     } catch (error) {
       console.error(`viewport-layout: ${error && error.message ? error.message : error}`);
       process.exitCode = 1;
     } finally {
-      await browser.close();
+      for (const browser of browsers.values()) await browser.close();
       server.close();
     }
   }

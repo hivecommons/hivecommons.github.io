@@ -59,11 +59,14 @@ baseline to compare a red PR job against.
   resize debounce), and projects scroll-sync (debounced scroll, `scrollend`,
   IntersectionObserver). Zero dependencies.
 - `node scripts/viewport-layout.mjs` — the rendered-viewport layout gate, the only check
-  that loads a page in a real browser: headless Chromium (Playwright, the gate's single
+  that loads a page in a real browser: headless Chromium and WebKit, because layout,
+  scrolling and event-firing behavior differs per engine and a Safari-only break must
+  not merge green (#453). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `stories/index.html` and the self-styled `404.html` at 320px, 768px and
-  1280px and asserts the invariants the two shipped layout regressions broke: no horizontal overflow
+  `index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
+  320px, 768px and 1280px and asserts the invariants the two shipped layout regressions
+  broke: no horizontal overflow
   (`documentElement.scrollWidth`
   stays within the viewport — the #364 hero-title clip on narrow screens) and the projects
   carousel reaching its last slide at the tablet and desktop widths where its track
@@ -89,7 +92,7 @@ baseline to compare a red PR job against.
   static gate stays green. And it checks the hero carousel on `index.html` shows
   exactly one slide at a visible size after load (#451) — its activation logic is
   otherwise stub-DOM tested only. Every other gate stays zero-dependency; locally this
-  one needs `npm ci` and `npx playwright install chromium` first.
+  one needs `npm ci` and `npx playwright install chromium webkit` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
@@ -97,9 +100,11 @@ baseline to compare a red PR job against.
   one are each reported — the hero carousel's after-load visibility, the browser
   runtime-error collectors — an uncaught page-script
   exception and a 404'd same-origin asset are reported while the harness's own aborted
-  off-site requests and unservable project-site paths are not — the page × viewport
-  matrix, handle cleanup on failure) against a fake driver and a fake tab, checks the
-  width matrix keeps the seeded regression widths, that the runtime-error collector's
+  off-site requests and unservable project-site paths are not — the page × viewport ×
+  engine matrix, handle cleanup on failure) against a fake driver and a fake tab, checks the
+  width matrix keeps the seeded regression widths, that the engine list keeps more than
+  one engine and matches the workflow's `npx playwright install` step exactly (so an
+  engine cannot be silently dropped, #453), that the runtime-error collector's
   ignored prefixes track `check-links.sh`'s project sites, and that the carousel,
   story-dialog, ACMM and hero selectors still exist in the markup, and pins the CLI's
   install hint when Playwright is absent, and holds the Playwright pin to one version
@@ -511,10 +516,10 @@ baseline to compare a red PR job against.
 
 Prerequisites: Python 3 (any recent version) for previewing, and Node.js 26 (the `node --test`
 runner; the `test` job pins that major with `actions/setup-node`) for the gates; no
-`npm install` is needed. The rendered-viewport layout gate is the one exception — it drives a
-real headless Chromium, so it needs Playwright: `npm ci` installs the pinned version (the
-tree's one dependency, rotated by Dependabot's npm ecosystem); run it locally only when
-changing page layout.
+`npm install` is needed. The rendered-viewport layout gate is the one exception — it drives
+real headless browsers (Chromium and WebKit), so it needs Playwright: `npm ci` installs the
+pinned version (the tree's one dependency, rotated by Dependabot's npm ecosystem); run it
+locally only when changing page layout.
 
 ```sh
 python3 -m http.server 8000     # then open http://localhost:8000/
