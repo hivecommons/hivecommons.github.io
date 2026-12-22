@@ -67,6 +67,10 @@ Video overview, How Hive works: https://www.youtube.com/watch?v=uo1KGTyJJyU
 - [Roadmap and release lines](https://docs.hivecommons.dev/docs/hive/roadmap)
 - [Governance, maintainers and security policy](https://github.com/hivecommons/.github/blob/HEAD/GOVERNANCE.md)
 
+## Accessibility
+
+hivecommons.dev targets WCAG 2.1 AA. Color contrast and visible keyboard focus are enforced by the site's own checks on every change. Known limitations (third-party embeds, open gaps) and the reporting channel: https://hivecommons.dev/accessibility/
+
 ## Infrastructure thanks
 
 Thanks to Akamai (Linode), Oracle Cloud (OKE), Cloudflare, GitHub Copilot and Bluehost for powering Hive Commons.

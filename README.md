@@ -145,7 +145,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html` and the self-styled `404.html` in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -699,7 +699,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
@@ -936,8 +936,8 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
-pages, a sample of the shortcut redirects, `/404.html` and the /software-factory/ and
-/benchmarks/ project sites (served from the sibling
+pages, `/accessibility/`, a sample of the shortcut redirects, `/404.html` and the
+/software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern

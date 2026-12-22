@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-e2g5HkZP+fghbsY1m7moq4GopOo7zRRaAHNyQ2Q7oSI='; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Accessibility — Hive Commons</title>
+<meta name="description" content="The hivecommons.dev accessibility statement: our WCAG 2.1 AA target, what the site's checks enforce on every change, the limitations we know about, and how to report an accessibility problem.">
+<link rel="canonical" href="https://hivecommons.dev/accessibility/">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#14110b">
+<meta name="color-scheme" content="dark light">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hive Commons">
+<meta property="og:title" content="Accessibility — Hive Commons">
+<meta property="og:description" content="hivecommons.dev targets WCAG 2.1 AA. The site's own checks enforce color contrast and visible keyboard focus on every change; known limitations and the reporting channel are listed here.">
+<meta property="og:url" content="https://hivecommons.dev/accessibility/">
+<meta property="og:image" content="https://hivecommons.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Accessibility — Hive Commons">
+<meta name="twitter:description" content="hivecommons.dev targets WCAG 2.1 AA. The site's own checks enforce color contrast and visible keyboard focus on every change; known limitations and the reporting channel are listed here.">
+<meta name="twitter:image" content="https://hivecommons.dev/og.png">
+<script>document.documentElement.classList.replace('no-js', 'js');</script>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="/" aria-label="Hive Commons home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M16 9l6 3.5v7L16 23l-6-3.5v-7z" fill="currentColor"/>
+      </svg>
+      <span>Hive Commons</span>
+    </a>
+    <nav class="top-nav" aria-label="Site">
+      <a href="/#hive">Hive</a>
+      <a href="/#projects">Projects</a>
+      <a href="/#fit">How it fits</a>
+      <a href="/stories/">Stories</a>
+      <a href="/benchmarks/">Benchmarks</a>
+      <a href="/#community">Community</a>
+      <a href="https://docs.hivecommons.dev">Docs</a>
+      <a href="/discord">Join our Discord</a>
+      <a href="https://github.com/hivecommons">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="page-hero" aria-labelledby="accessibility-title">
+    <div class="wrap">
+      <p class="kicker">Accessibility statement</p>
+      <h1 id="accessibility-title">Accessibility</h1>
+      <p class="lede">hivecommons.dev targets <a href="https://www.w3.org/TR/WCAG21/">WCAG 2.1</a> Level AA. This page is the public record of that target: what the site's own checks enforce on every change, what we know is not covered yet, and how to tell us when something is wrong.</p>
+      <p class="hero-note">We do not claim full conformance today. The gates below are what is actually enforced, and the <a href="#limitations-title">known limitations</a> are listed rather than implied away.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/hivecommons/hivecommons.github.io/issues/new?template=site_problem.yml&amp;kind=Accessibility+problem">Report an accessibility problem</a>
+        <a class="btn btn-quiet" href="https://www.w3.org/TR/WCAG21/">Read the WCAG 2.1 standard</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="commitment-title">
+    <div class="wrap">
+      <div class="band-head">
+        <p class="kicker">What we enforce</p>
+        <h2 id="commitment-title">Checks that run on every change</h2>
+        <p class="band-lede">The site is a static GitHub Pages repository with no build step, so the commitment is enforced where the site is made: in the repository's own checks, which every pull request must pass. These landed in <a href="https://github.com/hivecommons/hivecommons.github.io/pull/443">#443</a> and <a href="https://github.com/hivecommons/hivecommons.github.io/pull/455">#455</a>.</p>
+      </div>
+      <div class="pillars">
+        <div class="pillar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v5M12 16h.01"/></svg>
+          <h3>Color contrast</h3>
+          <p>Every text and button color-token pair in the dark and light palettes must reach WCAG AA contrast (4.5:1), checked against both palettes the site ships — the dark default and the light scheme the operating system can select.</p>
+        </div>
+        <div class="pillar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg>
+          <h3>Keyboard focus</h3>
+          <p>Bare links, buttons and tabbable elements must keep a visible focus ring (WCAG 2.4.7 Focus Visible): the checks fail any change that deletes or narrows the global focus indicator.</p>
+        </div>
+        <div class="pillar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/></svg>
+          <h3>Structure and rendering</h3>
+          <p>Markup is parsed the way a browser parses it, ARIA references and heading structure are checked, and every page is rendered in real Chromium, WebKit and Firefox engines in both color schemes before it can merge.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-alt" aria-labelledby="limitations-title">
+    <div class="wrap">
+      <div class="band-head">
+        <p class="kicker">Honest boundaries</p>
+        <h2 id="limitations-title">Known limitations</h2>
+        <p class="band-lede">These are the gaps we know about. They are tracked in the open, and a report that falls in one of them is still welcome — it changes the priority.</p>
+      </div>
+      <div class="story-grid">
+        <article class="story-card">
+          <h3>Third-party embeds</h3>
+          <p>The site embeds surfaces whose accessibility Hive Commons does not control and cannot gate: the YouTube player for featured talks, the Twitch stream, and the Google Calendar and Google Doc embeds behind the <a href="/calendar">/calendar</a> and <a href="/agenda">/agenda</a> shortcuts. We gate what this site serves, not what those services render inside their frames.</p>
+        </article>
+        <article class="story-card">
+          <h3>Keyboard interaction is not yet gated end-to-end</h3>
+          <p>The checks pin the visible focus indicator and the markup of interactive widgets (the hero and project carousels, the ACMM tablist, the Share-your-story dialog), but no check yet drives every widget through real keyboard interaction in a browser. Tracked in <a href="https://github.com/hivecommons/hivecommons.github.io/issues/506">issue #506</a>.</p>
+        </article>
+        <article class="story-card">
+          <h3>The no-JavaScript state is not rendered in CI</h3>
+          <p>Pages ship their content without JavaScript and controls that need a script are hidden for visitors who have it blocked, but no check yet renders the site with scripting disabled end-to-end. Tracked in <a href="https://github.com/hivecommons/hivecommons.github.io/issues/489">issue #489</a>.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="feedback-title">
+    <div class="wrap community-grid">
+      <div class="community-copy">
+        <p class="kicker">Feedback</p>
+        <h2 id="feedback-title">Tell us when this site blocks you</h2>
+        <p>Reports go through the repository's <a href="https://github.com/hivecommons/hivecommons.github.io/issues/new?template=site_problem.yml&amp;kind=Accessibility+problem">website-problem form</a>: pick <strong>Accessibility problem</strong> as the problem type, name the page address, and describe what you expected and what happened. The form is the channel this statement promises; issues filed there are triaged with the site's other work.</p>
+        <p>Not on GitHub, or prefer to talk? The <a href="/discord">Discord</a> and the <a href="/join">mailing list</a> reach the same maintainers.</p>
+      </div>
+      <div class="community-links">
+        <h3>Contact paths</h3>
+        <ul>
+          <li><a href="https://github.com/hivecommons/hivecommons.github.io/issues/new?template=site_problem.yml&amp;kind=Accessibility+problem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v5M12 16h.01"/></svg>Report an accessibility problem</a></li>
+          <li><a href="/discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10h.01M12 10h.01M16 10h.01"/><path d="M4 5h16v11H9l-5 4z"/></svg>Tell us in Discord</a></li>
+          <li><a href="/join"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3z"/><path d="M3 7l9 6 9-6"/></svg>Join the mailing list</a></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <div class="foot-brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M16 9l6 3.5v7L16 23l-6-3.5v-7z" fill="currentColor"/>
+      </svg>
+      <span>Hive Commons</span>
+    </div>
+    <nav class="foot-nav" aria-label="Footer">
+      <a href="/stories/">Contributor Stories</a>
+      <a href="/benchmarks/">Benchmarks</a>
+      <a href="https://github.com/hivecommons">GitHub</a>
+      <a href="https://docs.hivecommons.dev">Docs</a>
+      <a href="https://hive.hivecommons.dev">Hive Hub</a>
+      <a href="https://spektacular.dev">Spektacular (Spek)</a>
+      <a href="https://github.com/hivecommons/.github?tab=coc-ov-file">Code of conduct</a>
+      <a href="/accessibility/" aria-current="page">Accessibility</a>
+    </nav>
+    <p class="foot-legal">&copy; Copyright Hive Commons Series of LF Projects, LLC<br>
+    For website terms of use, trademark policy and other project policies please see <a href="https://lfprojects.org/policies/">lfprojects.org/policies/</a>.</p>
+    <p class="foot-legal">Code is licensed under Apache 2.0. Security contact: security@hivecommons.dev.</p>
+  </div>
+</footer>
+
+</body>
+</html>
