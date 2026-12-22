@@ -138,8 +138,38 @@ jobs:
             fi
             echo "$url returned HTTP $status"
           done
+          # Insecure-origin enforcement (#502): every probe above speaks TLS, so
+          # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
+          # over plain HTTP to any visitor arriving on the insecure scheme while
+          # every check stays green — a toggle GitHub can also leave unset when
+          # the custom-domain certificate has problems (a failure shape this
+          # domain has already shown on the www origin, #496/#497). With
+          # enforcement on, Pages answers the insecure apex origin with a
+          # 301/308 whose Location is the https URL; with it off it answers 200
+          # over plain HTTP. Probe the single apex origin and require exactly
+          # that redirect, counting a failure into the same total so it reaches
+          # availability-alert and the runbook unchanged.
+          redirect_probed=0
+          insecure_status=$(curl --silent --show-error --head --output "$body" \
+            --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 http://hivecommons.dev/ || true)
+          # --head writes the response headers to $body: read the redirect
+          # target from the Location header line (the last one, in case a
+          # redirect chain or a retry answered more than once) and strip the
+          # trailing CR a header line carries.
+          insecure_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$insecure_status" != 301 && "$insecure_status" != 308 ]]; then
+            echo "::error::http://hivecommons.dev/ returned HTTP $insecure_status (expected 301/308 to https: Pages \"Enforce HTTPS\" is off or the redirect is broken)"
+            failed=$((failed + 1))
+          elif [[ "$insecure_location" != https://* ]]; then
+            echo "::error::http://hivecommons.dev/ does not redirect to an https URL (Location: \"$insecure_location\")"
+            failed=$((failed + 1))
+          else
+            echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location"
+          fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
+            echo "::error::$failed of $((probed + asset_probed + redirect_probed)) probed pages, rendering assets and the insecure-origin redirect did not return HTTP 200, the right content or the expected https redirect"
             exit 1
           fi
       - name: Check the Pages deployment is current

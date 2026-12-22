@@ -435,11 +435,15 @@ local model of what Pages publishes.
   rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
-  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); and
+  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); the
+  probe also fetches the insecure origin `http://hivecommons.dev/` and requires the
+  301/308 redirect to the https site Pages answers with while "Enforce HTTPS" is on, so a
+  repo-admin turning that setting off cannot serve plain HTTP with every check green
+  (#502); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
-  every other probe verbatim) and its triage table covers the wrong-content and
-  rendering-asset symptoms, so
+  every other probe verbatim) and its triage table covers the wrong-content,
+  rendering-asset and insecure-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -741,7 +745,11 @@ committed tree — and fails unless each returns HTTP 200 with a non-empty, non-
 body, so a 404'd or replaced rendering asset on the deployed origin turns the job red
 instead of passing every scheduled check while the site renders unstyled (issue #484; the
 rendered-viewport gate cannot catch it, because it renders the committed tree from a local
-server, pre-deploy).
+server, pre-deploy). The job also fetches the insecure origin `http://hivecommons.dev/`
+and fails unless it answers with the 301/308 redirect to the https site that Pages gives
+while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
+origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
+nothing else would notice, because every other probe speaks TLS (issue #502).
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
 the checkout; they do not probe the production site.
