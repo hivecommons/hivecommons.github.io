@@ -9,8 +9,10 @@
 // and which of those the hermetic harness itself causes, what counts as the
 // no-JavaScript state rendering (the html class the toggle never replaced,
 // the fallback hero showing exactly its first slide, the dead controls the
-// .no-js rules must keep hidden, the level panels stacked in normal flow),
-// what to report — is
+// .no-js rules must keep hidden, the level panels stacked in normal flow), as a
+// keyboard-focused control showing visible focus, as the dialog's focus trap
+// holding and wrapping, and as the ACMM tablist being reachable and operable
+// from the keyboard, what to report — is
 // pure and driven here against a fake driver and a fake tab; driving a real
 // browser for each engine through the same interface is CI's `viewport` job
 // (see README.md, Checks).
@@ -23,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -128,6 +130,64 @@ function cleanNoJsFlow(over = {}) {
   };
 }
 
+// A keyboard-focus landing the walk reports for a control the :focus-visible
+// rules ring: outline 2px solid, no box-shadow (links, buttons, inputs).
+function visibleLanding(over = {}) {
+  return { label: "a.skip", outlineWidth: "2px", outlineStyle: "solid", boxShadow: "none", ...over };
+}
+
+// A clean Tab walk: every press landed on a control with a visible focus
+// indication. The three landing shapes mirror what the real browsers report:
+// the shared :focus-visible rule (outline 2px solid), the dots and ACMM cards
+// that replace the outline with a box-shadow, and 404.html's UA default ring
+// (outline 1px auto — width set, style auto, no explicit rule at all).
+function cleanFocusWalk(over = {}) {
+  return {
+    landings: [
+      visibleLanding(),
+      visibleLanding({ label: "button.btn.btn-story" }),
+      { label: "button.dot", outlineWidth: "0px", outlineStyle: "none", boxShadow: "0px 0px 0px 3px rgb(20, 17, 11), 0px 0px 0px 5px rgb(224, 163, 58)" },
+      { label: "a", outlineWidth: "1px", outlineStyle: "auto", boxShadow: "none" },
+    ],
+    ...over,
+  };
+}
+
+// A clean keyboard dialog flow: the dialog opened, focused its name field,
+// trapped every Tab inside, wrapped at both ends, every landing visibly
+// focused, Escape closed the dialog and restored focus to the opener.
+function cleanDialogKeyboardFlow(over = {}) {
+  return {
+    missing: [],
+    opened: true,
+    focusedOnOpen: true,
+    leaked: [],
+    wrappedForward: true,
+    wrappedBackward: true,
+    escapeClosed: true,
+    focusRestored: true,
+    landings: [visibleLanding({ label: "input#story-name" }), visibleLanding({ label: "a" })],
+    ...over,
+  };
+}
+
+// A clean ACMM keyboard flow: a level button reached by Tab with a visible
+// focus indication (the acmm-card replaces the outline with a box-shadow),
+// ArrowRight moving the selection and the focus, and Enter selecting the
+// focused tab and activating its panel.
+function cleanAcmmKeyboardFlow(over = {}) {
+  return {
+    missing: [],
+    reached: true,
+    tabs: 39,
+    focus: { label: "button#acmm-tab-2.acmm-card", outlineWidth: "0px", outlineStyle: "none", boxShadow: "0px 0px 0px 3px color-mix(in srgb, rgb(224, 163, 58) 28%, transparent)" },
+    arrowMoved: true,
+    arrowFocused: true,
+    entered: { selected: true, panelActive: true, panelHidden: "false" },
+    ...over,
+  };
+}
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -158,16 +218,19 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
 // "motion:engine:page@viewportName:scheme" for the default-motion render, or
 // "no-js:engine:page@viewportName:scheme" for the no-JavaScript render)
 // report the given geometry; unscripted combinations are clean. It records
-// what it opened, which combinations were asked for the scheme marker,
-// carousel reach, the story dialog flow, the ACMM tablist, the hero carousel,
-// the default-motion flow and the no-JavaScript flow, and which handles
-// closed.
+// what it opened, which combinations were asked for the scheme marker, the
+// Tab walk, carousel reach, the story dialog's keyboard and pointer flows,
+// the ACMM tablist's pointer and keyboard flows, the hero carousel, the
+// default-motion flow and the no-JavaScript flow, and which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const schemeAsked = [];
+  const walkAsked = [];
   const carouselAsked = [];
+  const dialogKeyboardAsked = [];
   const dialogAsked = [];
   const acmmAsked = [];
+  const acmmKeyboardAsked = [];
   const heroAsked = [];
   const motionOpened = [];
   const motionAsked = [];
@@ -180,9 +243,12 @@ function fakeDriver(scripted = {}) {
   return {
     opened,
     schemeAsked,
+    walkAsked,
     carouselAsked,
+    dialogKeyboardAsked,
     dialogAsked,
     acmmAsked,
+    acmmKeyboardAsked,
     heroAsked,
     motionOpened,
     motionAsked,
@@ -204,6 +270,10 @@ function fakeDriver(scripted = {}) {
         async overflowMetrics() {
           return behaviour.overflow ?? { scrollWidth: viewport.width, clientWidth: viewport.width };
         },
+        async focusWalk() {
+          walkAsked.push(key);
+          return behaviour.walk ?? cleanFocusWalk();
+        },
         async carouselReach() {
           carouselAsked.push(key);
           return (
@@ -216,6 +286,10 @@ function fakeDriver(scripted = {}) {
             }
           );
         },
+        async dialogKeyboardFlow() {
+          dialogKeyboardAsked.push(key);
+          return behaviour.dialogKeyboard ?? cleanDialogKeyboardFlow();
+        },
         async dialogFlow() {
           dialogAsked.push(key);
           return behaviour.dialog ?? cleanDialogFlow();
@@ -223,6 +297,10 @@ function fakeDriver(scripted = {}) {
         async acmmTablist() {
           acmmAsked.push(key);
           return behaviour.acmm ?? cleanAcmmFlow();
+        },
+        async acmmKeyboardFlow() {
+          acmmKeyboardAsked.push(key);
+          return behaviour.acmmKeyboard ?? cleanAcmmKeyboardFlow();
         },
         async heroVisibility() {
           heroAsked.push(key);
@@ -720,6 +798,122 @@ test("noJsProblems: selectors the markup no longer carries are named, and nothin
   assert.match(panels[0], /the markup no longer carries \[data-acmm-panel\] — the no-JavaScript step cannot run/);
 });
 
+test("focusVisibilityProblems: a walk where every keyboard-focused control shows an indication reports nothing, in every shape the browsers report", () => {
+  const viewport = VIEWPORTS[0];
+  assert.deepEqual(focusVisibilityProblems("index.html", viewport, cleanFocusWalk()), []);
+  // The three real shapes: the shared :focus-visible rule (2px solid), the
+  // shadow rings (dots, ACMM cards — outline none, box-shadow set) and the
+  // UA default ring 404.html's unstyled links get (1px auto).
+  assert.deepEqual(focusVisibilityProblems("404.html", viewport, { landings: [{ label: "a", outlineWidth: "1px", outlineStyle: "auto", boxShadow: "none" }] }), []);
+  assert.deepEqual(focusVisibilityProblems("index.html", viewport, { landings: [{ label: "button.dot", outlineWidth: "0px", outlineStyle: "none", boxShadow: "0px 0px 0px 5px rgb(224, 163, 58)" }] }), []);
+});
+
+test("focusVisibilityProblems: a keyboard-focused control with no outline and no box-shadow is the #506 shape — a focus-style regression no stub-DOM gate can see", () => {
+  const viewport = VIEWPORTS[2];
+  const invisible = focusVisibilityProblems("index.html", viewport, cleanFocusWalk({ landings: [visibleLanding(), { label: "a.skip", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" }] }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /index\.html at a 1280px viewport: a\.skip shows no visible focus indication when keyboard-focused \(outline "0px" "none", no box-shadow\) — the focus styles are broken \(the #506 shape\)/);
+  // An outline style of none with a width the browser still reports (the
+  // `outline: none` regression) and an unparseable width are both invisible;
+  // a width that parses above zero with a non-none style is not.
+  assert.equal(focusVisibilityProblems("index.html", viewport, { landings: [{ label: "a", outlineWidth: "3px", outlineStyle: "none", boxShadow: "none" }] }).length, 1, "outline-style none means no ring however wide");
+  assert.equal(focusVisibilityProblems("index.html", viewport, { landings: [{ label: "a", outlineWidth: "medium", outlineStyle: "solid", boxShadow: "none" }] }).length, 1, "a width parseFloat cannot read is not a ring");
+});
+
+test("focusVisibilityProblems: a walk that reaches no focusable control at all is the keyboard-dead shape", () => {
+  const problems = focusVisibilityProblems("index.html", VIEWPORTS[0], { landings: [] });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 320px viewport: Tab reaches no focusable control — the page is keyboard-dead \(the #506 shape\)/);
+});
+
+test("dialogKeyboardProblems: a clean keyboard flow reports nothing", () => {
+  assert.deepEqual(dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogKeyboardFlow()), []);
+});
+
+test("dialogKeyboardProblems: a dialog that never opens is the #216 dead-opener shape, and nothing downstream is asserted", () => {
+  const problems = dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[1], cleanDialogKeyboardFlow({ opened: false, focusedOnOpen: false, leaked: [1, 2], wrappedForward: false, escapeClosed: false }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /stories\/index\.html at a 768px viewport: clicking \[data-story-open\] does not open the story dialog — the keyboard step cannot run/);
+  assert.match(problems[0], /#216/);
+});
+
+test("dialogKeyboardProblems: a broken focus-on-open contract, a leaking trap and broken wraps are each reported", () => {
+  const viewport = VIEWPORTS[2];
+  const unfocused = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ focusedOnOpen: false }));
+  assert.equal(unfocused.length, 1);
+  assert.match(unfocused[0], /opening the story dialog does not focus #story-name — the focus-on-open contract is broken/);
+  const leaking = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ leaked: [4, 5] }));
+  assert.equal(leaking.length, 2);
+  assert.match(leaking[0], /Tab 4 moves focus outside the open story dialog — the focus trap is broken/);
+  assert.match(leaking[1], /Tab 5 moves focus outside the open story dialog/);
+  const forward = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ wrappedForward: false }));
+  assert.equal(forward.length, 1);
+  assert.match(forward[0], /Tab from the dialog's last focusable control does not wrap to its first — the trap's forward wrap is broken/);
+  const backward = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ wrappedBackward: false }));
+  assert.equal(backward.length, 1);
+  assert.match(backward[0], /Shift\+Tab from the dialog's first focusable control does not wrap to its last — the trap's backward wrap is broken/);
+});
+
+test("dialogKeyboardProblems: an in-dialog landing without visible focus, an Escape that does not close and focus that does not return are each reported", () => {
+  const viewport = VIEWPORTS[0];
+  const invisible = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ landings: [visibleLanding({ label: "input#story-profile", outlineWidth: "0px", outlineStyle: "none" })] }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /input#story-profile shows no visible focus indication when keyboard-focused/);
+  const escape = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ escapeClosed: false }));
+  assert.equal(escape.length, 1);
+  assert.match(escape[0], /Escape does not close the story dialog/);
+  const restore = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ focusRestored: false }));
+  assert.equal(restore.length, 1);
+  assert.match(restore[0], /focus does not return to \[data-story-open\] after Escape closes the dialog — the opener is not re-focused/);
+});
+
+test("dialogKeyboardProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogKeyboardFlow({ missing: ["#story-dialog"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries #story-dialog — the keyboard dialog step cannot run/);
+});
+
+test("dialogKeyboardProblems: a driver that reports no leak list and no landings reports nothing, rather than throwing", () => {
+  // A dialog whose focusable ring is empty (a dialog that never laid out its
+  // controls) walks nothing: no presses, no leaks, no landings — the verdicts
+  // must treat the missing lists as empty, not crash on them.
+  const minimal = { missing: [], opened: true, focusedOnOpen: true, wrappedForward: true, wrappedBackward: true, escapeClosed: true, focusRestored: true };
+  assert.deepEqual(dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], minimal), []);
+});
+
+test("acmmKeyboardProblems: a clean keyboard flow reports nothing", () => {
+  assert.deepEqual(acmmKeyboardProblems(ACMM.page, VIEWPORTS[0], cleanAcmmKeyboardFlow()), []);
+});
+
+test("acmmKeyboardProblems: a tablist Tab never reaches is the #506 shape, and nothing downstream is asserted", () => {
+  const problems = acmmKeyboardProblems(ACMM.page, VIEWPORTS[2], cleanAcmmKeyboardFlow({ reached: false, tabs: 60, focus: null, arrowMoved: false, entered: null }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 1280px viewport: Tab never reaches an ACMM level button within 60 presses — the tablist is not keyboard-reachable \(the #506 shape\)/);
+});
+
+test("acmmKeyboardProblems: a reached tab without visible focus, an ArrowRight that moves neither selection nor focus, and an Enter that activates nothing are each reported", () => {
+  const viewport = VIEWPORTS[0];
+  const invisible = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ focus: { label: "button#acmm-tab-1.acmm-card", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" } }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /button#acmm-tab-1\.acmm-card shows no visible focus indication when keyboard-focused/);
+  const arrows = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ arrowMoved: false, arrowFocused: false }));
+  assert.equal(arrows.length, 2);
+  assert.match(arrows[0], /ArrowRight on a level button does not move the tablist's selection — the tablist's keyboard navigation is broken/);
+  assert.match(arrows[1], /ArrowRight does not move focus to the newly selected level button — the roving tabindex is broken/);
+  const unselected = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ entered: { selected: false, panelActive: true, panelHidden: "false" } }));
+  assert.equal(unselected.length, 1);
+  assert.match(unselected[0], /Enter on a level button does not select it — the tablist cannot be activated from the keyboard/);
+  const deadPanel = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ entered: { selected: true, panelActive: false, panelHidden: "true" } }));
+  assert.equal(deadPanel.length, 1);
+  assert.match(deadPanel[0], /Enter on a level button does not reveal its detail panel — the tablist cannot be activated from the keyboard \(the #506 shape\)/);
+});
+
+test("acmmKeyboardProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = acmmKeyboardProblems(ACMM.page, VIEWPORTS[0], cleanAcmmKeyboardFlow({ missing: ["[data-acmm-tab]"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries \[data-acmm-tab\] — the ACMM keyboard step cannot run/);
+});
+
 test("pageCoverageProblems: a content page the gate does not render is the #459 shape — it would ship with zero browser-rendered coverage", () => {
   assert.deepEqual(
     pageCoverageProblems(["404.html", "index.html", "new-page.html", "stories/index.html"], ["discord/index.html"], ["index.html", "stories/index.html", "404.html"]),
@@ -784,6 +978,71 @@ test("runGate: the story dialog is driven only on its page, at every width in th
     driver.dialogAsked,
     ENGINES.flatMap((engine) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${STORY_DIALOG.page}@${viewport.name}:${scheme}`))),
   );
+});
+
+test("runGate: the Tab walk is driven on every rendered page, in every combination of the matrix", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(
+    driver.walkAsked,
+    ENGINES.flatMap((engine) => PAGES.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${page}@${viewport.name}:${scheme}`)))),
+  );
+});
+
+test("runGate: the story dialog's keyboard flow is driven wherever its pointer flow is, and the ACMM keyboard flow wherever the tablist flow is", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(driver.dialogKeyboardAsked, driver.dialogAsked, "the keyboard dialog step must cover exactly the combinations the pointer dialog flow covers");
+  assert.deepEqual(driver.acmmKeyboardAsked, driver.acmmAsked, "the ACMM keyboard step must cover exactly the combinations the tablist flow covers");
+});
+
+test("runGate: keyboard: null opts every keyboard step out without dropping the pointer flows", async () => {
+  const driver = fakeDriver();
+  assert.deepEqual(await runGate(driver, { keyboard: null }), []);
+  assert.deepEqual(driver.walkAsked, [], "keyboard: null skips the Tab walk");
+  assert.deepEqual(driver.dialogKeyboardAsked, [], "keyboard: null skips the dialog keyboard flow");
+  assert.deepEqual(driver.acmmKeyboardAsked, [], "keyboard: null skips the ACMM keyboard flow");
+  assert.deepEqual(
+    driver.dialogAsked,
+    ENGINES.flatMap((engine) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${STORY_DIALOG.page}@${viewport.name}:${scheme}`))),
+    "the pointer dialog flow still runs",
+  );
+});
+
+test("runGate: a scripted keyboard regression is reported under its engine, after that combination's overflow problems", async () => {
+  const driver = fakeDriver({
+    "chromium:stories/index.html@mobile:dark": {
+      overflow: { scrollWidth: 400, clientWidth: 320 },
+      walk: cleanFocusWalk({ landings: [{ label: "a.skip", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" }] }),
+      dialogKeyboard: cleanDialogKeyboardFlow({ wrappedForward: false, wrappedBackward: false }),
+    },
+    "chromium:index.html@desktop:dark": { acmmKeyboard: cleanAcmmKeyboardFlow({ reached: false, tabs: 60, focus: null, arrowMoved: false, entered: null }) },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 5);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 1280px viewport: Tab never reaches an ACMM level button within 60 presses/);
+  assert.match(problems[1], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: a\.skip shows no visible focus indication/);
+  assert.match(problems[3], /^\[chromium\] stories\/index\.html at a 320px viewport: Tab from the dialog's last focusable control does not wrap/);
+  assert.match(problems[4], /^\[chromium\] stories\/index\.html at a 320px viewport: Shift\+Tab from the dialog's first focusable control does not wrap/);
+});
+
+test("runGate: each keyboard step runs before its pointer twin, so a broken keyboard flow is named before the pointer flow piles on", async () => {
+  // The order is a contract of the driver interface, not a stylistic choice:
+  // the pointer dialog flow leaves the dialog open (a second showModal()
+  // would throw), and the pointer tablist flow's synthetic click lands focus
+  // on the tab it activated, past which a forward Tab walk cannot reach the
+  // tablist — the keyboard steps must go first.
+  const driver = fakeDriver({
+    "chromium:index.html@mobile:dark": { acmmKeyboard: cleanAcmmKeyboardFlow({ arrowMoved: false }), acmm: cleanAcmmFlow({ activated: false }) },
+    "chromium:stories/index.html@mobile:dark": { dialogKeyboard: cleanDialogKeyboardFlow({ escapeClosed: false }), dialog: cleanDialogFlow({ opened: false }) },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 4);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: ArrowRight on a level button does not move the tablist's selection/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 320px viewport: clicking level 4's tab does not activate its panel/);
+  assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: Escape does not close the story dialog/);
+  assert.match(problems[3], /^\[chromium\] stories\/index\.html at a 320px viewport: clicking \[data-story-open\] does not open the story dialog/);
 });
 
 test("runGate: the ACMM tablist and hero carousel are driven only on their page, at the bracketing widths of the matrix", async () => {
@@ -1000,14 +1259,23 @@ test("runGate: a synthetic page whose inline script throws and that references a
         async overflowMetrics() {
           return { scrollWidth: viewport.width, clientWidth: viewport.width };
         },
+        async focusWalk() {
+          return cleanFocusWalk();
+        },
         async carouselReach() {
           return { scrollable: false, slideCount: 0, current: -1, scrollLeft: 0, maxScrollLeft: 0 };
+        },
+        async dialogKeyboardFlow() {
+          return cleanDialogKeyboardFlow();
         },
         async dialogFlow() {
           return cleanDialogFlow();
         },
         async acmmTablist() {
           return cleanAcmmFlow();
+        },
+        async acmmKeyboardFlow() {
+          return cleanAcmmKeyboardFlow();
         },
         async heroVisibility() {
           return cleanHeroFlow();
@@ -1049,6 +1317,7 @@ test("runGate: the engine, page, viewport, scheme and carousel matrices are conf
   assert.deepEqual(driver.carouselAsked, [], "a page outside the carousel config is not asked for carousel reach");
   assert.deepEqual(driver.dialogAsked, [], "a page outside the story dialog config is not asked for the dialog flow");
   assert.deepEqual(driver.acmmAsked, [], "a page outside the ACMM config is not asked for the tablist flow");
+  assert.deepEqual(driver.walkAsked, ["chromium:a.html@tiny:dark", "chromium:a.html@tiny:light"], "the Tab walk follows the page matrix — every rendered page is walked");
   assert.deepEqual(driver.heroAsked, [], "a page outside the hero config is not asked for hero visibility");
   assert.deepEqual(driver.schemeAsked, [], "a page outside the scheme marker config is not asked for the marker");
   const webkitOnly = fakeDriver();
@@ -1089,13 +1358,22 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
         async overflowMetrics() {
           throw new Error("net::ERR_CONNECTION_REFUSED at 320px");
         },
+        async focusWalk() {
+          throw new Error("not reached");
+        },
         async carouselReach() {
+          throw new Error("not reached");
+        },
+        async dialogKeyboardFlow() {
           throw new Error("not reached");
         },
         async dialogFlow() {
           throw new Error("not reached");
         },
         async acmmTablist() {
+          throw new Error("not reached");
+        },
+        async acmmKeyboardFlow() {
           throw new Error("not reached");
         },
         async heroVisibility() {
@@ -1204,6 +1482,53 @@ test("live tree: the gate queries the story dialog selectors the stories page ca
   assert.ok(stories.includes(`"${STORY_DIALOG.issueOrigin}"`), "the page script no longer opens the pinned issue origin");
   assert.ok(stories.includes(`"${STORY_DIALOG.validationMessage}"`), "the page script no longer shows the pinned validation message");
   assert.ok(stories.includes(`value="${STORY_DIALOG.values.role}"`), `the role value ${JSON.stringify(STORY_DIALOG.values.role)} is no longer an option the select carries`);
+});
+
+test("live tree: the keyboard dialog step marks the trap's own focusable ring, so its selector cannot drift from the page script's", () => {
+  const stories = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  // The driver's dialogKeyboardFlow re-derives the trap's first and last
+  // focusable control to assert the wraps — with the same selector and
+  // offsetParent filter trapFocus uses. If the page script's selector
+  // changes, the gate's copy would silently test a different ring, so the
+  // exact string is pinned to the markup.
+  const focusableSelector = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+  assert.ok(stories.includes(`"${focusableSelector}"`), `stories/index.html no longer carries the trap's focusable selector — the keyboard step's copy (${focusableSelector}) has drifted`);
+  // The wiring the keyboard step exercises: the trap listens for keydown, the
+  // open focuses the name field, and the close restores the opener's focus.
+  assert.ok(stories.includes("dialog.addEventListener(\"keydown\", trapFocus)"), "the story dialog no longer listens for keydown through trapFocus");
+  assert.ok(stories.includes("document.getElementById(\"story-name\").focus()"), "the story dialog script no longer focuses #story-name on open");
+  assert.ok(stories.includes("lastFocus.focus()"), "the story dialog script no longer restores focus to the opener on close");
+});
+
+test("live tree: the ACMM keyboard step's contracts are the ones the tablist script implements", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  // The roving tabindex is what makes the tablist keyboard-reachable at all
+  // (exactly the active tab stays in the tab order), and the arrow keys are
+  // its keyboard navigation — the two contracts acmmKeyboardProblems asserts
+  // against real key presses.
+  assert.ok(index.includes("button.tabIndex = active ? 0 : -1"), "the ACMM script no longer keeps a roving tabindex on its level buttons");
+  assert.ok(index.includes("'ArrowRight'"), "the ACMM script no longer navigates its tablist with ArrowRight");
+  assert.ok(index.includes("'ArrowLeft'"), "the ACMM script no longer navigates its tablist with ArrowLeft");
+});
+
+test("live tree: the keyboard bounds leave room for the pages the steps actually walk", () => {
+  // walkMaxTabs is a sample of the focus order, not the whole of it — it only
+  // has to reach controls (zero would make the walk vacuous and report the
+  // page keyboard-dead). acmmMaxTabs has to reach past every focusable the
+  // markup lays out before the tablist: the real Tab distance observed in a
+  // browser is 39, and the markup's focusable-tag count before the first
+  // level button (40 today) is the fast-suite proxy for it — script-generated
+  // carousel dots and hidden controls shift the two by a control or two, so
+  // the bound must exceed the count, not equal it.
+  assert.ok(KEYBOARD.walkMaxTabs >= 1, "walkMaxTabs must press Tab at least once, or the walk reports nothing");
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const beforeTablist = index.slice(0, index.indexOf(ACMM.tab.slice(1, -1)));
+  const focusableTags = (beforeTablist.match(/<a\s|<button|<input|<select|<textarea/g) ?? []).length;
+  assert.ok(focusableTags > 0, "index.html carries no focusable tags before the ACMM tablist — the bound pin would pass vacuously");
+  assert.ok(
+    KEYBOARD.acmmMaxTabs > focusableTags,
+    `acmmMaxTabs (${KEYBOARD.acmmMaxTabs}) must exceed the ${focusableTags} focusable tags index.html lays out before the ACMM tablist, or the walk cannot reach a level button`,
+  );
 });
 
 test("live tree: the gate queries the ACMM tablist selectors the markup carries, and the clicked level exists", () => {
