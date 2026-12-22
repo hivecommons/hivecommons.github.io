@@ -12,3 +12,66 @@ permissions:
 jobs:
   close-linked-issue:
     uses: hivecommons/infra/.github/workflows/reusable-close-linked-issues.yml@7eaab83306d9246052a49e1cbfc44a0e527e5980 # hivecommons/infra main as of 2026-09-29
+
+  close-linked-issues-alert:
+    # A failed run of this workflow is otherwise only a red run attached to an
+    # already-merged PR — the least-watched run in the repository, emailed to
+    # whoever last edited the workflow — so issues linked to merged PRs would
+    # silently stop closing (#519): the pinned infra SHA rewritten away, the
+    # reusable workflow renamed, its required permissions changed or its own
+    # logic erroring all surface as one red run. Open one tracking issue so the
+    # failure is seen, exactly as links.yml's availability-alert does for
+    # scheduled runs. Same-repo PRs only: GitHub grants a fork's pull_request
+    # runs a read-only token, so the job could not write the tracking issue
+    # there and would only add a second red job to a run that is red already.
+    if: failure() && github.event.pull_request.head.repo.fork == false
+    needs: [close-linked-issue]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the close-linked-issues tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          title="close-linked-issues: automation failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "The close-linked-issues automation failed on merged PR #${PR_NUMBER}: $RUN_URL. Follow runbooks/close-linked-issues-failure.md. Until it is fixed, issues linked to merged PRs stop closing; close them by hand."
+          fi
+
+  close-linked-issues-recovered:
+    # close-linked-issues-alert's counterpart, mirroring links.yml's
+    # availability-recovered and weekly-recovered jobs: close the tracking
+    # issue on the first green run of the automation, so an open issue means
+    # the failure is still in progress. Gated on merged PRs — the automation's
+    # own job runs only then, and a run where it was skipped (a PR closed
+    # without merging) is not a recovery — and on same-repo PRs, whose token
+    # can close the issue (a fork's is read-only).
+    if: success() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.fork == false
+    needs: [close-linked-issue]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close the close-linked-issues tracking issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="close-linked-issues: automation failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the close-linked-issues automation passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi
