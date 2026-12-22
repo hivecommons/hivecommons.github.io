@@ -20,6 +20,9 @@ SOFT_404_RE="Page Not Found|>404<|doesn't exist or has moved"
 # Path prefixes served on hivecommons.dev by sibling GitHub Pages *project* repos
 # (an org user-site's custom domain also fronts the org's project sites). They have
 # no file in this tree, so they are probed live like an external link instead.
+# Each entry's trailing comment names the sibling owner/repo that serves the prefix;
+# scripts/deploy-freshness.mjs --siblings parses it to check that repo's Pages
+# deployment stays current, so a new prefix must carry one.
 PROJECT_SITES=(
   /software-factory/   # hivecommons/software-factory
   /benchmarks/         # hivecommons/benchmarks

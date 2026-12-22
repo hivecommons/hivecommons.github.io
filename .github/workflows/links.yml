@@ -295,6 +295,21 @@ jobs:
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
         run: node scripts/deploy-freshness.mjs
+      - name: Check the sibling project-site deployments are current
+        # /software-factory/ and /benchmarks/ are served on hivecommons.dev by
+        # sibling Pages project repos (PROJECT_SITES in scripts/check-links.sh,
+        # each entry's comment naming the repo). The probe above is satisfied
+        # by their last successful build, and the deploy check above watches
+        # only this repository (#511): a stalled sibling build serves stale
+        # homepage-hero iframe content with every check green. The pass applies
+        # the same rule to each sibling: its newest github-pages deployment
+        # must have succeeded and be current against that sibling's own main
+        # HEAD (public REST data, read from the checkout's PROJECT_SITES so
+        # the list cannot rot). Runs on both the 6-hourly and the weekly
+        # schedule, so a failure reaches availability-alert either way.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy-freshness.mjs --siblings
 
   availability-alert:
     # A failed scheduled probe is otherwise only a red run, which GitHub emails to

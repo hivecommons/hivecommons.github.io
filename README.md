@@ -531,7 +531,12 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `main`'s history, one in flight, one catching up, and a quiet repository whose
   deployment is old but current (never a false positive) — plus the wiring of the step
   into `links.yml` (the step, its `deployments: read` permission and its `HEAD_SHA`
-  input) and the CLI end to end against a fake `gh`. Zero dependencies.
+  input), the `--siblings` pass that applies the same rule to the sibling Pages
+  project repos behind `check-links.sh`'s `PROJECT_SITES` prefixes (#511: the parser
+  reading each entry's `# owner/repo` comment, the wiring of the pass, and the CLI
+  end to end against a fake `gh` answering per-repo API calls), and the live pins
+  that every `PROJECT_SITES` entry names its sibling repo and that the availability
+  runbook covers a sibling deploy stalled behind its `main`. Zero dependencies.
 - `node --test scripts/cert-expiry.test.mjs` — self-test of
   `scripts/cert-expiry.mjs`, the certificate-expiry step the scheduled
   `availability` job runs after the live probe (see
@@ -896,6 +901,19 @@ is healthy however old it is, so a quiet repository is never a false positive. A
 failed or stuck deployment, or one stalled behind `main` past the window, turns the
 job red and flows into the same `availability-alert` tracking issue as a probe
 failure.
+
+The paths /software-factory/ and /benchmarks/ are served on hivecommons.dev by
+sibling GitHub Pages project repos, whose deploys that check cannot see: their paths
+keep answering 200 with their last successful build, so the homepage hero's iframe
+would show stale content with every check green (issue #511). The same job therefore
+also runs `node scripts/deploy-freshness.mjs --siblings`, which reads the sibling
+repos from the `PROJECT_SITES` entries of `scripts/check-links.sh` (each entry's
+comment names the repo that serves it, so the list cannot rot) and applies the same
+rule to each: the sibling's newest `github-pages` deployment must have succeeded and
+be current against that sibling's own `main` HEAD — public REST data, no exporter, no
+data off-box. A stalled sibling build turns the job red and flows into the same
+`availability-alert` tracking issue; the runbook's triage table points at the
+sibling repo's Pages build.
 
 Those checks cannot see a certificate that is about to expire, either: GitHub
 renews the Pages certificate for the custom domain roughly monthly, and a renewal
