@@ -550,6 +550,10 @@ h1 {
   }
 }
 
+.acmm-note { margin-top: 1.5rem; color: var(--ink-3); font-size: .9rem; }
+.acmm-note a { color: var(--ink-2); text-decoration-color: var(--honey-deep); text-underline-offset: 3px; }
+.acmm-note a:hover { color: var(--honey); }
+
 .agents-line { margin-top: clamp(2rem, 4vw, 3rem); color: var(--ink-2); font-size: .98rem; line-height: 2; }
 .agents-line span { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .7rem; margin-inline: .1rem; color: var(--ink); font-size: .9rem; }
 
