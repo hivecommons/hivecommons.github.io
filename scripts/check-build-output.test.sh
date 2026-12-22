@@ -4,10 +4,17 @@
 # Each case builds a tiny repository (a make-redirects.sh MAP, an assets/
 # directory and a _site/ build output) under a temp dir, copies the gate next
 # to it (the gate derives its tree root from its own location) and runs it —
-# offline: no Jekyll, no network. The final live case pins the gate's expected
-# artifact list to this repository's actual tree, the way html-pages.test.mjs
-# pins its page list, so a new content page fails this self-test until it joins
-# the gate's ROOT_ARTIFACTS. Usage: scripts/check-build-output.test.sh
+# offline: no Jekyll, no network. The fixture tree and its _site/ output are
+# seeded with the same bytes, so the --compare cases can flip one side and
+# watch the gate name it: a byte-identical output passes, a transformed page
+# and a stale expected-artifact entry (a file the committed tree no longer
+# has, which presence mode alone cannot see) fail and are named, and an
+# allowlisted transformation is skipped with the skip counted. The final live
+# cases pin the gate's expected artifact list to this repository's actual
+# tree, the way html-pages.test.mjs pins its page list, so a new content page
+# fails this self-test until it joins the gate's ROOT_ARTIFACTS, and pin the
+# gate's TRANSFORMED_ALLOWLIST empty, so extending it is a deliberate edit
+# that must also update this pin. Usage: scripts/check-build-output.test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,27 +38,38 @@ new_tree() {
   printf '%s\n' "$root"
 }
 
+# write_pages DIR -> writes every content page and root text asset with the
+# fixture's fixed bytes into DIR. Both the fixture source tree and its _site/
+# output are seeded from it, so the two start byte-identical — exactly the
+# invariant the real build must preserve — until a case changes one side.
+write_pages() {
+  mkdir -p "$1/stories" "$1/.well-known" "$1/tv" "$1/discord"
+  echo '<p>home</p>'              > "$1/index.html"
+  echo '<p>stories</p>'           > "$1/stories/index.html"
+  echo '<p>not found</p>'         > "$1/404.html"
+  echo '<urlset/>'                > "$1/sitemap.xml"
+  echo 'User-agent: *'            > "$1/robots.txt"
+  echo '# Hive Commons'           > "$1/llms.txt"
+  echo 'body{}'                   > "$1/style.css"
+  echo 'Contact: mailto:x@y.test' > "$1/.well-known/security.txt"
+  echo '<meta refresh tv>'        > "$1/tv/index.html"
+  echo '<meta refresh discord>'   > "$1/discord/index.html"
+}
+
 # seed_output TREE -> fills TREE/_site with every artifact the fixture tree
-# publishes, so a case can delete or empty the one it is testing.
+# publishes, so a case can delete, empty or rewrite the one it is testing.
 seed_output() {
   local site="$1/_site"
   rm -rf "$site"
-  mkdir -p "$site/stories" "$site/.well-known" "$site/tv" "$site/discord" "$site/assets/fonts"
-  echo '<p>home</p>'                 > "$site/index.html"
-  echo '<p>stories</p>'              > "$site/stories/index.html"
-  echo '<p>not found</p>'            > "$site/404.html"
-  echo '<urlset/>'                   > "$site/sitemap.xml"
-  echo 'User-agent: *'               > "$site/robots.txt"
-  echo '# Hive Commons'              > "$site/llms.txt"
-  echo 'body{}'                      > "$site/style.css"
-  echo 'Contact: mailto:x@y.test'    > "$site/.well-known/security.txt"
-  echo '<meta refresh tv>'           > "$site/tv/index.html"
-  echo '<meta refresh discord>'      > "$site/discord/index.html"
-  echo 'png'                         > "$site/assets/logo.png"
-  echo 'woff2'                       > "$site/assets/fonts/x.woff2"
+  write_pages "$site"
+  mkdir -p "$site/assets/fonts"
+  echo 'png'   > "$site/assets/logo.png"
+  echo 'woff2' > "$site/assets/fonts/x.woff2"
 }
 
-# seed_tree TREE -> the fixture source tree the output above corresponds to.
+# seed_tree TREE -> the fixture source tree the output above was copied from:
+# the same pages and assets (through write_pages, so the bytes match _site/
+# exactly) plus the MAP their shortcut pages are derived from.
 seed_tree() {
   local root="$1"
   cat > "$root/make-redirects.sh" <<'SH'
@@ -63,6 +81,7 @@ SH
   mkdir -p "$root/assets/fonts"
   echo 'png'   > "$root/assets/logo.png"
   echo 'woff2' > "$root/assets/fonts/x.woff2"
+  write_pages "$root"
 }
 
 run_gate() { # run_gate TREE [args...] -> sets OUT and RC
@@ -152,6 +171,57 @@ run_gate "$root"
 expect_rc 1 "unreadable MAP fails"
 expect_out 'no MAP entry found in make-redirects\.sh' "explains the redirect pages could not be required"
 
+echo "case: a build output byte-identical to the committed tree passes --compare"
+root="$(new_tree identical)"
+seed_tree "$root"
+seed_output "$root"
+run_gate "$root" --compare
+expect_rc 0 "identical output passes --compare"
+expect_out 'Compared 12 published artifacts against the committed tree \(0 allowlisted\)\. Errors: 0\.' "all twelve artifacts compared"
+
+echo "case: a page the build transformed fails --compare and is named"
+root="$(new_tree transformed)"
+seed_tree "$root"
+seed_output "$root"
+printf '<p>rewritten by liquid</p>\n' > "$root/_site/index.html"
+run_gate "$root" --compare
+expect_rc 1 "transformed page fails --compare"
+expect_out 'ERROR build output index\.html is not byte-identical to the committed file' "names the transformed page"
+expect_out 'Errors: 1\.' "only the transformed page counted"
+
+echo "case: an artifact missing from _site fails --compare too, not only presence mode"
+root="$(new_tree compare-missing)"
+seed_tree "$root"
+seed_output "$root"
+rm "$root/_site/stories/index.html"
+run_gate "$root" --compare
+expect_rc 1 "missing artifact fails --compare"
+expect_out 'ERROR build output is missing stories/index\.html' "names the dropped page"
+
+echo "case: an expected artifact with no committed source fails --compare — a stale list presence mode cannot see"
+root="$(new_tree stale-list)"
+seed_tree "$root"
+seed_output "$root"
+rm "$root/robots.txt"
+run_gate "$root"
+expect_rc 0 "presence mode alone passes — it never reads the committed file"
+run_gate "$root" --compare
+expect_rc 1 "stale expected-artifact entry fails --compare"
+expect_out 'ERROR committed tree has no robots\.txt — the expected-artifact list is stale' "names the stale list entry"
+
+echo "case: an allowlisted transformation is skipped by --compare, and the skip is counted"
+root="$(new_tree allowlist)"
+seed_tree "$root"
+seed_output "$root"
+echo '/* rewritten by a future legitimate transformation */' > "$root/_site/style.css"
+# The allowlist lives in the gate itself (#475): a fixture opts style.css in by
+# editing the copy under test, the way a real repository edit would.
+sed -i 's/^TRANSFORMED_ALLOWLIST=(/TRANSFORMED_ALLOWLIST=(\n  style.css/' "$root/scripts/check-build-output.sh"
+run_gate "$root" --compare
+expect_rc 0 "allowlisted transformation passes --compare"
+expect_out 'Compared 11 published artifacts against the committed tree \(1 allowlisted\)\. Errors: 0\.' "the skip is counted, not silent"
+expect_no_out 'style\.css is not byte-identical' "the allowlisted artifact is not reported"
+
 echo "case: --list prints exactly the expected artifacts"
 root="$(new_tree list)"
 seed_tree "$root"
@@ -204,6 +274,13 @@ if (( listed == root_artifacts + map_count + asset_count )); then
 else
   fail "list size $listed does not match 8 root artifacts + $map_count MAP pages + $asset_count assets"
   printf '%s\n' "$OUT" | sed 's/^/    | /'
+fi
+
+echo "case: the live gate's TRANSFORMED_ALLOWLIST is pinned empty, so extending it is a deliberate edit"
+if grep -qx 'TRANSFORMED_ALLOWLIST=()' "$GATE"; then
+  pass "TRANSFORMED_ALLOWLIST is empty — --compare covers every published artifact"
+else
+  fail "TRANSFORMED_ALLOWLIST is not the empty one-line declaration; when extending it is deliberate, update this pin in the same PR"
 fi
 
 echo

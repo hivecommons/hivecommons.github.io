@@ -231,13 +231,23 @@ jobs:
         # surface (#464): every content page, shortcut redirect, root text
         # asset and assets/ file the committed tree publishes must come out of
         # the build present and non-empty, so a build that silently drops a
-        # file fails here instead of shipping.
+        # file fails here instead of shipping. Its --compare mode then closes
+        # the content half of the gap (#475): every other gate — the static
+        # page gates, the harness tests, even the viewport job's local server —
+        # reads the committed tree, while visitors get these built bytes, so
+        # each artifact must also be byte-identical to its committed file. A
+        # Jekyll or github-pages gem change, a config construct or new front
+        # matter that transforms a page (still present, still non-empty) fails
+        # here instead of shipping bytes no gate ever tested; a legitimate
+        # transformation is a deliberate TRANSFORMED_ALLOWLIST edit in the
+        # gate, not silent drift.
         run: |
           gem install github-pages --no-document
           jekyll build
           test -f _site/index.html
           test -f _site/.well-known/security.txt
           scripts/check-build-output.sh _site
+          scripts/check-build-output.sh --compare _site
 
   viewport:
     # The rendered-viewport layout gate (#431): the only job that loads the

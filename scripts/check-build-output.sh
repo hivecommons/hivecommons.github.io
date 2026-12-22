@@ -18,10 +18,20 @@
 # MAP page and every file under assets/ is derived from the tree, so a new
 # shortcut or asset is covered without an edit here.
 #
-# Usage: scripts/check-build-output.sh [SITE_DIR]   (default: _site)
-#        scripts/check-build-output.sh --list       (print the expected artifacts)
-# Exits 1 naming each missing or empty artifact. Needs no network and no Jekyll:
-# it only reads the build output it is pointed at.
+# Presence is not content, though (#475): every other gate — the static page
+# gates, the harness tests, even the real-browser viewport job's local server —
+# reads the committed tree, while visitors get the bytes `jekyll build` emits.
+# A Jekyll or github-pages gem change, a `_config.yml` construct or a page that
+# grows front matter can transform an artifact — no build error, the artifact
+# still present and non-empty — so the divergence would ship with every check
+# green. The `--compare` mode closes that gap: every expected artifact must
+# come out of the build byte-identical to the committed file.
+#
+# Usage: scripts/check-build-output.sh [SITE_DIR]        (default: _site)
+#        scripts/check-build-output.sh --compare [SITE_DIR]
+#        scripts/check-build-output.sh --list            (print the expected artifacts)
+# Exits 1 naming each missing, empty or transformed artifact. Needs no network
+# and no Jekyll: it only reads the build output it is pointed at.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,6 +57,24 @@ ROOT_ARTIFACTS=(
 # (same MAP parse check-links.sh uses; the page itself is <path>/index.html).
 mapfile -t map_pages < <(awk -F'[][]' '/^[[:space:]]*\[[^]]+\]="/ { print $2 }' make-redirects.sh 2>/dev/null)
 
+# Artifacts Jekyll legitimately transforms relative to the committed file, so
+# they cannot be required byte-identical. Empty today: no published file opens
+# with a `---` front matter block (pages-build.test.mjs enforces that) and no
+# plugin runs, so the build copies every artifact through verbatim. An entry
+# here is a deliberate, reviewed decision that the transformation is wanted —
+# the alternative being silent drift between the bytes the gates test and the
+# bytes visitors get (#475). The presence and non-empty checks still apply to
+# allowlisted files; only the byte comparison is skipped.
+TRANSFORMED_ALLOWLIST=()
+
+allowed_transform() { # allowed_transform REL_PATH — true when REL_PATH is allowlisted
+  local rel
+  for rel in "${TRANSFORMED_ALLOWLIST[@]}"; do
+    [[ "$rel" == "$1" ]] && return 0
+  done
+  return 1
+}
+
 expected_artifacts() {
   local rel path
   for rel in "${ROOT_ARTIFACTS[@]}"; do printf '%s\n' "$rel"; done
@@ -60,6 +88,12 @@ if [[ "${1:-}" == "--list" ]]; then
   exit 0
 fi
 
+MODE=presence
+if [[ "${1:-}" == "--compare" ]]; then
+  MODE=compare
+  shift
+fi
+
 SITE_DIR="${1:-_site}"
 
 if [[ ! -d "$SITE_DIR" ]]; then
@@ -69,6 +103,8 @@ fi
 
 errors=0
 checked=0
+compared=0
+allowlisted=0
 
 require() { # require REL_PATH — present and non-empty in the build output
   local rel="$1"
@@ -82,8 +118,31 @@ require() { # require REL_PATH — present and non-empty in the build output
   fi
 }
 
+compare() { # compare REL_PATH — _site copy byte-identical to the committed file
+  local rel="$1"
+  if allowed_transform "$rel"; then
+    allowlisted=$((allowlisted + 1))
+    return
+  fi
+  compared=$((compared + 1))
+  if [[ ! -f "$SITE_DIR/$rel" ]]; then
+    echo "ERROR build output is missing $rel (the committed tree publishes it)"
+    errors=$((errors + 1))
+  elif [[ ! -f "$rel" ]]; then
+    echo "ERROR committed tree has no $rel — the expected-artifact list is stale"
+    errors=$((errors + 1))
+  elif ! cmp -s -- "$rel" "$SITE_DIR/$rel"; then
+    echo "ERROR build output $rel is not byte-identical to the committed file (Jekyll transformed it; if that is legitimate, add $rel to TRANSFORMED_ALLOWLIST in this gate)"
+    errors=$((errors + 1))
+  fi
+}
+
 while IFS= read -r rel; do
-  require "$rel"
+  if [[ "$MODE" == "compare" ]]; then
+    compare "$rel"
+  else
+    require "$rel"
+  fi
 done < <(expected_artifacts)
 
 if (( ${#map_pages[@]} == 0 )); then
@@ -91,5 +150,9 @@ if (( ${#map_pages[@]} == 0 )); then
   errors=$((errors + 1))
 fi
 
-echo "Checked $checked published artifacts. Errors: $errors."
+if [[ "$MODE" == "compare" ]]; then
+  echo "Compared $compared published artifacts against the committed tree ($allowlisted allowlisted). Errors: $errors."
+else
+  echo "Checked $checked published artifacts. Errors: $errors."
+fi
 (( errors == 0 ))
