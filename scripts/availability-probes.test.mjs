@@ -27,11 +27,23 @@
 // same-origin url() those stylesheets reference (the self-hosted fonts) —
 // derived from the checkout so the asset list cannot rot, and the runbook
 // must say the job probes assets and cover the asset-failure symptom.
+// The page probes also stop at the redirect pages themselves (#487): a
+// visitor's browser follows each shortcut's meta-refresh target — an external
+// service this repo does not host (the docs site, the GitHub org, the Discord
+// invite), whose reachability otherwise runs only in the weekly links job. So
+// the probe must derive every committed redirect page's target from the
+// checkout (the same anti-rot derivation; a hardcoded destination list rots
+// when the MAP changes) and request it, failing unless it answers HTTP 200 or
+// the status a small per-shortcut DEST_STATUS allowlist names — an unlisted
+// shortcut defaults to 200, so a new shortcut whose destination is not
+// curl-reachable fails rather than being silently skipped — and the runbook
+// must say the job follows destinations and cover the destination symptom.
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/availability-probes.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -347,6 +359,119 @@ export function runbookAssetProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   if (!rows.some((l) => /asset/i.test(l) && /404|empty|wrong/i.test(l))) {
     problems.push("runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)");
+  }
+  return problems;
+}
+
+// --- shortcut destinations (#487) ---------------------------------------------
+
+// Every committed top-level redirect page with the meta-refresh target a
+// visitor's browser follows, read the way the availability job derives it:
+// the URL inside <meta http-equiv="refresh" content="0; url=..."> with
+// make-redirects.sh's HTML escaping (& -> &amp;) undone. Top-level pages that
+// are not redirect pages (the homepage, /stories/) are not shortcuts. Returns
+// { shortcut, page, target } per page, sorted by shortcut, target null when
+// the page carries no parseable refresh target.
+export function redirectPageTargets(root = ROOT) {
+  const out = [];
+  for (const name of readdirSync(root).sort()) {
+    const page = join(root, name, "index.html");
+    if (!existsSync(page) || !statSync(page).isFile()) continue;
+    const html = readFileSync(page, "utf8");
+    if (!isRedirectPage(html)) continue;
+    const m = /<meta\s+http-equiv="refresh"\s+content="0; url=([^"]*)"/.exec(html);
+    out.push({ shortcut: name, page: `${name}/index.html`, target: m ? m[1].replace(/&amp;/g, "&") : null });
+  }
+  return out;
+}
+
+// The probes above prove the redirect pages serve, not the destinations they
+// send visitors to (#487): an expired Discord invite or a moved Google
+// document kept every 6-hourly check green while every click dead-ended, and
+// destination reachability ran only in the weekly links job. The availability
+// job must derive every committed shortcut page's target from the checkout —
+// the same anti-rot derivation as the body markers, enumerating every
+// top-level */index.html so a shortcut the probe list does not name is still
+// covered — unescape the HTML escaping make-redirects.sh applied, and request
+// each destination, failing unless it answers the status a small per-shortcut
+// DEST_STATUS allowlist names; an unlisted shortcut defaults to HTTP 200, so
+// a new shortcut whose destination is not curl-reachable fails the probe
+// rather than being silently skipped. With root set, every committed redirect
+// page must yield an https target and every allowlist entry must name a
+// committed shortcut (an entry for a removed shortcut is drift).
+export function destinationProbeProblems(yaml, { root = null } = {}) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  const lines = script.split("\n");
+  if (!lines.some((l) => l.includes("sed") && l.includes('http-equiv="refresh"'))) {
+    problems.push("the probe does not derive each shortcut's meta-refresh target from the committed redirect pages (a hardcoded destination list rots when the MAP changes)");
+  }
+  if (!lines.some((l) => l.includes("grep") && l.includes("*/index.html"))) {
+    problems.push("the destination derivation does not enumerate every committed top-level */index.html: a shortcut the page probe list does not name would be silently skipped");
+  }
+  if (!lines.some((l) => l.includes("sed") && l.includes("&amp;"))) {
+    problems.push("the destination derivation does not unescape &amp; (make-redirects.sh HTML-escapes the target URL into the page, so curl would request the wrong URL)");
+  }
+  if (!/declare\s+-A\s+DEST_STATUS\s*=\(/.test(script)) {
+    problems.push("the probe declares no per-shortcut DEST_STATUS allowlist: a destination that legitimately answers something other than HTTP 200 needs an entry, and a new shortcut without one must fail rather than be skipped");
+  }
+  if (!/\$\{DEST_STATUS\[\$shortcut\]:-200\}/.test(script)) {
+    problems.push("an unlisted shortcut's destination must be expected to answer HTTP 200 (the allowlist may only widen a listed shortcut's expectation)");
+  }
+  // curl's argument list spans backslash continuations in the real workflow
+  // (curl ... \n --write-out ... \n --retry ... "$target"), so the lines are
+  // joined before curl and "$target" are looked for on one command.
+  const commands = script.replace(/\\\r?\n/g, " ").split("\n");
+  if (!commands.some((l) => l.includes("curl") && l.includes("$target"))) {
+    problems.push("the probe does not request the destinations it derives");
+  }
+  if (!lines.some((l) => l.includes('"$status" == "$expected"'))) {
+    problems.push("the destination probe does not compare the answered status against the expected one");
+  }
+  if (!lines.some((l) => l.includes("::error::Shortcut destination"))) {
+    problems.push("the probe reports no Shortcut destination errors: a dead or moved destination would pass silently");
+  }
+  if (!/probed \+ asset_probed \+ dest_probed/.test(script)) {
+    problems.push("the final failure summary does not count the probed shortcut destinations alongside the pages and rendering assets");
+  }
+  if (root !== null) {
+    const pages = redirectPageTargets(root);
+    if (!pages.length) {
+      problems.push("no committed top-level */index.html is a meta-refresh redirect page: the destination probe has nothing to derive");
+    }
+    for (const p of pages) {
+      if (!p.target || !/^https:\/\//.test(p.target)) {
+        problems.push(`${p.page} yields no https meta-refresh target for the probe to request`);
+      }
+    }
+    const allow = /declare\s+-A\s+DEST_STATUS\s*=\(([\s\S]*?)\)/.exec(script);
+    if (allow) {
+      const shortcuts = new Set(pages.map((p) => p.shortcut));
+      for (const m of allow[1].matchAll(/\[([\w-]+)\]=\S+/g)) {
+        if (!shortcuts.has(m[1])) {
+          problems.push(`DEST_STATUS lists [${m[1]}] but no committed redirect page ${m[1]}/index.html exists`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+// The probe can now fail on a shortcut destination; the runbook intro must say
+// the job follows the destinations (not only the site's own pages and assets)
+// and its triage table must cover the symptom, pointing at the external
+// service the shortcut points at rather than this repo's Pages deploy.
+export function runbookDestinationProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/destination/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also follows each shortcut redirect's destination (the external service the shortcut sends visitors to)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /shortcut destination/i.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for a failing shortcut destination (the probe now fails on it)");
   }
   return problems;
 }
@@ -834,6 +959,183 @@ test("fixture: a runbook that mentions asset probing in the intro and covers the
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)"], noRow.join("\n"));
 });
 
+const DEST_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          body="$(mktemp)"
+          declare -A DEST_STATUS=(
+            [tv]=3xx
+          )
+          dest_probed=0
+          while IFS= read -r page; do
+            shortcut="\${page%/index.html}"
+            target="$(sed -n 's/^.*http-equiv="refresh" content="0; url=\\([^"]*\\)".*$/\\1/p' "$page" | sed 's/&amp;/\\&/g')"
+            expected="\${DEST_STATUS[\$shortcut]:-200}"
+            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$target" || true)
+            dest_probed=$((dest_probed + 1))
+            if [[ "$status" == 200 || ( "$expected" == "3xx" && "$status" == 3* ) || "$status" == "$expected" ]]; then
+              echo "/$shortcut ok"
+            else
+              echo "::error::Shortcut destination $target (the target of /$shortcut/) returned HTTP $status (expected $expected)"
+              failed=$((failed + 1))
+            fi
+          done < <(grep -l 'http-equiv="refresh"' -- */index.html | sort)
+          echo "::error::$failed of $((probed + asset_probed + dest_probed)) probed pages, rendering assets and shortcut destinations"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+// A throwaway tree with the redirect-page shapes the derivation reads: an
+// https target carrying make-redirects.sh's HTML escaping, a target already
+// free of entities, a refresh page with no parseable target, a non-https
+// target and a top-level page that is not a redirect at all.
+function makeDestRoot() {
+  const root = mkdtempSync(join(tmpdir(), "availability-dest-"));
+  for (const [dir, html] of [
+    ["discord", '<meta http-equiv="refresh" content="0; url=https://discord.gg/invite&amp;src=site">\n'],
+    ["tv", '<meta http-equiv="refresh" content="0; url=https://youtube.com/@hivecommons">\n'],
+    ["odd", '<meta http-equiv="refresh" content="5">\n'],
+    ["ftp", '<meta http-equiv="refresh" content="0; url=ftp://example.test/x">\n'],
+    ["stories", "<!doctype html><title>Stories</title>\n"],
+  ]) {
+    mkdirSync(join(root, dir));
+    writeFileSync(join(root, dir, "index.html"), html);
+  }
+  return root;
+}
+
+test("fixture: redirectPageTargets reads every committed top-level redirect page, unescapes the target and skips non-redirect pages", () => {
+  const root = makeDestRoot();
+  try {
+    assert.deepEqual(redirectPageTargets(root).map((p) => [p.shortcut, p.target]), [
+      ["discord", "https://discord.gg/invite&src=site"],
+      ["ftp", "ftp://example.test/x"],
+      ["odd", null],
+      ["tv", "https://youtube.com/@hivecommons"],
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("fixture: a probe that enumerates, derives, unescapes, allowlists and requests the destinations passes", () => {
+  // Judged on its shape alone (root unset): the drift assertions below cover
+  // the tree side, where the fixture allowlist's [tv] names a real page.
+  assert.deepEqual(destinationProbeProblems(DEST_CHECK_YAML, { root: null }), []);
+});
+
+test("fixture: a hardcoded destination list, a missing enumeration or a missing unescape is reported", () => {
+  const hardcoded = destinationProbeProblems(DEST_CHECK_YAML.replace(/target="\$\(sed -n[^\n]*\n/, 'target="https://discord.gg/invite"\n'));
+  assert.deepEqual(hardcoded, [
+    "the probe does not derive each shortcut's meta-refresh target from the committed redirect pages (a hardcoded destination list rots when the MAP changes)",
+    "the destination derivation does not unescape &amp; (make-redirects.sh HTML-escapes the target URL into the page, so curl would request the wrong URL)",
+  ], hardcoded.join("\n"));
+  const listed = destinationProbeProblems(DEST_CHECK_YAML.replace("done < <(grep -l 'http-equiv=\"refresh\"' -- */index.html | sort)", "done < <(echo tv/index.html)"));
+  assert.deepEqual(listed, [
+    "the destination derivation does not enumerate every committed top-level */index.html: a shortcut the page probe list does not name would be silently skipped",
+  ], listed.join("\n"));
+  const noUnescape = destinationProbeProblems(DEST_CHECK_YAML.replace(" | sed 's/&amp;/\\&/g'", ""));
+  assert.deepEqual(noUnescape, [
+    "the destination derivation does not unescape &amp; (make-redirects.sh HTML-escapes the target URL into the page, so curl would request the wrong URL)",
+  ], noUnescape.join("\n"));
+});
+
+test("fixture: a missing allowlist, a widened default or an unprobed destination is reported", () => {
+  const noAllowlist = destinationProbeProblems(DEST_CHECK_YAML.replace(/          declare -A DEST_STATUS=\(\n            \[tv\]=3xx\n          \)\n/, ""));
+  assert.deepEqual(noAllowlist, [
+    "the probe declares no per-shortcut DEST_STATUS allowlist: a destination that legitimately answers something other than HTTP 200 needs an entry, and a new shortcut without one must fail rather than be skipped",
+  ], noAllowlist.join("\n"));
+  const widened = destinationProbeProblems(DEST_CHECK_YAML.replace("\${DEST_STATUS[\$shortcut]:-200}", "\${DEST_STATUS[\$shortcut]:-3xx}"));
+  assert.deepEqual(widened, [
+    "an unlisted shortcut's destination must be expected to answer HTTP 200 (the allowlist may only widen a listed shortcut's expectation)",
+  ], widened.join("\n"));
+  const unprobed = destinationProbeProblems(DEST_CHECK_YAML.replace("'%{http_code}' \"$target\"", "'%{http_code}' \"$url\""));
+  assert.deepEqual(unprobed, [
+    "the probe does not request the destinations it derives",
+  ], unprobed.join("\n"));
+});
+
+test("fixture: a silent destination probe or a summary that drops destinations is reported", () => {
+  const silent = destinationProbeProblems(DEST_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Shortcut destination")).join("\n"));
+  assert.deepEqual(silent, [
+    "the probe reports no Shortcut destination errors: a dead or moved destination would pass silently",
+  ], silent.join("\n"));
+  const noCompare = destinationProbeProblems(DEST_CHECK_YAML.replace('|| "$status" == "$expected" ]]', "]]"));
+  assert.deepEqual(noCompare, [
+    'the destination probe does not compare the answered status against the expected one',
+  ], noCompare.join("\n"));
+  const noSummary = destinationProbeProblems(DEST_CHECK_YAML.replace("$((probed + asset_probed + dest_probed))", "$((probed + asset_probed))"));
+  assert.deepEqual(noSummary, [
+    "the final failure summary does not count the probed shortcut destinations alongside the pages and rendering assets",
+  ], noSummary.join("\n"));
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(destinationProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = DEST_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(destinationProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+test("fixture: with a root, a redirect page without an https target and an allowlist entry without a page are reported", () => {
+  const root = makeDestRoot();
+  try {
+    const p = destinationProbeProblems(DEST_CHECK_YAML.replace("            [tv]=3xx\n", "            [tv]=3xx\n            [ghost]=3xx\n"), { root });
+    assert.deepEqual(p, [
+      "ftp/index.html yields no https meta-refresh target for the probe to request",
+      "odd/index.html yields no https meta-refresh target for the probe to request",
+      "DEST_STATUS lists [ghost] but no committed redirect page ghost/index.html exists",
+    ], p.join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("fixture: a root with no redirect page at all is reported", () => {
+  const root = mkdtempSync(join(tmpdir(), "availability-noredirect-"));
+  try {
+    mkdirSync(join(root, "stories"));
+    writeFileSync(join(root, "stories", "index.html"), "<!doctype html><title>Stories</title>\n");
+    assert.deepEqual(destinationProbeProblems(DEST_CHECK_YAML, { root }), [
+      "no committed top-level */index.html is a meta-refresh redirect page: the destination probe has nothing to derive",
+      "DEST_STATUS lists [tv] but no committed redirect page tv/index.html exists",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const DEST_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and also follows each shortcut
+redirect's destination — the external service the shortcut sends visitors to —
+failing unless it answers HTTP 200 or the status its allowlist entry names.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| A shortcut destination fails | the external service moved or died | fix the MAP entry |
+`;
+
+test("fixture: a runbook that follows destinations in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookDestinationProblems(DEST_RUNBOOK), []);
+  const noIntro = runbookDestinationProblems(DEST_RUNBOOK.replace(/ and also follows[\s\S]*?\n\n## /, "\n\n## "));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also follows each shortcut redirect's destination (the external service the shortcut sends visitors to)"], noIntro.join("\n"));
+  const noRow = runbookDestinationProblems(DEST_RUNBOOK.replace("| A shortcut destination fails | the external service moved or died | fix the MAP entry |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a failing shortcut destination (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow -----------------------------------------------------
 
 test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-delimited directory path", () => {
@@ -908,4 +1210,16 @@ test("links.yml availability probe fetches the homepage's rendering assets, deri
 
 test("runbooks/availability-failure.md says the job probes rendering assets and covers the asset-failure symptom", () => {
   assert.deepEqual(runbookAssetProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe follows every committed shortcut's meta-refresh destination", () => {
+  assert.deepEqual(
+    destinationProbeProblems(readFileSync(WORKFLOW, "utf8"), { root: ROOT }),
+    [],
+    "the availability probe in .github/workflows/links.yml no longer follows the shortcut redirect destinations: an expired invite or a moved destination passes every scheduled check while every visitor clicking the shortcut dead-ends (#487)",
+  );
+});
+
+test("runbooks/availability-failure.md says the job follows shortcut destinations and covers the destination-failure symptom", () => {
+  assert.deepEqual(runbookDestinationProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

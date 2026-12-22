@@ -138,8 +138,55 @@ jobs:
             fi
             echo "$url returned HTTP $status"
           done
+          # Shortcut destinations (#487): the probes above prove the redirect
+          # pages themselves serve — a visitor's browser then follows each
+          # page's meta-refresh target (the docs site, the GitHub org, the
+          # Discord invite, the Google Group), which this repository does not
+          # host. An expired invite, a docs-site outage or a moved Google
+          # document kept every 6-hourly check green while every click on a
+          # primary community link dead-ended: destination reachability ran
+          # only in the weekly links job. Derive every committed shortcut
+          # page's target from the checkout the way the markers above are
+          # derived, so a new shortcut is probed without touching this list,
+          # and probe it in this 6-hourly run too. make-redirects.sh
+          # HTML-escapes the target into the page (& -> &amp;), so the entity
+          # is unescaped before curl sees the URL.
+          # Destinations that legitimately answer something other than HTTP 200
+          # to a plain curl carry an entry here, keyed by shortcut: `3xx`
+          # accepts HTTP 200 or any redirect status (youtube.com and
+          # discord.gg canonicalise to their www hosts, and a 200 from a
+          # runner that skips the canonicalisation is healthy too). A shortcut
+          # without an entry must answer HTTP 200, so a new shortcut whose
+          # destination is not curl-reachable fails the probe instead of being
+          # silently skipped.
+          declare -A DEST_STATUS=(
+            [tv]=3xx
+            [youtube]=3xx
+            [discord]=3xx
+          )
+          dest_probed=0
+          while IFS= read -r page; do
+            shortcut="${page%/index.html}"
+            target="$(sed -n 's/^.*http-equiv="refresh" content="0; url=\([^"]*\)".*$/\1/p' "$page" | sed 's/&amp;/\&/g')"
+            if [[ "$target" != https://* ]]; then
+              echo "::error::$page carries no https meta-refresh target to probe"
+              failed=$((failed + 1))
+              continue
+            fi
+            expected="${DEST_STATUS[$shortcut]:-200}"
+            status=$(curl --silent --show-error --output "$body" \
+              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$target" || true)
+            dest_probed=$((dest_probed + 1))
+            if [[ "$status" == 200 || ( "$expected" == "3xx" && "$status" == 3* ) || "$status" == "$expected" ]]; then
+              echo "/$shortcut -> $target returned HTTP $status (expected $expected)"
+            else
+              echo "::error::Shortcut destination $target (the target of /$shortcut/) returned HTTP $status (expected $expected)"
+              failed=$((failed + 1))
+            fi
+          done < <(grep -l 'http-equiv="refresh"' -- */index.html | sort)
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
+            echo "::error::$failed of $((probed + asset_probed + dest_probed)) probed pages, rendering assets and shortcut destinations did not return the expected status or the right content"
             exit 1
           fi
       - name: Check the Pages deployment is current

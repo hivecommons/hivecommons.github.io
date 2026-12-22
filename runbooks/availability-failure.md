@@ -14,6 +14,12 @@ stylesheet the committed `index.html` links and the self-hosted fonts that style
 references, both derived from the checkout — and fails unless each returns HTTP 200 with
 a non-empty body that is not an error page, so a 404'd or replaced asset on the deployed
 origin cannot pass every scheduled check while the site renders unstyled (#484). The job
+also follows every committed shortcut redirect's meta-refresh target — the docs site, the
+GitHub org, the Discord invite and the other `MAP` destinations of `make-redirects.sh`,
+derived from the checkout so a new shortcut is covered without editing the workflow — and
+fails unless each destination answers HTTP 200 or the status its per-shortcut allowlist
+entry in the workflow names, so an expired invite or a moved destination is caught within
+6 hours rather than only when the full link check runs (#487). The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
@@ -44,8 +50,8 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages and rendering assets` line tells one path (or asset) from
-   every path directly.
+   `N of M probed pages, rendering assets and shortcut destinations` line tells one
+   path (or asset, or destination) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
@@ -70,6 +76,7 @@ incident, not two.
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
 | 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
+| A shortcut destination fails: following a shortcut such as `/discord/` dead-ends while every probed page and rendering asset stays 200 | The external service the shortcut's `MAP` entry points at — an expired Discord invite, a moved Google document, a docs-site outage — not this repo's Pages deploy (#487) | `curl -sI` the destination named in the `::error::` line; if it moved or died, fix its `MAP` entry in `make-redirects.sh` and re-run `./make-redirects.sh`; if it legitimately answers something other than HTTP 200 to a plain curl, give its shortcut a `DEST_STATUS` entry in the availability job |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red

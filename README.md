@@ -435,11 +435,15 @@ local model of what Pages publishes.
   rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
-  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); and
+  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); the
+  probe also follows every committed shortcut redirect's meta-refresh target, derived
+  from the checkout so a new shortcut is covered without editing the workflow, failing
+  unless the destination answers HTTP 200 or the status its per-shortcut `DEST_STATUS`
+  allowlist entry names (#487); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
-  every other probe verbatim) and its triage table covers the wrong-content and
-  rendering-asset symptoms, so
+  every other probe verbatim) and its triage table covers the wrong-content,
+  rendering-asset and shortcut-destination symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -742,6 +746,13 @@ body, so a 404'd or replaced rendering asset on the deployed origin turns the jo
 instead of passing every scheduled check while the site renders unstyled (issue #484; the
 rendered-viewport gate cannot catch it, because it renders the committed tree from a local
 server, pre-deploy).
+The same job also follows every committed shortcut redirect's meta-refresh target —
+the external service each shortcut sends visitors to (the docs site, the GitHub org,
+the Discord invite, the Google Group), derived from the checkout so a shortcut added to
+`make-redirects.sh` is covered without editing the workflow — and fails unless the
+destination answers HTTP 200 or the status the per-shortcut `DEST_STATUS` allowlist in
+the workflow names, so an expired invite or a moved document is caught within 6 hours
+rather than by the weekly link check (issue #487).
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
 the checkout; they do not probe the production site.
