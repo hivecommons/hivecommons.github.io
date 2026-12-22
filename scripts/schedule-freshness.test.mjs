@@ -43,8 +43,10 @@ test("fixture: cron cadences", () => {
   assert.equal(cronIntervalHours("43 */6 * * *"), 6);
   assert.equal(cronIntervalHours("5 * * * *"), 1);
   assert.equal(cronIntervalHours(" 5 3 * * * "), 24);
+  // Monthly (`M H D * *`): the longest 1st-to-1st gap is 31 days.
+  assert.equal(cronIntervalHours("31 10 1 * *"), 31 * 24);
   // Shapes the gate does not understand are reported, not guessed.
-  for (const cron of ["5 3 1 * *", "5 3 * 2 *", "5 3 * * 1-5", "5 1,13 * * *", "*/5 * * * *", "5 * * * 1", "5 3 * *"]) {
+  for (const cron of ["5 3 * 2 *", "5 3 * * 1-5", "5 1,13 * * *", "*/5 * * * *", "5 * * * 1", "5 3 * *", "5 3 1 1 *", "5 3 1 * 1", "5 3 */2 * *", "5 3 1,15 * *"]) {
     assert.equal(cronIntervalHours(cron), undefined, cron);
   }
 });
@@ -78,9 +80,9 @@ test("fixture: a stale or missing scheduled run is reported against twice the sh
 });
 
 test("fixture: unlisted workflows, unreadable crons and an empty tree are reported", () => {
-  const scheduled = [{ path: LINKS, crons: ["5 3 1 * *"] }, { path: WEEKLY, crons: ["23 5 * * 1"] }];
+  const scheduled = [{ path: LINKS, crons: ["5 3 1 1 *"] }, { path: WEEKLY, crons: ["23 5 * * 1"] }];
   assert.deepEqual(freshnessProblems({ scheduled, apiWorkflows: [ACTIVE[0]], latestRuns: {}, now: NOW }), [
-    `${LINKS} has a cron whose cadence this gate cannot read (5 3 1 * *); teach cronIntervalHours its shape`,
+    `${LINKS} has a cron whose cadence this gate cannot read (5 3 1 1 *); teach cronIntervalHours its shape`,
     `${WEEKLY} declares a schedule but the Actions API does not list it`,
   ]);
   assert.deepEqual(freshnessProblems({ scheduled: [], apiWorkflows: ACTIVE, latestRuns: {}, now: NOW }), [

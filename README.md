@@ -318,6 +318,14 @@ local model of what Pages publishes.
   `raw.githubusercontent.com` hiccup never reads as drift); a 404 on every template
   directory fails it. `STORY_FORM_TEMPLATE=<path>` checks a local copy with no network.
   Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/story-solicitation.test.mjs` — self-test of
+  `scripts/story-solicitation.mjs`, the monthly step that keeps the `/stories/`
+  pipeline fed (#493): fixtures cover the 45-day candidate window (merged-at
+  filter against updated-at, closed-unmerged pulls, bot accounts, handles with
+  a story card, the `OWNERS` roster), the scan's stop rule, the board issue's
+  body (candidates, an empty month, the llms.txt adopter parse and its
+  fallback, the truncation note), the wiring of the step into `links.yml`, and
+  the CLI end to end against a fake `gh`. Zero dependencies.
 - `node --test scripts/page-csp.test.mjs` — static gate over the
   `<meta http-equiv="Content-Security-Policy">` on every non-redirect page. GitHub Pages
   cannot send response headers, so the policy ships as a `<meta>` tag and inline scripts
@@ -792,6 +800,26 @@ has the recovery steps.
 Traffic analytics and shortcut usage tracking are not configured. Adding them
 requires an operator to choose a backend/property and settle privacy and consent
 requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73)).
+
+## Contributor-story solicitation
+
+The `/stories/` page publishes only evidenced stories, and its intake is
+pull-based — issues labelled `contributor-story` in hivecommons/hive — so the
+queue fills only when somebody asks. That asking is standing, not ad hoc
+(issue #493): once a month, the Link check workflow's `story-solicitation` job
+runs `node scripts/story-solicitation.mjs`, which lists the human authors of
+pull requests merged in the last 45 days across the eight org repos the page's
+own "By the numbers" section documents (`hive`, `docs`, `pluk`, `hotshot`,
+`promptargs`, `rationguard`, `dibs`, `crux`), drops the GitHub handles that
+already have a story card and the maintainers listed in `OWNERS`, and opens or
+refreshes one tracking issue listing the remaining candidates — each with a
+link to the merged pull request that is their public evidence — plus the
+production adopters named in `llms.txt`. The job runs only on the monthly
+schedule and manual dispatch, and can be run between months with
+`gh workflow run links.yml --repo hivecommons/hivecommons.github.io`. The job
+only maintains the board: the invitation itself stays human, and the
+[solicitation runbook](runbooks/story-solicitation.md) covers how to send one,
+what the evidence bar is, and how a submitted story becomes a card.
 
 ## Repository automation
 

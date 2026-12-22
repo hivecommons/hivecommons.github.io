@@ -27,13 +27,18 @@ export function scheduleCrons(yaml) {
 }
 
 // Hours between two firings of a cron, for the shapes the workflows use:
-// hourly (`M * * * *`), every N hours (`M */N * * *`), daily (`M H * * *`) and
-// weekly (`M H * * D`). Undefined for anything else, so the caller reports it
-// rather than guessing a cadence.
+// hourly (`M * * * *`), every N hours (`M */N * * *`), daily (`M H * * *`),
+// weekly (`M H * * D`) and monthly (`M H D * *`, the story-solicitation board
+// refresh, whose longest 1st-to-1st gap is 31 days). Undefined for anything
+// else, so the caller reports it rather than guessing a cadence.
 export function cronIntervalHours(cron) {
   const f = cron.trim().split(/\s+/);
-  if (f.length !== 5 || !/^\d{1,2}$/.test(f[0]) || f[2] !== "*" || f[3] !== "*") return undefined;
-  const [, hour, , , dow] = f;
+  if (f.length !== 5 || !/^\d{1,2}$/.test(f[0]) || f[3] !== "*") return undefined;
+  const [, hour, dom, , dow] = f;
+  if (/^\d{1,2}$/.test(dom)) {
+    return dow === "*" && /^\d{1,2}$/.test(hour) ? 31 * 24 : undefined;
+  }
+  if (dom !== "*") return undefined;
   if (/^[0-7]$/.test(dow) && /^\d{1,2}$/.test(hour)) return 168;
   if (dow !== "*") return undefined;
   if (hour === "*") return 1;
