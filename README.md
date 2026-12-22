@@ -37,11 +37,16 @@ asserts the homepage and the `include:`-listed `.well-known/security.txt` were
 actually published, and hands `_site/` to `scripts/check-build-output.sh`, which
 requires every artifact the site publishes — each content page, every
 `make-redirects.sh` shortcut page, the root text assets and every file under
-`assets/` — to have come out of the build present and non-empty (#464). A change
-that errors the build — invalid UTF-8 in a text file, a `_config.yml` construct the
-static gates' hand-written readers happen to accept, a Pages toolchain change on
-GitHub's side — or one the build silently complies with by dropping a file
-therefore fails the check instead of the deployment, where GitHub keeps serving the
+`assets/` — to have come out of the build present and non-empty (#464), and, in its
+`--compare` mode, byte-identical to the committed file (#475): every other gate
+reads the committed tree while visitors get the built bytes, so a transformation —
+front matter added to a page, a `_config.yml` construct, a `github-pages` gem bump —
+would otherwise publish content no gate ever tested, with every check green. A
+change that errors the build — invalid UTF-8 in a text file, a `_config.yml`
+construct the static gates' hand-written readers happen to accept, a Pages
+toolchain change on GitHub's side — or one the build silently complies with, by
+dropping or by transforming a file, therefore
+fails the check instead of the deployment, where GitHub keeps serving the
 last successful build with every check green (#428). It is CI-only validation:
 contributors still need no local build step, and the static gates remain the fast
 local model of what Pages publishes.
@@ -455,7 +460,8 @@ local model of what Pages publishes.
   `_`/`.`/`#`/`~` segment that `include:` does not list; and no published file may open
   with a `---` front matter block (Jekyll would run Liquid over it). Each rule has a
   fixture self-test. Zero dependencies.
-- `scripts/check-build-output.sh [SITE_DIR]` — the real-build counterpart of
+- `scripts/check-build-output.sh [SITE_DIR]` / `scripts/check-build-output.sh --compare [SITE_DIR]` —
+  the real-build counterpart of
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
@@ -465,20 +471,36 @@ local model of what Pages publishes.
   `github-pages` gem change, or a config construct, that silently skips or excludes
   a file — no build error, just a missing output — therefore fails the check instead
   of surfacing only as a missing page on the live deployment up to 6 hours later
-  (#464). The content pages and root assets are pinned in the gate's
+  (#464). With `--compare` the gate additionally requires each expected artifact's
+  `_site/` copy to be byte-identical to the committed file, because every other
+  gate — the static page gates, the harness tests, the viewport job's local server —
+  reads the committed tree while visitors get the built bytes: a Jekyll or gem
+  change, a config construct or front matter added to a page that transforms it
+  (still present, still non-empty) fails the check by name instead of shipping
+  untested content (#475). An artifact Jekyll legitimately transforms is listed in
+  the gate's explicit, currently empty `TRANSFORMED_ALLOWLIST`, so allowing a
+  transformation is a deliberate reviewed edit rather than silent drift; the
+  presence and non-empty checks still apply to allowlisted files. The content pages
+  and root assets are pinned in the gate's
   `ROOT_ARTIFACTS` list; the MAP pages and `assets/` files are derived from the
   tree. `--list` prints the expected artifacts. Needs a built `_site/` (CI-only in
   practice; there is no local build step).
 - `scripts/check-build-output.test.sh` — fixture-based self-test of the
   build-output gate; runs offline against throwaway trees (a small `MAP`, an
-  `assets/` directory and a hand-seeded `_site/`), covering the passing shape, each
+  `assets/` directory and a hand-seeded `_site/` carrying the same bytes as the
+  fixture source tree), covering the passing shape, each
   missing-artifact class, an artifact published empty, a missing build directory
-  and an unreadable `MAP`, `--list`, and cwd independence. Its live case pins the
+  and an unreadable `MAP`, `--list`, and cwd independence; the `--compare` cases
+  cover a byte-identical output passing, a transformed page and a stale
+  expected-artifact entry (a file the committed tree no longer has, which presence
+  mode alone cannot see) failing and being named, and an allowlisted
+  transformation being skipped with the skip counted. Its live case pins the
   gate's expected-artifact list to this repository's actual tree — every root
   artifact exists, every committed top-level page and every root directory's
   `index.html` is asserted, and the list size matches the root artifacts plus MAP
   pages plus assets — so a new content page fails the self-test until it joins
-  `ROOT_ARTIFACTS`.
+  `ROOT_ARTIFACTS`, and pins the gate's `TRANSFORMED_ALLOWLIST` empty, so
+  extending it is a deliberate edit that must also update the pin.
 - `node --test scripts/redirect-targets.test.mjs` — static gate over what a browser makes
   of each shortcut-redirect page. `make-redirects.sh` interpolates every `MAP` url and
   label into HTML through its `html_escape()`, so the gate parses the `MAP`, rejects any

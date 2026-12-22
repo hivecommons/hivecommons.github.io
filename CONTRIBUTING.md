@@ -34,10 +34,11 @@ pinned in `package.json` / `package-lock.json` and rotated by Dependabot).
 
 CI also runs the real Jekyll build GitHub Pages performs at deploy time (its `build`
 job installs the `github-pages` gem set and runs `jekyll build` with the repository's
-`_config.yml`, then asserts every published artifact came out of the build), so a
-change that errors the build — or one the build silently complies with by dropping a
-file — fails the check instead of the deployment. That validation is CI-only: there
-is still no local build step.
+`_config.yml`, then asserts every published artifact came out of the build present,
+non-empty and byte-identical to the committed file), so a
+change that errors the build — or one the build silently complies with by dropping
+or transforming a file — fails the check instead of the deployment. That validation
+is CI-only: there is still no local build step.
 
 The [pull request template](.github/pull_request_template.md) checklist covers this
 repository's own rules:
