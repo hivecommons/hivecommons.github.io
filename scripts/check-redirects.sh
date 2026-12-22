@@ -33,7 +33,13 @@ cp "$GEN" "$WORK/make-redirects.sh"
 
 mapfile -t map_paths < <(cd "$WORK" && find . -mindepth 2 -maxdepth 2 -name index.html -printf '%h\n' | sed 's#^\./##' | sort)
 
-mapfile -t committed_redirects < <(
+# Every committed <path>/index.html that carries a meta-refresh redirect page,
+# read off the working tree. A named function, not an inline process-
+# substitution body: bash reports $LINENO inside a multi-line <(...) relative
+# to the enclosing command, so scripts/coverage-floor-sh.test.sh could not
+# attribute those lines to this file (the function's definition lines
+# attribute correctly however it is called).
+committed_redirect_pages() {
   cd "$ROOT" && find . -mindepth 2 -maxdepth 2 -name index.html \
     -not -path './.git/*' -not -path "./scripts/*" -not -path './.github/*' \
     -not -path './node_modules/*' -print |
@@ -42,7 +48,9 @@ mapfile -t committed_redirects < <(
         dirname "${f#./}"
       fi
     done | sort
-)
+}
+
+mapfile -t committed_redirects < <(committed_redirect_pages)
 
 for p in "${committed_redirects[@]}"; do
   if [[ ! -f "$WORK/$p/index.html" ]]; then
