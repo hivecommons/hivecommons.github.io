@@ -131,7 +131,22 @@ local model of what Pages publishes.
   the emulated color scheme actually took effect (#470): `<body>`'s computed
   `background-color` must equal the `--bg` token of that scheme's palette, so a
   Playwright default change cannot silently collapse the matrix back to one scheme
-  and leave the dark palette unrendered again. Every other gate stays zero-dependency; locally this
+  and leave the dark palette unrendered again. And it renders the default-motion
+  state (#491): the matrix contexts all pin `reducedMotion: "reduce"` for
+  determinism (instant scrolling, auto-advance off), so the state most visitors
+  actually get — `prefers-reduced-motion: no-preference`, where the hero
+  auto-rotates, the projects track scrolls smoothly and both carousels pause on
+  hover — was never rendered by any executed check before this dimension, while
+  the shipped regressions #210, #271, #273 and #280 all lived exactly there. One
+  extra context per engine renders `index.html` under `"no-preference"` and
+  asserts, with real timers: the hero auto-advances exactly one slide within a
+  bounded window (a dead or double-firing timer fails) and holds while the
+  pointer is inside it, resuming after it leaves; and on the engines whose
+  headless builds perform the script's smooth `scrollTo` (Chromium — headless
+  Firefox ignores programmatic smooth scrolls, so its projects track never
+  moves and measuring it would report the harness, not the page), the
+  projects carousel must also pause on its controls and still reach its last
+  slide through the smooth-scroll path. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium webkit firefox` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
@@ -151,7 +166,15 @@ local model of what Pages publishes.
   ignored prefixes track `check-links.sh`'s project sites, and that the carousel,
   story-dialog, ACMM and hero selectors still exist in the markup, and pins the CLI's
   install hint when Playwright is absent, and holds the Playwright pin to one version
-  across `package.json`, `package-lock.json` and that hint. Zero dependencies.
+  across `package.json`, `package-lock.json` and that hint. It also drives the
+  default-motion render's decision logic (#491) — a motion emulation that did not
+  take effect, a hero timer that never fires or double-fires, a carousel that
+  advances while the pointer is inside it or never resumes after it leaves, and a
+  track that cannot reach its last slides under real smooth scrolling are each
+  reported — checks that the render's selectors still exist in the markup and
+  mirror the reduce-motion matrix's, and that its timing fields track the page
+  scripts' auto-advance intervals, so a changed interval fails the fast suite
+  before the gate's bounded waits go stale. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"

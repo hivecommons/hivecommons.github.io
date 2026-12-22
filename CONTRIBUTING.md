@@ -24,7 +24,8 @@ scripts/coverage-floor-sh.test.sh
 ```
 
 CI additionally renders the pages in headless real browsers — Chromium, WebKit and Firefox,
-in both color schemes (dark and light)
+in both color schemes (dark and light), plus one render per engine with default motion
+(auto-advance and smooth scrolling enabled, #491)
 (the `viewport` job running `scripts/viewport-layout.mjs`, which catches viewport layout
 regressions the static gates cannot see, and drives the Share-your-story dialog's open →
 validate → prefilled-issue flow in a real browser). It is the one gate with a local

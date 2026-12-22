@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, MOTION, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, motionProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -82,6 +82,25 @@ const CLEAN_SCHEME_MARKERS = {
   light: { background: "rgb(246, 239, 224)", expected: "#f6efe0" },
 };
 
+// A clean default-motion flow: the emulation took effect, the hero advanced
+// exactly one slide within the bounded window, both carousels held while the
+// pointer was inside and resumed after it left, and the projects track
+// reached its last slide through the smooth-scroll path.
+function cleanMotionFlow(over = {}) {
+  return {
+    missing: [],
+    emulated: true,
+    heroAdvances: 1,
+    heroHeldOnHover: true,
+    projectsHeldOnHover: true,
+    heroResumedAfterHover: true,
+    projectsResumedAfterHover: true,
+    reach: { scrollable: true, slideCount: 12, current: 11, scrollLeft: 2208, maxScrollLeft: 2208 },
+    projectsAssessed: true,
+    ...over,
+  };
+}
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -108,11 +127,12 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
   return problems;
 }
 
-// A driver whose scripted combinations (keyed "engine:page@viewportName:scheme")
+// A driver whose scripted combinations (keyed "engine:page@viewportName:scheme",
+// or "motion:engine:page@viewportName:scheme" for the default-motion render)
 // report the given geometry; unscripted combinations are clean. It records
 // what it opened, which combinations were asked for the scheme marker,
-// carousel reach, the story dialog flow, the ACMM tablist and the hero
-// carousel, and which handles closed.
+// carousel reach, the story dialog flow, the ACMM tablist, the hero carousel
+// and the default-motion flow, and which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const schemeAsked = [];
@@ -120,6 +140,10 @@ function fakeDriver(scripted = {}) {
   const dialogAsked = [];
   const acmmAsked = [];
   const heroAsked = [];
+  const motionOpened = [];
+  const motionAsked = [];
+  const motionClosed = [];
+  const motionConfigs = [];
   const closed = [];
   return {
     opened,
@@ -128,6 +152,10 @@ function fakeDriver(scripted = {}) {
     dialogAsked,
     acmmAsked,
     heroAsked,
+    motionOpened,
+    motionAsked,
+    motionClosed,
+    motionConfigs,
     closed,
     async openPage(page, viewport, engine, scheme) {
       const key = `${engine.name}:${page}@${viewport.name}:${scheme}`;
@@ -170,6 +198,24 @@ function fakeDriver(scripted = {}) {
         },
         async close() {
           closed.push(key);
+        },
+      };
+    },
+    async openMotionPage(page, viewport, engine, motion) {
+      const key = `${engine.name}:${page}@${viewport.name}:${motion.scheme}`;
+      motionOpened.push(key);
+      motionConfigs.push({ key, motion });
+      const behaviour = scripted[`motion:${key}`] ?? {};
+      return {
+        async motionFlow() {
+          motionAsked.push(key);
+          return behaviour.motion ?? cleanMotionFlow({ projectsAssessed: motion.projectsAssessed !== false });
+        },
+        async runtimeErrors() {
+          return behaviour.runtimeErrors ?? [];
+        },
+        async close() {
+          motionClosed.push(key);
         },
       };
     },
@@ -478,6 +524,76 @@ test("heroProblems: selectors the markup no longer carries are named", () => {
   assert.match(problems[0], /the markup no longer carries \[data-hero-carousel\]/);
 });
 
+test("motionProblems: a clean default-motion flow reports nothing", () => {
+  assert.deepEqual(motionProblems(MOTION.page, VIEWPORTS[2], cleanMotionFlow()), []);
+});
+
+test("motionProblems: an emulation that did not take effect is the #470 shape one dimension over", () => {
+  const problems = motionProblems(MOTION.page, VIEWPORTS[2], cleanMotionFlow({ emulated: false }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 1280px viewport in the dark color scheme under default motion: matchMedia\("\(prefers-reduced-motion: reduce\)"\) still matches — the motion emulation is not in effect/);
+  assert.match(problems[0], /#470/);
+});
+
+test("motionProblems: a hero that never auto-advances is the #491 shape, and its pause flags are not piled on", () => {
+  const viewport = VIEWPORTS[2];
+  const dead = motionProblems(MOTION.page, viewport, cleanMotionFlow({ heroAdvances: 0 }));
+  assert.equal(dead.length, 1);
+  assert.match(dead[0], /the hero carousel did not auto-advance within 12000ms — auto-advance never fires under default motion \(the #491 shape\)/);
+  // A dead timer has nothing to pause or resume, so the unmeasurable flags
+  // must not bury the dead-timer verdict under follow-on failures.
+  assert.deepEqual(motionProblems(MOTION.page, viewport, cleanMotionFlow({ heroAdvances: 0, heroHeldOnHover: false, heroResumedAfterHover: false })), dead);
+});
+
+test("motionProblems: a hero that double-fires, or whose current slide cannot be read, is reported", () => {
+  const viewport = VIEWPORTS[2];
+  const double = motionProblems(MOTION.page, viewport, cleanMotionFlow({ heroAdvances: 2 }));
+  assert.equal(double.length, 1);
+  assert.match(double[0], /the hero carousel advanced 2 slides within one interval — auto-advance double-fires under default motion/);
+  const unreadable = motionProblems(MOTION.page, viewport, cleanMotionFlow({ heroAdvances: -1 }));
+  assert.equal(unreadable.length, 1);
+  assert.match(unreadable[0], /the default-motion step cannot read the hero's current slide \(-1\), so auto-advance cannot be measured/);
+});
+
+test("motionProblems: a carousel that advances while the pointer is inside, or never resumes after it leaves, is the #271/#210 shape", () => {
+  const viewport = VIEWPORTS[2];
+  const heroHover = motionProblems(MOTION.page, viewport, cleanMotionFlow({ heroHeldOnHover: false }));
+  assert.equal(heroHover.length, 1);
+  assert.match(heroHover[0], /the hero carousel advanced while the pointer was inside it — auto-advance does not pause on hover \(the #271 shape\)/);
+  const projectsHover = motionProblems(MOTION.page, viewport, cleanMotionFlow({ projectsHeldOnHover: false }));
+  assert.equal(projectsHover.length, 1);
+  assert.match(projectsHover[0], /the projects carousel advanced while the pointer was inside its controls — auto-advance does not pause on hover/);
+  const heroStuck = motionProblems(MOTION.page, viewport, cleanMotionFlow({ heroResumedAfterHover: false }));
+  assert.equal(heroStuck.length, 1);
+  assert.match(heroStuck[0], /the hero carousel did not resume auto-advance within 12000ms of the pointer leaving — rotation stays paused after hover \(the #210 shape\)/);
+  const projectsStuck = motionProblems(MOTION.page, viewport, cleanMotionFlow({ projectsResumedAfterHover: false }));
+  assert.equal(projectsStuck.length, 1);
+  assert.match(projectsStuck[0], /the projects carousel did not resume auto-advance within 12000ms of the pointer leaving/);
+});
+
+test("motionProblems: a track that cannot reach its last slides under real smooth scrolling is the #408 shape, and selectors are named", () => {
+  const viewport = VIEWPORTS[2];
+  const stuck = motionProblems(MOTION.page, viewport, cleanMotionFlow({ reach: { scrollable: true, slideCount: 12, current: 9, scrollLeft: 1920, maxScrollLeft: 2208 } }));
+  assert.equal(stuck.length, 2);
+  assert.match(stuck[0], /after clicking Next through every slide the current slide is 9, never the last \(11\)/);
+  assert.match(stuck[1], /stopped at 1920px of its 2208px maximum scroll/);
+  const missing = motionProblems(MOTION.page, viewport, cleanMotionFlow({ missing: ["[data-carousel-controls]"] }));
+  assert.equal(missing.length, 1);
+  assert.match(missing[0], /the markup no longer carries \[data-carousel-controls\] — the default-motion step cannot run/);
+});
+
+test("motionProblems: an engine that cannot perform the smooth scroll assesses the hero only — its unmeasured projects flags and reach are not asserted", () => {
+  // The headless-Firefox shape (#491): the projects track never moves, so the
+  // step measures nothing there and the verdicts must not invent failures.
+  const viewport = VIEWPORTS[2];
+  const unassessed = cleanMotionFlow({ projectsAssessed: false, projectsHeldOnHover: false, projectsResumedAfterHover: false, reach: null });
+  assert.deepEqual(motionProblems(MOTION.page, viewport, unassessed), []);
+  // A broken hero is still reported on such an engine.
+  const deadHero = motionProblems(MOTION.page, viewport, cleanMotionFlow({ projectsAssessed: false, heroAdvances: 0 }));
+  assert.equal(deadHero.length, 1);
+  assert.match(deadHero[0], /the hero carousel did not auto-advance within 12000ms/);
+});
+
 test("pageCoverageProblems: a content page the gate does not render is the #459 shape — it would ship with zero browser-rendered coverage", () => {
   assert.deepEqual(
     pageCoverageProblems(["404.html", "index.html", "new-page.html", "stories/index.html"], ["discord/index.html"], ["index.html", "stories/index.html", "404.html"]),
@@ -561,6 +677,59 @@ test("runGate: the ACMM tablist and hero carousel are driven only on their page,
   for (const name of HERO.viewportNames) {
     assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `HERO names viewport "${name}" but VIEWPORTS does not`);
   }
+});
+
+test("runGate: the default-motion render opens one context per engine after that engine's matrix, and is skipped when its page, viewport or scheme is configured away", async () => {
+  const driver = fakeDriver();
+  assert.deepEqual(await runGate(driver), []);
+  assert.deepEqual(
+    driver.motionOpened,
+    ENGINES.map((engine) => `${engine.name}:${MOTION.page}@${MOTION.viewportName}:${MOTION.scheme}`),
+  );
+  assert.deepEqual(driver.motionAsked, driver.motionOpened, "every opened default-motion context is asked for its flow");
+  assert.deepEqual(driver.motionClosed, driver.motionOpened, "every opened default-motion context is closed");
+  // The projects-carousel assertions are scoped to the engines whose headless
+  // builds perform the script's smooth scrollTo (#491); the hero assertions
+  // run on every engine.
+  assert.deepEqual(
+    driver.motionConfigs.map(({ key, motion }) => [key, motion.projectsAssessed]),
+    ENGINES.map((engine) => [`${engine.name}:${MOTION.page}@${MOTION.viewportName}:${MOTION.scheme}`, MOTION.projectsEngines.includes(engine.name)]),
+  );
+  const otherPage = fakeDriver();
+  await runGate(otherPage, { pages: ["a.html"] });
+  assert.deepEqual(otherPage.motionOpened, [], "a page list without the motion page skips the default-motion render");
+  const otherViewport = fakeDriver();
+  await runGate(otherViewport, { viewports: [{ name: "tablet", width: 768 }] });
+  assert.deepEqual(otherViewport.motionOpened, [], "a viewport list without the motion viewport skips the default-motion render");
+  const otherScheme = fakeDriver();
+  await runGate(otherScheme, { schemes: ["light"] });
+  assert.deepEqual(otherScheme.motionOpened, [], "a scheme list without the motion scheme skips the default-motion render");
+  const optedOut = fakeDriver();
+  await runGate(optedOut, { motion: null });
+  assert.deepEqual(optedOut.motionOpened, [], "motion: null opts the default-motion render out entirely");
+  const allEngines = fakeDriver();
+  await runGate(allEngines, { motion: { ...MOTION, projectsEngines: ENGINES.map((engine) => engine.name) } });
+  assert.deepEqual(allEngines.motionConfigs.map(({ motion }) => motion.projectsAssessed), ENGINES.map(() => true), "an engine list naming every engine assesses the projects carousel on all of them");
+});
+
+test("runGate: a scripted default-motion regression is reported under its engine, after that engine's matrix problems", async () => {
+  const driver = fakeDriver({
+    "chromium:index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+    "motion:chromium:index.html@desktop:dark": { motion: cleanMotionFlow({ heroAdvances: 0 }) },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 1280px viewport in the dark color scheme under default motion: the hero carousel did not auto-advance/);
+});
+
+test("runGate: browser runtime errors from the default-motion render are reported under its engine", async () => {
+  const driver = fakeDriver({
+    "motion:webkit:index.html@desktop:dark": { runtimeErrors: ["uncaught exception: TypeError: Cannot read properties of null (reading 'addEventListener')"] },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^\[webkit\] index\.html at a 1280px viewport: browser runtime error — uncaught exception: TypeError: Cannot read properties of null/);
 });
 
 test("runGate: a scripted ACMM or hero regression is reported after that combination's overflow problems, in matrix order", async () => {
@@ -753,6 +922,19 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
         },
       };
     },
+    async openMotionPage() {
+      return {
+        async motionFlow() {
+          throw new Error("not reached");
+        },
+        async runtimeErrors() {
+          throw new Error("not reached");
+        },
+        async close() {
+          closed.push(true);
+        },
+      };
+    },
   };
   await assert.rejects(runGate(driver), /ERR_CONNECTION_REFUSED/);
   assert.deepEqual(closed, [true]);
@@ -850,6 +1032,55 @@ test("live tree: the gate queries the hero carousel selectors the markup carries
   for (const name of HERO.viewportNames) {
     assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `HERO names viewport "${name}" but VIEWPORTS does not`);
   }
+});
+
+test("live tree: the default-motion step queries the selectors the markup carries, on a page, viewport and scheme the matrix renders", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  for (const selector of [MOTION.heroRoot, MOTION.heroSlide, MOTION.carouselRoot, MOTION.carouselTrack, MOTION.carouselSlide, MOTION.carouselNext, MOTION.carouselControls]) {
+    assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
+  }
+  // The mirrored selectors must not drift from the configs the reduce-motion
+  // matrix already pins to the markup.
+  assert.equal(MOTION.heroRoot, HERO.root, "MOTION.heroRoot must mirror HERO.root");
+  assert.equal(MOTION.heroSlide, HERO.slide, "MOTION.heroSlide must mirror HERO.slide");
+  assert.equal(MOTION.carouselRoot, CAROUSEL.root, "MOTION.carouselRoot must mirror CAROUSEL.root");
+  assert.equal(MOTION.carouselTrack, CAROUSEL.track, "MOTION.carouselTrack must mirror CAROUSEL.track");
+  assert.equal(MOTION.carouselSlide, CAROUSEL.slide, "MOTION.carouselSlide must mirror CAROUSEL.slide");
+  assert.equal(MOTION.carouselNext, CAROUSEL.next, "MOTION.carouselNext must mirror CAROUSEL.next");
+  assert.equal(MOTION.carouselCurrentClass, CAROUSEL.currentClass, "MOTION.carouselCurrentClass must mirror CAROUSEL.currentClass");
+  assert.ok(PAGES.includes(MOTION.page), "the default-motion page must be one the gate renders");
+  assert.ok(SCHEMES.includes(MOTION.scheme), `MOTION names scheme "${MOTION.scheme}" but SCHEMES does not`);
+  assert.ok(["reduce", "no-preference"].includes(MOTION.reducedMotion), `${JSON.stringify(MOTION.reducedMotion)} is not a token Playwright's reducedMotion option takes`);
+  // The render must happen where the projects track actually scrolls, or the
+  // smooth-scroll reach has nothing to reach.
+  assert.ok(CAROUSEL.viewportNames.includes(MOTION.viewportName), `the default-motion viewport (${MOTION.viewportName}) must be one where the projects track scrolls`);
+  assert.ok(VIEWPORTS.some((viewport) => viewport.name === MOTION.viewportName), `MOTION names viewport "${MOTION.viewportName}" but VIEWPORTS does not`);
+});
+
+test("live tree: the default-motion timings track the page scripts' intervals and bound every wait", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const heroInterval = Number(/AUTO_ROTATE_MS\s*=\s*(\d+)/.exec(index)?.[1]);
+  const projectsInterval = Number(/AUTO_ADVANCE_MS\s*=\s*(\d+)/.exec(index)?.[1]);
+  assert.ok(heroInterval > 0, "index.html no longer pins AUTO_ROTATE_MS — the hero interval the default-motion step waits for");
+  assert.ok(projectsInterval > 0, "index.html no longer pins AUTO_ADVANCE_MS — the projects interval the default-motion step waits past");
+  assert.equal(MOTION.heroIntervalMs, heroInterval, "MOTION.heroIntervalMs must track the hero script's AUTO_ROTATE_MS");
+  const slowest = Math.max(heroInterval, projectsInterval);
+  assert.ok(MOTION.advanceTimeoutMs >= slowest * 1.5, `advanceTimeoutMs (${MOTION.advanceTimeoutMs}ms) must bound a full interval of the slower carousel (${slowest}ms) plus slack, or a dead timer looks merely slow`);
+  assert.ok(MOTION.pauseProofMs > slowest && MOTION.pauseProofMs < slowest * 1.5, `pauseProofMs (${MOTION.pauseProofMs}ms) must span one interval of the slower carousel (${slowest}ms) without stalling the run`);
+  assert.ok(MOTION.doubleFireGuardMs < heroInterval && MOTION.doubleFireGuardMs >= heroInterval / 2, `doubleFireGuardMs (${MOTION.doubleFireGuardMs}ms) must be short of one hero interval (${heroInterval}ms) so the next legitimate tick can never land inside it, and long enough to see a double-firing timer`);
+  // The script's own post-scroll sync timeout under no-preference is 450ms;
+  // the settle must be at least that, or the next click races the smooth scroll.
+  assert.ok(MOTION.smoothSettleMs >= 450, `smoothSettleMs (${MOTION.smoothSettleMs}ms) must be at least the script's own smooth-scroll sync timeout (450ms)`);
+});
+
+test("live tree: the engines that assess the projects carousel under default motion are engines the gate renders", () => {
+  const names = ENGINES.map((engine) => engine.name);
+  assert.ok(MOTION.projectsEngines.length > 0, "an empty projectsEngines list would silently drop the projects-carousel assertions from every engine");
+  for (const name of MOTION.projectsEngines) {
+    assert.ok(names.includes(name), `projectsEngines names "${name}" but ENGINES does not render it`);
+  }
+  assert.ok(MOTION.projectsEngines.includes("chromium"), "chromium must assess the projects carousel under default motion — it is the engine both seeded regressions shipped on, and its headless build performs the smooth scrollTo");
+  assert.equal(new Set(MOTION.projectsEngines).size, MOTION.projectsEngines.length, "engine names must be unique");
 });
 
 test("live tree: the prefixes the runtime-error collector ignores are exactly the project sites check-links.sh probes live", () => {
