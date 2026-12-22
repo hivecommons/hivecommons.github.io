@@ -185,6 +185,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   starts hiding content instead of dead controls) merged green while every
   check stayed green. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium webkit firefox` first.
+  The gate also drives every rendered page with real keys (#506) — every scripted flow
+  above clicks, and the pages' keyboard affordances were exercised only by stub-DOM
+  harnesses dispatching fake `keydown` events, so no check anywhere pressed a real key in
+  a real browser: a per-page Tab walk asserts each keyboard-focused control computes a
+  visible focus indication (the `:focus-visible` rules' outline, the dots' and ACMM
+  cards' box-shadow, or the UA's default ring on `404.html`) — a stray `outline: none`
+  in `style.css` fails instead of shipping; the Share-your-story dialog is walked
+  through with real Tab presses (focus must stay inside the dialog, wrap at both ends —
+  its trap filters focusables by real `offsetParent` geometry a stub DOM cannot feed
+  in — and Escape must close it and restore focus to the opener); and the ACMM tablist
+  must be reachable by Tab and operable with ArrowRight and Enter, no pointer involved.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
@@ -220,7 +231,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   render's selectors still exist in the markup and mirror the matrix configs',
   that its class-marker scope is exactly the rendered pages shipping the
   `no-js` class and the toggle, and that `style.css` keeps the `.no-js` rules
-  and the `.js` scope the fallback layout composes from. Zero dependencies.
+  and the `.js` scope the fallback layout composes from.
+  It also drives the keyboard steps'
+  decision logic (#506) — a walk that reaches no focusable control, a
+  keyboard-focused control with no outline and no box-shadow, a dialog whose
+  focus trap leaks or does not wrap, an Escape that does not close or restore
+  focus, and a tablist Tab cannot reach or ArrowRight/Enter cannot operate are
+  each reported — checks that each keyboard step runs before its pointer twin
+  (the pointer dialog flow leaves the dialog open; the pointer tablist flow's
+  click lands focus on the tab it activated), and that the trap's focusable
+  selector and the ACMM script's roving tabindex and arrow-key wiring still
+  exist in the markup, so the gate's copies cannot drift. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"
