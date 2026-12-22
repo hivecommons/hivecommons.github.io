@@ -504,7 +504,12 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   committed pages embed (the homepage's featured talks), because the embed endpoint itself
   answers HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
   for an available video and 400 for a nonexistent id, sees playability — with the video
-  ids derived from the checkout so the list cannot rot (#510); and
+  ids derived from the checkout so the list cannot rot (#510); the probe also times
+  every request (`%{time_total}` in the curl write-out, the duration in each per-URL
+  log line), fails any page or rendering asset that answers 200 slower than a bounded
+  10-second slow-origin threshold, and reports a 200 that arrived only after a retry
+  with a warning annotation, with each curl's per-attempt errors captured from its
+  stderr (#518); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
@@ -833,8 +838,15 @@ video that was deleted or made private, so a removed talk would otherwise keep e
 scheduled check green while visitors see YouTube's "Video unavailable" frame in the
 section that carries the org's external proof points (issue #510; oEmbed answers 200 for
 an available video and 400 for a nonexistent one).
-Connection/TLS errors and timeouts also fail the job. Requests
-have bounded retries for transient failures. PR and push-to-`main` runs only check
+Connection/TLS errors and timeouts also fail the job. Every request is timed
+(issue #518): any page or rendering asset that answers 200 slower than a
+10-second slow-origin threshold fails the job, so a degraded origin that is slow
+but alive shows red in the run history instead of waiting to cross the 30-second
+timeout and become an outage. Requests
+have bounded retries for transient failures, and a 200 that only arrived after a
+retry is reported with a warning annotation rather than passing as a clean
+first-try success, so retry-masked intermittent faults leave a trace. PR and
+push-to-`main` runs only check
 the checkout; they do not probe the production site.
 
 Those 200-and-body checks cannot tell a healthy deploy from a stalled one: when a
