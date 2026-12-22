@@ -753,7 +753,7 @@ test("links.yml availability-alert holds the outage-alert contract", () => {
 });
 
 test("links.yml weekly-alert holds the outage-alert contract", () => {
-  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "gem-drift", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
 test("links.yml availability-recovered holds the alert-recovery contract", () => {
@@ -761,7 +761,7 @@ test("links.yml availability-recovered holds the alert-recovery contract", () =>
 });
 
 test("links.yml weekly-recovered holds the alert-recovery contract", () => {
-  assert.deepEqual(recoveryJobProblems(linksYaml, { job: "weekly-recovered", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+  assert.deepEqual(recoveryJobProblems(linksYaml, { job: "weekly-recovered", needs: ["build", "gem-drift", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
 test("fossa.yml policy-test fallback holds its contract", () => {

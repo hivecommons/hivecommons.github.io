@@ -24,6 +24,10 @@
 //      call a reusable workflow via `uses:` cannot, and are exempt).
 //   5. A workflow directory with no `uses:` lines at all is reported, so the
 //      parser can never pass vacuously.
+//   6. Every `gem install` line (bash inside a `run:` block, or the command
+//      of a single-line `run:`) carries an exact `--version <literal>` pin —
+//      a missing flag, a range or a constraint still resolves to whatever
+//      rubygems.org serves at run time (#520).
 // Usage: node --test scripts/workflow-hardening.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -61,6 +65,29 @@ export function usesLines(yaml) {
     out.push({ line: i + 1, ref, comment });
   });
   return out;
+}
+
+// Every line that starts a `gem install` command — a bash line inside a
+// `run: |` block, or the whole command of a single-line `run:` — as
+// { line, gem, text }, matched line by line like usesLines so a problem can
+// carry the line number. Only the install line itself is read: a pin on a
+// continuation line would not survive the smallest refactor, and other `gem`
+// subcommands (`gem uninstall`, `gem env`) install nothing.
+export function gemInstallLines(yaml) {
+  const out = [];
+  yaml.split("\n").forEach((text, i) => {
+    const m = /^\s*(?:-\s+)?(?:run:\s+)?gem\s+install\s+(\S+)(.*)$/.exec(text);
+    if (m) out.push({ line: i + 1, gem: m[1], text: `${m[1]}${m[2]}`.trim() });
+  });
+  return out;
+}
+
+// The version spec an install line's `--version` carries (quotes stripped),
+// or null when the flag is absent. Whether the spec is an exact literal is
+// the caller's rule: "~> 3.0" and ">= 1.0" are specs, not pins.
+export function versionSpec(text) {
+  const m = /(?:^|\s)--version(?:=|\s+)("[^"]*"|'[^']*'|[^\s]+)/.exec(text);
+  return m ? m[1].replace(/^["']|["']$/g, "") : null;
 }
 
 // The `jobs:` block split into { name, line, body } entries, each body the
@@ -150,6 +177,17 @@ export function hardeningProblems(workflows) {
       if (!u.comment) problems.push(`${at} uses ${u.ref} without a trailing \`# <version>\` comment naming what the SHA resolves to`);
     }
 
+    // 6. pinned gem installs
+    for (const g of gemInstallLines(yaml)) {
+      const at = `${where}:${g.line}`;
+      const spec = versionSpec(g.text);
+      if (spec === null) {
+        problems.push(`${at} installs ${g.gem} without --version — the gem resolves to whatever rubygems.org serves at run time`);
+      } else if (!/^\d+(\.\d+)*$/.test(spec)) {
+        problems.push(`${at} installs ${g.gem} with --version ${spec}, not an exact version literal — a range or constraint still floats with rubygems.org`);
+      }
+    }
+
     // 2. permissions
     const perms = topLevelPermissions(yaml);
     if (!perms) {
@@ -217,7 +255,7 @@ jobs:
         uses: ossf/scorecard-action@${SHA_B} # v2.4.4
       - uses: ./.github/actions/local
       - uses: docker://alpine@${DIGEST}
-      - run: echo ok
+      - run: gem install github-pages --version 233 --no-document
   reuse:
     uses: hivecommons/infra/.github/workflows/reusable.yml@${SHA_A} # infra main as of 2026-09-29
 `;
@@ -264,7 +302,7 @@ test("fixture: jobSteps stops at the next job-level key instead of reading it as
   // children are deeper than `steps:` but are not steps. Without the break a
   // `- ` list item under it would be counted as a step, and a
   // `persist-credentials` under it could be credited to a checkout step.
-  const yaml = GOOD.replace("      - run: echo ok\n", "      - run: echo ok\n    env:\n      LIST:\n        - item\n      persist-credentials: false\n");
+  const yaml = GOOD.replace("      - run: gem install github-pages --version 233 --no-document\n", "      - run: gem install github-pages --version 233 --no-document\n    env:\n      LIST:\n        - item\n      persist-credentials: false\n");
   const [build] = workflowJobs(yaml);
   const steps = jobSteps(build);
   assert.equal(steps.length, 5, steps.map((s) => s.body[0]).join("\n"));
@@ -324,6 +362,29 @@ test("fixture: local ./ actions are exempt; docker:// images need a sha256 diges
   assert.deepEqual(tag, [".github/workflows/w.yml:20 uses docker://alpine:3.20 — docker images must be pinned by @sha256:<64-hex> digest, not tag"]);
 });
 
+test("fixture: a gem install without --version, or with a non-literal spec, is reported", () => {
+  const PIN = "gem install github-pages --version 233 --no-document";
+  const unpinned = hardeningProblems({ "w.yml": GOOD.replace(PIN, "gem install github-pages --no-document") });
+  assert.deepEqual(unpinned, [".github/workflows/w.yml:21 installs github-pages without --version — the gem resolves to whatever rubygems.org serves at run time"]);
+  const constraint = hardeningProblems({ "w.yml": GOOD.replace(PIN, 'gem install github-pages --version "~> 233" --no-document') });
+  assert.deepEqual(constraint, [".github/workflows/w.yml:21 installs github-pages with --version ~> 233, not an exact version literal — a range or constraint still floats with rubygems.org"]);
+  const latest = hardeningProblems({ "w.yml": GOOD.replace(PIN, "gem install github-pages --version latest --no-document") });
+  assert.equal(latest.length, 1, latest.join("\n"));
+  assert.match(latest[0], /not an exact version literal/);
+});
+
+test("fixture: gemInstallLines matches run-block bash and single-line runs by line; other gem commands are not installs", () => {
+  const yaml = `name: x\njobs:\n  build:\n    steps:\n      - run: |\n          gem install github-pages --version 233 --no-document\n          gem uninstall github-pages\n          jekyll build\n      - run: gem install nokogiri --version 1.16.7\n`;
+  assert.deepEqual(gemInstallLines(yaml), [
+    { line: 6, gem: "github-pages", text: "github-pages --version 233 --no-document" },
+    { line: 9, gem: "nokogiri", text: "nokogiri --version 1.16.7" },
+  ]);
+  assert.equal(versionSpec("github-pages --version 233"), "233");
+  assert.equal(versionSpec('github-pages --version "233"'), "233");
+  assert.equal(versionSpec("github-pages --version=233"), "233");
+  assert.equal(versionSpec("github-pages --no-document"), null);
+});
+
 test("fixture: a workflow without top-level permissions, or granting write-all anywhere, is reported", () => {
   const missing = hardeningProblems({ "w.yml": GOOD.replace("permissions:\n  contents: read\n", "") });
   assert.deepEqual(missing, [".github/workflows/w.yml declares no top-level `permissions:` — the default GITHUB_TOKEN grant is then whatever the repository setting says"]);
@@ -356,7 +417,7 @@ test("fixture: a checkout without persist-credentials: false, or with it true, i
   assert.deepEqual(yes, [".github/workflows/w.yml:14 actions/checkout step sets `persist-credentials: true`; it must be `false`"]);
   // persist-credentials on a *different* step must not be credited to the checkout.
   const elsewhere = hardeningProblems({
-    "w.yml": GOOD.replace("        with:\n          persist-credentials: false\n", "").replace("      - run: echo ok\n", "      - run: echo ok\n        with:\n          persist-credentials: false\n"),
+    "w.yml": GOOD.replace("        with:\n          persist-credentials: false\n", "").replace("      - run: gem install github-pages --version 233 --no-document\n", "      - run: gem install github-pages --version 233 --no-document\n        with:\n          persist-credentials: false\n"),
   });
   assert.equal(elsewhere.length, 1, elsewhere.join("\n"));
   assert.match(elsewhere[0], /:14 actions\/checkout step does not set/);
@@ -401,4 +462,10 @@ test("live tree: every workflow contributes at least one uses: line (the pin rul
   for (const [file, yaml] of Object.entries(live)) {
     assert.ok(usesLines(yaml).length > 0, `${file} has no uses: line`);
   }
+});
+
+test("live tree: the build job's gem install exists and is pinned (the gem rule actually runs on it)", () => {
+  const installs = Object.entries(live).flatMap(([file, yaml]) => gemInstallLines(yaml).map((g) => `${file}:${g.line} ${g.text}`));
+  assert.ok(installs.length >= 1, `no \`gem install\` line in any workflow — the gem pin rule matches nothing (have: ${installs.join(", ") || "none"})`);
+  assert.ok(installs.some((i) => /github-pages --version \d+/.test(i)), `expected links.yml's build job to install a pinned github-pages gem (have: ${installs.join(", ")})`);
 });
