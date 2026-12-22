@@ -318,6 +318,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   is `https://github.com/…` (the page promises public GitHub evidence only); every
   `Month D, YYYY` is a real date; no handle has two cards. Each rule has a fixture
   self-test. Zero dependencies.
+- `node --test scripts/numbers-freshness.test.mjs` — staleness gate over the
+  "By the numbers" band on `stories/index.html`, the hand-copied snapshot of GitHub
+  search and hub-stats counts that nothing else dates: exactly one
+  `<h2 id="numbers-title">` heading carrying an "as of `<Month D, YYYY>`" date that is
+  a real calendar date, not in the future, and no more than 42 days old — the same
+  "gate the thing that can rot" treatment `security.txt`'s `Expires` and the deploy
+  and schedule freshness checks already give every other time-sensitive artifact, so
+  an aging snapshot reds CI instead of quietly losing credibility (the band once sat
+  eight weeks stale). Refreshing it is a runbook:
+  [`runbooks/numbers-snapshot-refresh.md`](runbooks/numbers-snapshot-refresh.md).
+  Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/story-form-contract.test.mjs` — contract gate between the
   Share-your-story dialog and the GitHub issue form it prefills in `hivecommons/hive`
   (its `contributor-story.yml` issue template), which `story-dialog.test.mjs`
