@@ -6,6 +6,9 @@
 //   2. It links the repository's starter labels (`good first issue`, `help wanted`)
 //      and the Website problem form.
 //   3. It links Discord and the community meeting, as the issue chooser does.
+//   4. It carries a "When to add a new check" section recording the bar for new
+//      gates (an observed regression or failure class, not uncovered-state
+//      enumeration), so the suite's completion criterion cannot silently vanish.
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/contributing.test.mjs
 import { test } from "node:test";
@@ -25,13 +28,14 @@ export const REQUIRED = [
   ["the Website problem form", `${REPO}/issues/new?template=site_problem.yml`],
   ["Discord", "https://hivecommons.dev/discord"],
   ["the community meeting", "https://docs.hivecommons.dev/docs/community/meetings"],
+  ["the new-gate bar (its \"When to add a new check\" section)", "## When to add a new check"],
 ];
 
 export function contributingProblems(text) {
   return REQUIRED.filter(([, needle]) => !text.includes(needle)).map(([what, needle]) => `does not name ${what} (${needle})`);
 }
 
-test("CONTRIBUTING.md names main and links starter issues, the issue form and community channels", () => {
+test("CONTRIBUTING.md names main, links starter issues, the issue form and community channels, and carries the new-gate bar", () => {
   assert.deepEqual(contributingProblems(readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
 });
 

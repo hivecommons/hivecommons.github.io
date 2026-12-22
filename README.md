@@ -51,6 +51,13 @@ last successful build with every check green (#428). It is CI-only validation:
 contributors still need no local build step, and the static gates remain the fast
 local model of what Pages publishes.
 
+The suite has a completion criterion: it is complete unless a regression or a
+failure class has actually been observed, and a new gate must cite the observed
+failure that motivates it — the bar is recorded under
+[When to add a new check](CONTRIBUTING.md#when-to-add-a-new-check) in the
+contributing guide, and `scripts/contributing.test.mjs` keeps the section in
+`CONTRIBUTING.md`.
+
 - `scripts/check-links.sh [--external-warn]` — resolves every internal link/anchor and
   probes external URLs (CI runs it with `--external-warn` on PRs and pushes; the weekly
   scheduled run and manual dispatch hard-fail on broken external links). Besides every
@@ -686,9 +693,12 @@ local model of what Pages publishes.
   broken form. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/contributing.test.mjs` — static gate over `CONTRIBUTING.md`, which
   GitHub links from the new-issue and new-PR pages (without it GitHub shows the org-wide
-  guide, whose `v4`/`v5` branch rules are hive's): it must name `main` as the PR target and
+  guide, whose `v4`/`v5` branch rules are hive's): it must name `main` as the PR target,
   link the `good first issue` and `help wanted` labels, the Website problem form, Discord and
-  the community meeting. Each rule has a fixture self-test. Zero dependencies.
+  the community meeting, and carry a "When to add a new check" section recording the
+  completion criterion for the checks suite — a new gate needs an observed regression or
+  failure class, not uncovered-state enumeration. Each rule has a fixture self-test.
+  Zero dependencies.
 - `node --test scripts/artifact-registry.test.mjs` — registry check: every tracked file
   must be covered by a page/asset/script class gate or named literally in a
   `scripts/*.test.mjs` or `scripts/check-*.sh`; unregistered files fail the run. Add a file

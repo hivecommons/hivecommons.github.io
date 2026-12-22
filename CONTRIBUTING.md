@@ -53,6 +53,24 @@ repository's own rules:
 
 Sign off every commit (`git commit -s`) for the Developer Certificate of Origin check.
 
+## When to add a new check
+
+The checks suite is complete unless a regression or a failure class has actually
+been observed on this site. That is the bar for a new gate: it must be motivated
+by an observed failure — the pattern behind the suite's strongest gates (#364, a
+hero title clipped on 320px viewports; #408, carousel slides unreachable on
+desktop and tablet; #428, the Pages build silently diverging from the committed
+tree; #475, built bytes differing from the committed bytes) — not by the
+observation that some state is not yet covered by a gate. Uncovered-state
+enumeration always finds more; every gate it spawns is permanent maintenance
+surface (pinned toolchains, ratcheted baselines, CI minutes) on a three-page
+site.
+
+So bring the failure first — an issue, a screenshot, a broken deployment — and
+the gate that prevents it. Without an observed failure, the work this repository
+needs is content accuracy: the pages, their links and their listings, found
+through [Finding something to work on](#finding-something-to-work-on).
+
 ## Finding something to work on
 
 - [`good first issue`](https://github.com/hivecommons/hivecommons.github.io/labels/good%20first%20issue)
