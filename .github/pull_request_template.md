@@ -19,7 +19,7 @@ Closes #<!-- issue number, if this PR resolves one -->
 - [ ] `scripts/check-redirects.test.sh`
 - [ ] `scripts/check-redirects.sh`
 - [ ] `scripts/check-build-output.test.sh`
-- [ ] `scripts/check-build-output.sh _site` (needs a local `jekyll build`; CI's `build` job runs it — note if skipped)
+- [ ] `scripts/check-build-output.sh _site && scripts/check-build-output.sh --compare _site` (needs a local `jekyll build`; CI's `build` job runs both — note if skipped)
 
 ## Checklist
 
