@@ -41,7 +41,24 @@
 //      background-color equals the palette's --bg token for that scheme on
 //      the pages that link style.css (#470), so a Playwright default change
 //      cannot silently collapse the matrix back to one scheme and leave the
-//      dark palette — the site's default design — unrendered again.
+//      dark palette — the site's default design — unrendered again;
+//   8. the default-motion state renders and behaves (#491) — every context
+//      the matrix above opens pins reducedMotion: "reduce" for determinism
+//      (instant scrolling, auto-advance off), so the state most visitors
+//      actually get, prefers-reduced-motion: no-preference, was never
+//      rendered by any executed check: its coverage was entirely stub-DOM
+//      (fake timers, geometry the test itself feeds in) and CSS-text gates,
+//      and the shipped regressions #210, #271, #273 and #280 all lived
+//      exactly there, found on the live site rather than by a gate. One
+//      extra context per engine (MOTION) renders index.html under
+//      "no-preference" and asserts, with real timers, that the hero
+//      auto-advances exactly one slide in a bounded window and holds while
+//      the pointer is inside, resuming after it leaves; on the engines whose
+//      headless builds perform the script's smooth scrollTo (MOTION's
+//      projectsEngines — headless Firefox ignores programmatic smooth
+//      scrolls, so its projects track never moves at all), it also asserts
+//      the projects carousel pauses on its controls and still reaches its
+//      last slide through the smooth-scroll path.
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -252,6 +269,70 @@ export const HERO = {
   viewportNames: ["mobile", "desktop"],
   root: "[data-hero-carousel]",
   slide: "[data-hero-slide]",
+};
+
+// The default-motion render (#491): one extra context per engine, scoped to
+// keep the run bounded. `reducedMotion` is the token Playwright's
+// `browser.newContext` option takes; every context the matrix above opens
+// pins "reduce" so scrolling is instant and auto-advance is off, which means
+// the no-preference state — what every visitor without an OS reduced-motion
+// preference gets, and where the hero auto-rotates, the projects track
+// scrolls smoothly and both carousels pause on hover — was never rendered by
+// any executed check before this dimension. The page is the one that carries
+// both carousels; the viewport is one where the projects track scrolls; the
+// scheme is the site's default palette (motion behavior does not depend on
+// it); every engine renders, because timers, smooth scrolling and
+// event-firing are exactly the class of behavior that differs per engine.
+// The selector fields mirror HERO and CAROUSEL so the step queries what the
+// reduce-motion matrix already pins (the live-tree tests hold them equal),
+// plus the projects controls — hovering them is the #271 shape: the pause
+// listener once missed them because they sat outside [data-carousel]. The
+// timing fields keep the step deterministic:
+//   - `heroIntervalMs` mirrors the hero script's AUTO_ROTATE_MS (the
+//     live-tree tests pin the two together);
+//   - `advanceTimeoutMs` bounds every wait for an auto-advance, so a stalled
+//     timer fails the gate instead of hanging it — and is at least 1.5x the
+//     slower carousel's interval, so a dead timer is proven dead, not merely
+//     slow;
+//   - `doubleFireGuardMs` is the window after the first advance during which
+//     a second one means the timer double-fires; it is short of one interval
+//     so the next legitimate tick can never land inside it;
+//   - `pauseProofMs` is how long the pointer stays inside the carousels —
+//     longer than one interval of either carousel, so a pause that does not
+//     hold is seen, and short of 1.5x so the run stays bounded;
+//   - `smoothSettleMs` is the per-click settle for the projects track, at
+//     least the script's own post-scroll sync timeout under no-preference
+//     (450ms), so the smooth scroll is allowed to finish before the next
+//     click.
+// `projectsEngines` names the engines whose headless builds perform the
+// script's smooth scrollTo, so the projects-carousel assertions (pause on
+// the controls, reach through the smooth-scroll path) are measurable there:
+// headless Firefox ignores programmatic smooth scrolls entirely — verified
+// with this tree's pinned Playwright build: the track's scrollLeft never
+// moves and the script's scroll-sync then reverts the current slide, so a
+// reach or pause measurement would report the harness, not the page. WebKit
+// is left out until a CI run shows its headless build animates the smooth
+// scroll; adding it is then a one-name change. The hero assertions need no
+// scrolling (its slides toggle `hidden`), so they run on every engine.
+export const MOTION = {
+  page: "index.html",
+  viewportName: "desktop",
+  scheme: "dark",
+  reducedMotion: "no-preference",
+  heroRoot: HERO.root,
+  heroSlide: HERO.slide,
+  carouselRoot: CAROUSEL.root,
+  carouselTrack: CAROUSEL.track,
+  carouselSlide: CAROUSEL.slide,
+  carouselNext: CAROUSEL.next,
+  carouselCurrentClass: CAROUSEL.currentClass,
+  carouselControls: "[data-carousel-controls]",
+  heroIntervalMs: 7000,
+  advanceTimeoutMs: 12000,
+  doubleFireGuardMs: 5250,
+  pauseProofMs: 8400,
+  smoothSettleMs: 600,
+  projectsEngines: ["chromium"],
 };
 
 // One problem per overflowing page/viewport combination, none when the document
@@ -533,12 +614,77 @@ export function heroProblems(page, viewport, hero) {
   return [];
 }
 
+// One problem per way the default-motion render can fail (#491). `flow` is
+// what the browser reports from the no-preference context:
+//   { missing, emulated, heroAdvances, heroHeldOnHover, projectsHeldOnHover,
+//     heroResumedAfterHover, projectsResumedAfterHover, reach,
+//     projectsAssessed }
+// where `emulated` proves the motion preference took effect (the #470 scheme
+// shape one dimension over: a Playwright default change snapping every
+// context back to "reduce" would silently unrender this state again),
+// `heroAdvances` counts the slides the hero moved within the bounded window,
+// the held/resumed flags pin the pause contract the shipped regressions
+// #210 (rotation resumed while the pointer was still inside) and #271
+// (hovering the controls did not pause, because they sat outside the pause
+// listener's scope) broke, and `reach` is the projects carousel report
+// carouselProblems reads — the #408 shape, here composed with the real
+// `behavior: "smooth"` scrollTo the script performs only under no-preference.
+// `projectsAssessed` is false on engines whose headless builds cannot perform
+// that smooth scroll (MOTION.projectsEngines), where the projects flags and
+// reach are not measured and so not asserted. A hero that never advances has
+// nothing to pause, so its pause flags are asserted only when it advanced
+// exactly one slide: the dead-timer problem already names the break, and
+// piling the unmeasurable pauses on it would bury it.
+export function motionProblems(page, viewport, flow, motion = MOTION) {
+  const where = `${page} at a ${viewport.width}px viewport in the ${motion.scheme} color scheme under default motion`;
+  const problems = [];
+  if (flow.missing?.length) {
+    return [`${where}: the markup no longer carries ${flow.missing.join(", ")} — the default-motion step cannot run`];
+  }
+  if (!flow.emulated) {
+    problems.push(`${where}: matchMedia("(prefers-reduced-motion: reduce)") still matches — the motion emulation is not in effect (the #470 shape, one dimension over)`);
+  }
+  if (flow.heroAdvances !== 1) {
+    if (flow.heroAdvances === 0) {
+      problems.push(`${where}: the hero carousel did not auto-advance within ${motion.advanceTimeoutMs}ms — auto-advance never fires under default motion (the #491 shape)`);
+    } else if (flow.heroAdvances > 1) {
+      problems.push(`${where}: the hero carousel advanced ${flow.heroAdvances} slides within one interval — auto-advance double-fires under default motion`);
+    } else {
+      problems.push(`${where}: the default-motion step cannot read the hero's current slide (${flow.heroAdvances}), so auto-advance cannot be measured`);
+    }
+  }
+  if (flow.heroAdvances === 1) {
+    if (!flow.heroHeldOnHover) {
+      problems.push(`${where}: the hero carousel advanced while the pointer was inside it — auto-advance does not pause on hover (the #271 shape)`);
+    }
+    if (!flow.heroResumedAfterHover) {
+      problems.push(`${where}: the hero carousel did not resume auto-advance within ${motion.advanceTimeoutMs}ms of the pointer leaving — rotation stays paused after hover (the #210 shape)`);
+    }
+  }
+  if (flow.projectsAssessed !== false) {
+    if (!flow.projectsHeldOnHover) {
+      problems.push(`${where}: the projects carousel advanced while the pointer was inside its controls — auto-advance does not pause on hover (the #271 shape)`);
+    }
+    if (!flow.projectsResumedAfterHover) {
+      problems.push(`${where}: the projects carousel did not resume auto-advance within ${motion.advanceTimeoutMs}ms of the pointer leaving — rotation stays paused after hover (the #210 shape)`);
+    }
+    if (flow.reach) {
+      problems.push(...carouselProblems(page, viewport, flow.reach));
+    }
+  }
+  return problems;
+}
+
 // Renders every page at every viewport in every engine and color scheme
 // through `driver` and returns the list of layout problems (empty when the
 // layout is clean). `driver.openPage(page, viewport, engine, scheme)` resolves
 // to a handle with `schemeMarker()`, `overflowMetrics()`,
 // `carouselReach(carousel)`, `dialogFlow(storyDialog)`, `acmmTablist(acmm)`,
-// `heroVisibility(hero)`, `runtimeErrors()` and `close()`.
+// `heroVisibility(hero)`, `runtimeErrors()` and `close()`. After each engine's
+// matrix, `driver.openMotionPage(page, viewport, engine, motion)` resolves to
+// a handle with `motionFlow(motion)`, `runtimeErrors()` and `close()` for the
+// default-motion render (#491) — skipped when the motion config's page,
+// viewport or scheme is configured away, or when `motion` is null.
 // scripts/ viewport-layout.test.mjs drives a fake one; the CLI block below
 // drives a real browser for each engine in ENGINES through the same interface.
 // Every problem is prefixed with the engine that reported it, so a failing run
@@ -546,15 +692,15 @@ export function heroProblems(page, viewport, hero) {
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
+    const forEngine = (found) => found.map((problem) => `[${engine.name}] ${problem}`);
     for (const page of pages) {
       for (const viewport of viewports) {
         for (const scheme of schemes) {
           const handle = await driver.openPage(page, viewport, engine, scheme);
-          const forEngine = (found) => found.map((problem) => `[${engine.name}] ${problem}`);
           try {
             // Read first: a broken scheme emulation invalidates every other
             // measurement the combination reports, so it is named before them.
@@ -582,6 +728,25 @@ export async function runGate(
             await handle.close();
           }
         }
+      }
+    }
+    // The default-motion render (#491), after that engine's matrix: one extra
+    // context per engine, on the page, viewport and scheme MOTION names —
+    // skipped when any of them is configured away, so the narrowed-matrix
+    // tests below never open it by accident. The projects-carousel assertions
+    // run only on the engines MOTION.projectsEngines names: headless Firefox
+    // ignores programmatic smooth scrolls, so its projects track never moves
+    // and measuring reach or pause there would report the harness, not the
+    // page — the hero assertions need no scrolling and run everywhere.
+    if (motion && pages.includes(motion.page) && schemes.includes(motion.scheme) && viewports.some((one) => one.name === motion.viewportName)) {
+      const viewport = viewports.find((one) => one.name === motion.viewportName);
+      const engineMotion = { ...motion, projectsAssessed: motion.projectsEngines.includes(engine.name) };
+      const handle = await driver.openMotionPage(motion.page, viewport, engine, engineMotion);
+      try {
+        problems.push(...forEngine(motionProblems(motion.page, viewport, await handle.motionFlow(engineMotion), engineMotion)));
+        problems.push(...forEngine(runtimeErrorProblems(motion.page, viewport, await handle.runtimeErrors())));
+      } finally {
+        await handle.close();
       }
     }
   }
@@ -637,32 +802,39 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // token yields null and the marker step reports it, so a stylesheet edit
     // cannot leave the scheme assertion silently comparing nothing.
     const palettes = paletteBackgrounds(readFileSync(join(ROOT, "style.css"), "utf8"), SCHEME_MARKER.token);
+    // One context + tab per render, shared by the matrix pages and the
+    // default-motion render (#491): the runtime-error collectors are attached
+    // before navigation (#449) and fonts are waited for after it (they change
+    // text width), so every handle measures the same settled page.
+    const openTab = async (page, viewport, engine, scheme, reducedMotion) => {
+      const browser = browsers.get(engine.name);
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: PAGE_HEIGHT },
+        reducedMotion,
+        // The emulated color scheme (#470): Playwright defaults this option
+        // to 'light', and the site's dark palette is what dark-mode OS
+        // visitors see, so every combination renders once per scheme.
+        colorScheme: scheme,
+      });
+      // The layout does not depend on third-party content (off-site avatars
+      // carry width/height attributes); aborting those requests keeps the run
+      // hermetic and the load event fast.
+      await context.route("**/*", (route) =>
+        route.request().url().startsWith(origin) ? route.continue() : route.abort(),
+      );
+      const tab = await context.newPage();
+      const runtimeErrors = attachRuntimeErrorCollectors(tab, origin, PROJECT_SITE_PREFIXES, engine.ignoredConsole);
+      await tab.goto(`${origin}/${page}`, { waitUntil: "load" });
+      await tab.evaluate(() => document.fonts.ready.then(() => true)); // fonts change text width
+      return { context, tab, runtimeErrors };
+    };
     const driver = {
       async openPage(page, viewport, engine, scheme) {
-        const browser = browsers.get(engine.name);
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: PAGE_HEIGHT },
-          // Reduced motion makes the carousel scroll instantly (behavior
-          // "auto") and turns its auto-advance off, so the run is deterministic.
-          reducedMotion: "reduce",
-          // The emulated color scheme (#470): Playwright defaults this option
-          // to 'light', and the site's dark palette is what dark-mode OS
-          // visitors see, so every combination renders once per scheme.
-          colorScheme: scheme,
-        });
-        // The layout does not depend on third-party content (off-site avatars
-        // carry width/height attributes); aborting those requests keeps the run
-        // hermetic and the load event fast.
-        await context.route("**/*", (route) =>
-          route.request().url().startsWith(origin) ? route.continue() : route.abort(),
-        );
-        const tab = await context.newPage();
-        // Attached before navigation (#449): a page script that throws at
-        // parse time, or a subresource the local server answers 404, must
-        // fail the run even though no measured metric or scripted flow moves.
-        const runtimeErrors = attachRuntimeErrorCollectors(tab, origin, PROJECT_SITE_PREFIXES, engine.ignoredConsole);
-        await tab.goto(`${origin}/${page}`, { waitUntil: "load" });
-        await tab.evaluate(() => document.fonts.ready.then(() => true)); // fonts change text width
+        // The matrix contexts pin reducedMotion: "reduce" — the carousel
+        // scrolls instantly (behavior "auto") and auto-advance is off, so the
+        // layout matrix stays deterministic. The default-motion render
+        // (#491) is the one context that opts out, through openMotionPage.
+        const { context, tab, runtimeErrors } = await openTab(page, viewport, engine, scheme, "reduce");
         return {
           async runtimeErrors() {
             return runtimeErrors();
@@ -838,6 +1010,135 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           },
         };
       },
+      // The default-motion render (#491): the one context that renders
+      // prefers-reduced-motion: no-preference, where the hero auto-rotates,
+      // the projects track scrolls smoothly and both carousels pause on
+      // hover. Every wait is bounded by MOTION's timing fields, so a stalled
+      // timer fails the gate instead of hanging it.
+      async openMotionPage(page, viewport, engine, motion) {
+        const { context, tab, runtimeErrors } = await openTab(page, viewport, engine, motion.scheme, motion.reducedMotion);
+        return {
+          async runtimeErrors() {
+            return runtimeErrors();
+          },
+          async motionFlow(cfg) {
+            const flow = await tab.evaluate(async (cfg) => {
+              const flow = { missing: [], emulated: false, heroAdvances: -1, heroHeldOnHover: false, projectsHeldOnHover: false, heroResumedAfterHover: false, projectsResumedAfterHover: false, reach: null, projectsAssessed: cfg.projectsAssessed !== false };
+              flow.missing = [cfg.heroRoot, cfg.heroSlide, cfg.carouselRoot, cfg.carouselTrack, cfg.carouselSlide, cfg.carouselNext, cfg.carouselControls].filter((selector) => !document.querySelector(selector));
+              if (flow.missing.length) return flow;
+              // The marker that proves the motion emulation took effect: under
+              // a no-preference context the reduce query must not match — a
+              // context that silently snapped back to "reduce" reports true
+              // and fails the gate, the same guard the scheme marker (#470)
+              // plays for the palettes.
+              flow.emulated = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+              const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+              const heroSlides = Array.from(document.querySelector(cfg.heroRoot).querySelectorAll(cfg.heroSlide));
+              const heroIndex = () => heroSlides.findIndex((slide) => !slide.hidden);
+              const projectsSlides = Array.from(document.querySelector(cfg.carouselRoot).querySelectorAll(cfg.carouselSlide));
+              const projectsIndex = () => projectsSlides.findIndex((slide) => slide.classList.contains(cfg.carouselCurrentClass));
+              const assessProjects = cfg.projectsAssessed !== false;
+              // 1. The hero must auto-advance exactly one slide: wait, bounded,
+              //    for the first advance, then guard a window short of one
+              //    interval during which a second advance means the timer
+              //    double-fires. A stalled timer fails the bounded wait.
+              const start = heroIndex();
+              if (start !== -1) {
+                let advanced = false;
+                let deadline = performance.now() + cfg.advanceTimeoutMs;
+                while (performance.now() < deadline) {
+                  if (heroIndex() !== start) {
+                    advanced = true;
+                    break;
+                  }
+                  await wait(100);
+                }
+                if (!advanced) {
+                  flow.heroAdvances = 0;
+                } else {
+                  const afterFirst = heroIndex();
+                  const guardUntil = performance.now() + cfg.doubleFireGuardMs;
+                  while (performance.now() < guardUntil && heroIndex() === afterFirst) await wait(100);
+                  flow.heroAdvances = heroIndex() === afterFirst ? 1 : 2;
+                }
+              }
+              // 2. Auto-advance must hold while the pointer is inside: hover
+              //    the hero root and, where its smooth scroll can be measured,
+              //    the projects controls too (the #271 shape — the controls
+              //    once sat outside the pause listener's scope), wait past one
+              //    interval of either carousel, and read whether either moved.
+              const heroAtHover = heroIndex();
+              const projectsAtHover = projectsIndex();
+              document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseenter"));
+              if (assessProjects) document.querySelector(cfg.carouselControls).dispatchEvent(new MouseEvent("mouseenter"));
+              await wait(cfg.pauseProofMs);
+              flow.heroHeldOnHover = heroIndex() === heroAtHover;
+              if (assessProjects) flow.projectsHeldOnHover = projectsIndex() === projectsAtHover;
+              document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseleave"));
+              if (assessProjects) document.querySelector(cfg.carouselControls).dispatchEvent(new MouseEvent("mouseleave"));
+              // 3. ... and resume once the pointer leaves: the carousels
+              //    restart their intervals, so each must advance again within
+              //    the bounded wait.
+              let deadline = performance.now() + cfg.advanceTimeoutMs;
+              while (performance.now() < deadline && (heroIndex() === heroAtHover || (assessProjects && projectsIndex() === projectsAtHover))) await wait(100);
+              flow.heroResumedAfterHover = heroIndex() !== heroAtHover;
+              if (assessProjects) flow.projectsResumedAfterHover = projectsIndex() !== projectsAtHover;
+              // 4. The projects carousel must still reach its last slide
+              //    through the script's smooth-scroll path — the #408
+              //    assertion, here composed with the real behavior: "smooth"
+              //    scrollTo the script performs only under no-preference. The
+              //    pointer holds the carousel still (a resumed auto-advance
+              //    would race the clicks), and Next is clicked until the last
+              //    slide is current — bounded, because the earlier steps have
+              //    left `current` wherever auto-advance paused it, not at the
+              //    first slide the reduce-motion matrix starts from. The track
+              //    is given time to stop moving before the final read.
+              if (assessProjects) {
+                const track = document.querySelector(cfg.carouselTrack);
+                const maxScrollLeft = track.scrollWidth - track.clientWidth;
+                const reach = { scrollable: maxScrollLeft > 1, slideCount: projectsSlides.length, current: -1, scrollLeft: track.scrollLeft, maxScrollLeft };
+                if (reach.scrollable) {
+                  const settled = async () => {
+                    let still = 0;
+                    let lastLeft = track.scrollLeft;
+                    const until = performance.now() + 3000;
+                    while (performance.now() < until && still < 3) {
+                      await wait(100);
+                      if (track.scrollLeft === lastLeft) still += 1;
+                      else {
+                        still = 0;
+                        lastLeft = track.scrollLeft;
+                      }
+                    }
+                  };
+                  const root = document.querySelector(cfg.carouselRoot);
+                  root.dispatchEvent(new MouseEvent("mouseenter"));
+                  const next = document.querySelector(cfg.carouselNext);
+                  let clicks = 0;
+                  while (projectsIndex() !== projectsSlides.length - 1 && clicks < projectsSlides.length * 2) {
+                    next.click();
+                    clicks += 1;
+                    await wait(cfg.smoothSettleMs);
+                  }
+                  await settled();
+                  reach.current = projectsIndex();
+                  reach.scrollLeft = track.scrollLeft;
+                  root.dispatchEvent(new MouseEvent("mouseleave"));
+                }
+                flow.reach = reach;
+              }
+              return flow;
+            }, motion);
+            console.log(
+              `[${engine.name}] ${page} at ${viewport.width}px in the ${motion.scheme} color scheme under default motion: hero advanced ${flow.heroAdvances} slide(s), held on hover ${flow.heroHeldOnHover ? "yes" : "no"}, resumed after hover ${flow.heroResumedAfterHover ? "yes" : "no"}${flow.projectsAssessed ? `, projects held on hover ${flow.projectsHeldOnHover ? "yes" : "no"}, resumed ${flow.projectsResumedAfterHover ? "yes" : "no"}, reached ${flow.reach && flow.reach.scrollable ? `${flow.reach.current + 1}/${flow.reach.slideCount}` : "an unscrollable track"}` : ", projects not assessed on this engine (MOTION.projectsEngines)"}`,
+            );
+            return flow;
+          },
+          async close() {
+            await context.close();
+          },
+        };
+      },
     };
     try {
       for (const engine of ENGINES) {
@@ -849,7 +1150,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         console.error(`viewport-layout: ${problems.length} problem(s) — layout or browser runtime error`);
         process.exitCode = 1;
       } else {
-        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length * SCHEMES.length} page/viewport/engine/scheme combination(s) rendered clean`);
+        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length * SCHEMES.length} page/viewport/engine/scheme combination(s) rendered clean, plus ${ENGINES.length} default-motion render(s) (#491)`);
       }
     } catch (error) {
       console.error(`viewport-layout: ${error && error.message ? error.message : error}`);
