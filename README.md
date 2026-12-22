@@ -561,6 +561,20 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   pinned install it reads), and the CLI end to end against a local server standing in
   for GitHub's published Pages versions, including a payload that cannot be fetched.
   Zero dependencies.
+- `node --test scripts/project-drift.test.mjs` — self-test of
+  `scripts/project-drift.mjs`, the project-listing drift check behind the
+  `listing-drift` job (see [Project listing drift](#project-listing-drift)):
+  fixtures for every rule that decides a repository is already listed (project
+  name from the `#projects` carousel or `llms.txt`'s `## Projects` bullets,
+  repository link, homepage link, served site path), for the shipping filter
+  (a release, a homepage or GitHub Pages, never a fork or an archived
+  repository), for the allowlist parser and the tracking-issue bodies, and for
+  the job's `links.yml` contract (schedule-and-dispatch-only `if:`,
+  `issues: write`, the job's own token, `DRIFT_EVENT`); live checks that the
+  committed surfaces still parse and that no allowlist entry is already
+  listed. The check itself asks the GitHub API for the org's repositories, so
+  it runs only in the scheduled job, never in the local suite. Zero
+  dependencies.
 - `node --test scripts/site-origin.test.mjs` — static gate tying the site origin to `CNAME`,
   the one file GitHub Pages actually reads for the host: `CNAME` must be a single bare
   lowercase DNS host (no scheme, path, port, trailing dot, second line or CRLF); every
@@ -919,6 +933,33 @@ has the recovery steps.
 Traffic analytics and shortcut usage tracking are not configured. Adding them
 requires an operator to choose a backend/property and settle privacy and consent
 requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73)).
+
+## Project listing drift
+
+The site is the declared discovery surface for Hive Commons projects — the homepage project
+cards for people, `llms.txt` for LLM crawlers — but until #494 nothing compared either
+surface with the org's actual repositories: `scripts/llms-txt.test.mjs` and
+`scripts/jsonld-contract.test.mjs` keep the cards, the bullets and the JSON-LD nodes equal
+to each other, so a project that shipped unlisted (quorum in #390, Quorum Companion in
+#477, buzzsaw and forager in #479) stayed undiscoverable from hivecommons.dev until someone
+hand-filed an issue after the fact. On the same weekly scheduled run that does the full link
+check — and on manual dispatch, which only reports — the workflow's `listing-drift` job runs
+`node scripts/project-drift.mjs`, which lists the org's public repositories, keeps those that
+ship (a release, or a docs presence via a homepage or GitHub Pages), subtracts the
+repositories the site already lists (by project-card or `llms.txt` name, by repository link,
+by homepage link, or by the site path a Pages repo serves) and the deliberately unlisted
+names recorded in `scripts/project-drift-allowlist.txt`, and reports what remains.
+
+Drift is a finding, not a red run: on scheduled runs the job opens or comments on one issue
+titled `project listing drift: shipping repositories unlisted on hivecommons.dev`, and
+closes that issue once every shipping repository is listed again — the same tracking-issue
+pattern the availability and weekly-link alerts use. A repository named there means a
+decision, not a bug: list it, or record it as deliberately unlisted; the
+[project listing drift runbook](runbooks/project-listing-drift.md) walks through both. The
+job runs only on the weekly schedule and manual dispatch, never on a pull request or push:
+a contributor's PR must not run the check or file issues, and the check reads live org
+state, not the PR's tree. `scripts/project-drift.test.mjs` pins the listing rules, the
+shipping filter and the job's `links.yml` contract.
 
 ## Repository automation
 
