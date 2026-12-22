@@ -84,9 +84,11 @@ A red probe needs a probe that ran. When the schedule itself has stopped, nothin
 above fires: no red run, no issue. The Link check workflow's `schedule-freshness` job
 covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
 which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`)
-is not `active`, or when its latest scheduled run is older than twice its shortest cron
-cadence. Each `::error::` line names the workflow and either its state or the time and
-URL of its last scheduled run.
+is not `active`, when its latest scheduled run is older than twice its shortest cron
+cadence, or when that run concluded in failure — a workflow that fires on cadence but
+fails every week stays active and fresh, so the red run itself is a freshness problem
+too. Each `::error::` line names the workflow and either its state or the time, URL
+and conclusion of its last scheduled run.
 
 1. `disabled_inactivity`: GitHub disables a public repository's scheduled workflows after
    60 days without repository activity. `disabled_manually`: someone disabled it in the
@@ -99,7 +101,12 @@ URL of its last scheduled run.
 3. Active but stale: check <https://www.githubstatus.com/> for an Actions incident
    delaying schedules, and the workflow's run list for scheduled runs that were queued
    and never started. If the cron was changed on purpose, the limit follows it.
-4. Every outage or link-rot week the schedule missed went unchecked: run the probe and
+4. Active, fresh, but concluded in failure: the schedule fires and the run is red. Open
+   the tracking issue the workflow's alert job holds open (`availability: live-site
+   probe failing`, `link check: weekly scheduled run failing` or `scorecard: weekly
+   scheduled run failing`), read that failed run's log, and fix forward. The job stays
+   red until a scheduled run goes green, the same recovery the tracking issue waits on.
+5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
    a full link check (`gh workflow run links.yml`) before closing the incident.
 
 ## After

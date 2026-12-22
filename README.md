@@ -807,7 +807,7 @@ requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.g
 
 ## Repository automation
 
-**OpenSSF Scorecard** (`.github/workflows/scorecard.yml`) — Runs OpenSSF security scorecard analysis on every push to `main`, weekly (cron `23 5 * * 1`), and on manual dispatch from the Actions tab. Results are published to GitHub's code scanning dashboard.
+**OpenSSF Scorecard** (`.github/workflows/scorecard.yml`) — Runs OpenSSF security scorecard analysis on every push to `main`, weekly (cron `23 5 * * 1`), and on manual dispatch from the Actions tab. Results are published to GitHub's code scanning dashboard. When the weekly scheduled run fails, the workflow opens (or comments on) one tracking issue, `scorecard: weekly scheduled run failing`, and closes that issue on the first green scheduled run, mirroring the Link check workflow's alert and recovery behaviour.
 
 **FOSSA license scan** (`.github/workflows/fossa.yml`) — Uploads the repository to the CNCF FOSSA instance on every push to `main` and every pull request targeting `main`, and on manual dispatch from the Actions tab. Pull requests also run a license policy test. The scan is skipped when the `FOSSA_API_KEY` secret is not configured.
 

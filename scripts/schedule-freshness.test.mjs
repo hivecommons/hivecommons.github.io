@@ -27,8 +27,8 @@ const SCHEDULED = [
 const ACTIVE = [{ path: LINKS, state: "active" }, { path: WEEKLY, state: "active" }];
 const hoursAgo = (h) => new Date(NOW - h * 3600 * 1000).toISOString();
 const FRESH = {
-  [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/1" },
-  [WEEKLY]: { created_at: hoursAgo(24 * 6), html_url: "https://example.test/runs/2" },
+  [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/1", conclusion: "success" },
+  [WEEKLY]: { created_at: hoursAgo(24 * 6), html_url: "https://example.test/runs/2", conclusion: "success" },
 };
 
 test("fixture: schedule crons are read from the on: block only", () => {
@@ -63,7 +63,7 @@ test("fixture: a disabled workflow is reported with its recovery command", () =>
 
 test("fixture: a stale or missing scheduled run is reported against twice the shortest cadence", () => {
   const latestRuns = {
-    [LINKS]: { created_at: hoursAgo(13), html_url: "https://example.test/runs/3" },
+    [LINKS]: { created_at: hoursAgo(13), html_url: "https://example.test/runs/3", conclusion: "success" },
     [WEEKLY]: null,
   };
   assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns, now: NOW }), [
@@ -71,10 +71,39 @@ test("fixture: a stale or missing scheduled run is reported against twice the sh
     `${WEEKLY} has no scheduled run on record (expected one at least every 168 h)`,
   ]);
   // Exactly at the limit still passes; an unparseable timestamp does not.
-  const edge = { [LINKS]: { created_at: hoursAgo(12), html_url: "u" }, [WEEKLY]: { created_at: "not a date", html_url: "v" } };
+  const edge = { [LINKS]: { created_at: hoursAgo(12), html_url: "u", conclusion: "success" }, [WEEKLY]: { created_at: "not a date", html_url: "v", conclusion: "success" } };
   assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: edge, now: NOW }), [
     `${WEEKLY} last ran on schedule at not a date (NaN h ago, limit 336 h): v`,
   ]);
+});
+
+test("fixture: a latest scheduled run that concluded in failure is reported, fresh or stale", () => {
+  // A red run is fresh but broken: it must be reported even inside the age
+  // limit, or a workflow that fails every week passes the gate forever.
+  const red = {
+    [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/4", conclusion: "failure" },
+    [WEEKLY]: { created_at: hoursAgo(24 * 6), html_url: "https://example.test/runs/5", conclusion: "timed_out" },
+  };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: red, now: NOW }), [
+    `${LINKS} last ran on schedule at ${hoursAgo(5)} and concluded in failure: https://example.test/runs/4`,
+    `${WEEKLY} last ran on schedule at ${hoursAgo(24 * 6)} and concluded in timed_out: https://example.test/runs/5`,
+  ]);
+  // A red run that is also stale reports both problems, each with its own remedy.
+  const redAndStale = { [LINKS]: { created_at: hoursAgo(13), html_url: "https://example.test/runs/6", conclusion: "startup_failure" }, [WEEKLY]: null };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: redAndStale, now: NOW }), [
+    `${LINKS} last ran on schedule at ${hoursAgo(13)} (13 h ago, limit 12 h): https://example.test/runs/6`,
+    `${LINKS} last ran on schedule at ${hoursAgo(13)} and concluded in startup_failure: https://example.test/runs/6`,
+    `${WEEKLY} has no scheduled run on record (expected one at least every 168 h)`,
+  ]);
+  // Cancelled, action_required and in-progress (null) runs are not failures.
+  const notRed = {
+    [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/7", conclusion: "cancelled" },
+    [WEEKLY]: { created_at: hoursAgo(24 * 6), html_url: "https://example.test/runs/8", conclusion: null },
+  };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: notRed, now: NOW }), []);
+  // A run object with no conclusion at all (an older fixture shape) is not a failure either.
+  const legacy = { [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/9" }, [WEEKLY]: FRESH[WEEKLY] };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: legacy, now: NOW }), []);
 });
 
 test("fixture: unlisted workflows, unreadable crons and an empty tree are reported", () => {
@@ -111,7 +140,7 @@ case "$2" in
     for p in $FAKE_PATHS; do printf '%s{"path":"%s","state":"%s"}' "$sep" "$p" "$FAKE_STATE"; sep=','; done
     printf ']}\\n' ;;
   repos/o/r/actions/workflows/*/runs\\?event=schedule\\&per_page=1)
-    printf '{"workflow_runs":[{"created_at":"%s","html_url":"https://example.test/run"}]}\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+    printf '{"workflow_runs":[{"created_at":"%s","html_url":"https://example.test/run","conclusion":"%s"}]}\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "\${FAKE_CONCLUSION:-success}" ;;
   *) echo "unexpected gh call: $*" >&2; exit 3 ;;
 esac
 `);
@@ -125,6 +154,11 @@ esac
     const ok = run({ GH_REPO: "o/r", FAKE_STATE: "active" });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
     assert.match(ok.stdout, /\.github\/workflows\/links\.yml: active, last scheduled run \d{4}-/);
+    assert.match(ok.stdout, /last scheduled run \d{4}-\d{2}-\d{2}T[0-9:]+Z \(success\)/);
+
+    const red = run({ GH_REPO: "o/r", FAKE_STATE: "active", FAKE_CONCLUSION: "failure" });
+    assert.equal(red.status, 1, red.stdout + red.stderr);
+    assert.match(red.stdout, /::error::\.github\/workflows\/links\.yml last ran on schedule at .* and concluded in failure: https:\/\/example\.test\/run/);
 
     const off = run({ GH_REPO: "o/r", FAKE_STATE: "disabled_inactivity" });
     assert.equal(off.status, 1, off.stdout + off.stderr);
