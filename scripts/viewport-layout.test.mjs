@@ -6,7 +6,13 @@
 // Share-your-story dialog opening, validating and prefilling, what counts as
 // the ACMM tablist revealing a level's detail panel, what counts as the hero
 // carousel showing exactly one slide, what counts as a browser runtime error
-// and which of those the hermetic harness itself causes, what to report — is
+// and which of those the hermetic harness itself causes, what counts as the
+// no-JavaScript state rendering (the html class the toggle never replaced,
+// the fallback hero showing exactly its first slide, the dead controls the
+// .no-js rules must keep hidden, the level panels stacked in normal flow), as a
+// keyboard-focused control showing visible focus, as the dialog's focus trap
+// holding and wrapping, and as the ACMM tablist being reachable and operable
+// from the keyboard, what to report — is
 // pure and driven here against a fake driver and a fake tab; driving a real
 // browser for each engine through the same interface is CI's `viewport` job
 // (see README.md, Checks).
@@ -19,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, MOTION, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, motionProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -96,7 +102,89 @@ function cleanMotionFlow(over = {}) {
     heroResumedAfterHover: true,
     projectsResumedAfterHover: true,
     reach: { scrollable: true, slideCount: 12, current: 11, scrollLeft: 2208, maxScrollLeft: 2208 },
+    heroAssessed: true,
     projectsAssessed: true,
+    ...over,
+  };
+}
+
+// A clean no-JavaScript flow: the html element kept its no-js class (the
+// toggle never ran), the fallback hero shows exactly its first slide at a
+// real size, the hero controls and story openers lay out at no size (the
+// .no-js display rules compose), and every ACMM level panel lays out
+// stacked in the grid's normal flow. The decision function is page-scoped,
+// so one shape serves every rendered page.
+function cleanNoJsFlow(over = {}) {
+  return {
+    htmlClasses: "no-js",
+    keptNoJs: true,
+    heroSlideCount: 4,
+    heroVisible: [{ index: 0, width: 1280, height: 420 }],
+    heroControlsCount: 1,
+    heroControlsVisible: 0,
+    storyOpenerCount: 2,
+    storyOpenerVisible: 0,
+    panelCount: 6,
+    panelVisible: 6,
+    panelsOverlap: false,
+    ...over,
+  };
+}
+
+// A keyboard-focus landing the walk reports for a control the :focus-visible
+// rules ring: outline 2px solid, no box-shadow (links, buttons, inputs).
+function visibleLanding(over = {}) {
+  return { label: "a.skip", outlineWidth: "2px", outlineStyle: "solid", boxShadow: "none", ...over };
+}
+
+// A clean Tab walk: every press landed on a control with a visible focus
+// indication. The three landing shapes mirror what the real browsers report:
+// the shared :focus-visible rule (outline 2px solid), the dots and ACMM cards
+// that replace the outline with a box-shadow, and 404.html's UA default ring
+// (outline 1px auto — width set, style auto, no explicit rule at all).
+function cleanFocusWalk(over = {}) {
+  return {
+    landings: [
+      visibleLanding(),
+      visibleLanding({ label: "button.btn.btn-story" }),
+      { label: "button.dot", outlineWidth: "0px", outlineStyle: "none", boxShadow: "0px 0px 0px 3px rgb(20, 17, 11), 0px 0px 0px 5px rgb(224, 163, 58)" },
+      { label: "a", outlineWidth: "1px", outlineStyle: "auto", boxShadow: "none" },
+    ],
+    ...over,
+  };
+}
+
+// A clean keyboard dialog flow: the dialog opened, focused its name field,
+// trapped every Tab inside, wrapped at both ends, every landing visibly
+// focused, Escape closed the dialog and restored focus to the opener.
+function cleanDialogKeyboardFlow(over = {}) {
+  return {
+    missing: [],
+    opened: true,
+    focusedOnOpen: true,
+    leaked: [],
+    wrappedForward: true,
+    wrappedBackward: true,
+    escapeClosed: true,
+    focusRestored: true,
+    landings: [visibleLanding({ label: "input#story-name" }), visibleLanding({ label: "a" })],
+    ...over,
+  };
+}
+
+// A clean ACMM keyboard flow: a level button reached by Tab with a visible
+// focus indication (the acmm-card replaces the outline with a box-shadow),
+// ArrowRight moving the selection and the focus, and Enter selecting the
+// focused tab and activating its panel.
+function cleanAcmmKeyboardFlow(over = {}) {
+  return {
+    missing: [],
+    reached: true,
+    tabs: 39,
+    focus: { label: "button#acmm-tab-2.acmm-card", outlineWidth: "0px", outlineStyle: "none", boxShadow: "0px 0px 0px 3px color-mix(in srgb, rgb(224, 163, 58) 28%, transparent)" },
+    arrowMoved: true,
+    arrowFocused: true,
+    entered: { selected: true, panelActive: true, panelHidden: "false" },
     ...over,
   };
 }
@@ -128,34 +216,48 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
 }
 
 // A driver whose scripted combinations (keyed "engine:page@viewportName:scheme",
-// or "motion:engine:page@viewportName:scheme" for the default-motion render)
+// "motion:engine:page@viewportName:scheme" for the default-motion render, or
+// "no-js:engine:page@viewportName:scheme" for the no-JavaScript render)
 // report the given geometry; unscripted combinations are clean. It records
-// what it opened, which combinations were asked for the scheme marker,
-// carousel reach, the story dialog flow, the ACMM tablist, the hero carousel
-// and the default-motion flow, and which handles closed.
+// what it opened, which combinations were asked for the scheme marker, the
+// Tab walk, carousel reach, the story dialog's keyboard and pointer flows,
+// the ACMM tablist's pointer and keyboard flows, the hero carousel, the
+// default-motion flow and the no-JavaScript flow, and which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const schemeAsked = [];
+  const walkAsked = [];
   const carouselAsked = [];
+  const dialogKeyboardAsked = [];
   const dialogAsked = [];
   const acmmAsked = [];
+  const acmmKeyboardAsked = [];
   const heroAsked = [];
   const motionOpened = [];
   const motionAsked = [];
   const motionClosed = [];
   const motionConfigs = [];
+  const noJsOpened = [];
+  const noJsAsked = [];
+  const noJsClosed = [];
   const closed = [];
   return {
     opened,
     schemeAsked,
+    walkAsked,
     carouselAsked,
+    dialogKeyboardAsked,
     dialogAsked,
     acmmAsked,
+    acmmKeyboardAsked,
     heroAsked,
     motionOpened,
     motionAsked,
     motionClosed,
     motionConfigs,
+    noJsOpened,
+    noJsAsked,
+    noJsClosed,
     closed,
     async openPage(page, viewport, engine, scheme) {
       const key = `${engine.name}:${page}@${viewport.name}:${scheme}`;
@@ -169,6 +271,10 @@ function fakeDriver(scripted = {}) {
         async overflowMetrics() {
           return behaviour.overflow ?? { scrollWidth: viewport.width, clientWidth: viewport.width };
         },
+        async focusWalk() {
+          walkAsked.push(key);
+          return behaviour.walk ?? cleanFocusWalk();
+        },
         async carouselReach() {
           carouselAsked.push(key);
           return (
@@ -181,6 +287,10 @@ function fakeDriver(scripted = {}) {
             }
           );
         },
+        async dialogKeyboardFlow() {
+          dialogKeyboardAsked.push(key);
+          return behaviour.dialogKeyboard ?? cleanDialogKeyboardFlow();
+        },
         async dialogFlow() {
           dialogAsked.push(key);
           return behaviour.dialog ?? cleanDialogFlow();
@@ -188,6 +298,10 @@ function fakeDriver(scripted = {}) {
         async acmmTablist() {
           acmmAsked.push(key);
           return behaviour.acmm ?? cleanAcmmFlow();
+        },
+        async acmmKeyboardFlow() {
+          acmmKeyboardAsked.push(key);
+          return behaviour.acmmKeyboard ?? cleanAcmmKeyboardFlow();
         },
         async heroVisibility() {
           heroAsked.push(key);
@@ -209,13 +323,33 @@ function fakeDriver(scripted = {}) {
       return {
         async motionFlow() {
           motionAsked.push(key);
-          return behaviour.motion ?? cleanMotionFlow({ projectsAssessed: motion.projectsAssessed !== false });
+          return behaviour.motion ?? cleanMotionFlow({ heroAssessed: motion.heroAssessed !== false, projectsAssessed: motion.projectsAssessed !== false });
         },
         async runtimeErrors() {
           return behaviour.runtimeErrors ?? [];
         },
         async close() {
           motionClosed.push(key);
+        },
+      };
+    },
+    async openNoJsPage(page, viewport, engine, scheme, noJs) {
+      const key = `${engine.name}:${page}@${viewport.name}:${scheme}`;
+      noJsOpened.push(key);
+      const behaviour = scripted[`no-js:${key}`] ?? {};
+      return {
+        async noJsFlow() {
+          noJsAsked.push(key);
+          return behaviour.noJs ?? cleanNoJsFlow();
+        },
+        async overflowMetrics() {
+          return behaviour.overflow ?? { scrollWidth: viewport.width, clientWidth: viewport.width };
+        },
+        async runtimeErrors() {
+          return behaviour.runtimeErrors ?? [];
+        },
+        async close() {
+          noJsClosed.push(key);
         },
       };
     },
@@ -582,6 +716,15 @@ test("motionProblems: a track that cannot reach its last slides under real smoot
   assert.match(missing[0], /the markup no longer carries \[data-carousel-controls\] — the default-motion step cannot run/);
 });
 
+test("motionProblems: the projects page is assessed without the hero, whose unmeasured flags are not asserted (#517)", () => {
+  const viewport = VIEWPORTS[2];
+  const projectsOnly = cleanMotionFlow({ heroAssessed: false, heroAdvances: -1, heroHeldOnHover: false, heroResumedAfterHover: false });
+  assert.deepEqual(motionProblems(MOTION.projectsPage, viewport, projectsOnly), []);
+  const stuck = motionProblems(MOTION.projectsPage, viewport, { ...projectsOnly, projectsHeldOnHover: false });
+  assert.equal(stuck.length, 1);
+  assert.match(stuck[0], /^projects\/index\.html at a 1280px viewport .*the projects carousel advanced while the pointer was inside its controls/);
+});
+
 test("motionProblems: an engine that cannot perform the smooth scroll assesses the hero only — its unmeasured projects flags and reach are not asserted", () => {
   // The headless-Firefox shape (#491): the projects track never moves, so the
   // step measures nothing there and the verdicts must not invent failures.
@@ -592,6 +735,193 @@ test("motionProblems: an engine that cannot perform the smooth scroll assesses t
   const deadHero = motionProblems(MOTION.page, viewport, cleanMotionFlow({ projectsAssessed: false, heroAdvances: 0 }));
   assert.equal(deadHero.length, 1);
   assert.match(deadHero[0], /the hero carousel did not auto-advance within 12000ms/);
+});
+
+test("noJsProblems: a clean no-JavaScript flow reports nothing on every rendered page", () => {
+  for (const page of PAGES) {
+    assert.deepEqual(noJsProblems(page, VIEWPORTS[0], cleanNoJsFlow()), [], `${page} must be clean`);
+  }
+});
+
+test("noJsProblems: an html element that lost the no-js class is the #489 shape — the class toggle ran, so the render is not the fallback state", () => {
+  const problems = noJsProblems(NO_JS.heroPage, VIEWPORTS[2], cleanNoJsFlow({ keptNoJs: false, htmlClasses: "js" }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 1280px viewport without JavaScript: documentElement carries "js", not the no-js class — the JavaScript class toggle ran anyway, so this is not the no-JavaScript state/);
+  assert.match(problems[0], /#489/);
+  // A page outside classPages ships no class and no toggle — 404.html carries
+  // no scripts at all, so there is no JavaScript state to fall back from and
+  // no marker to assert.
+  assert.deepEqual(noJsProblems("404.html", VIEWPORTS[0], cleanNoJsFlow({ keptNoJs: false, htmlClasses: "" })), [], "a page outside NO_JS.classPages has no class marker to assert");
+});
+
+test("noJsProblems: a fallback hero that shows no slide, several slides, not its first, or a zero-size one is reported", () => {
+  const viewport = VIEWPORTS[2];
+  const dead = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [] }));
+  assert.equal(dead.length, 1);
+  assert.match(dead[0], /0 of 4 hero slides lay out at a visible size without JavaScript \(slide numbers none\) — the \.no-js \.hero-slide:not\(:first-child\) rule is broken/);
+  const all = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [{ index: 0, width: 1280, height: 420 }, { index: 1, width: 1280, height: 420 }, { index: 2, width: 1280, height: 420 }, { index: 3, width: 1280, height: 420 }] }));
+  assert.equal(all.length, 1);
+  assert.match(all[0], /4 of 4 hero slides lay out at a visible size without JavaScript \(slide numbers 1, 2, 3, 4\)/);
+  const notFirst = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [{ index: 2, width: 1280, height: 420 }] }));
+  assert.equal(notFirst.length, 1);
+  assert.match(notFirst[0], /1 of 4 hero slides lay out at a visible size without JavaScript \(slide numbers 3\)/);
+  const boxed = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [{ index: 0, width: 0, height: 0 }] }));
+  assert.equal(boxed.length, 1);
+  assert.match(boxed[0], /the first hero slide renders into a 0x0px box without JavaScript, so the fallback hero is not visible at a real size/);
+});
+
+test("noJsProblems: hero controls or story openers that render without JavaScript are the #216 dead-control shape", () => {
+  const controls = noJsProblems(NO_JS.heroPage, VIEWPORTS[0], cleanNoJsFlow({ heroControlsVisible: 1 }));
+  assert.equal(controls.length, 1);
+  assert.match(controls[0], /1 of 1 hero control cluster\(s\) render without JavaScript — the \.no-js \.hero-controls rule no longer hides the carousel's dead controls/);
+  assert.match(controls[0], /#216/);
+  const openers = noJsProblems(NO_JS.storyPage, VIEWPORTS[0], cleanNoJsFlow({ storyOpenerVisible: 2 }));
+  assert.equal(openers.length, 1);
+  assert.match(openers[0], /stories\/index\.html at a 320px viewport without JavaScript: 2 of 2 story opener\(s\) render without JavaScript — the \.no-js \[data-story-open\] rule no longer hides them/);
+  assert.match(openers[0], /#216/);
+});
+
+test("noJsProblems: level panels that hide or overlap without JavaScript are reported — the fallback ladder must stack them all", () => {
+  const viewport = VIEWPORTS[2];
+  const hidden = noJsProblems(NO_JS.levelsPage, viewport, cleanNoJsFlow({ panelVisible: 1 }));
+  assert.equal(hidden.length, 1);
+  assert.match(hidden[0], /only 1 of 6 ACMM level panels lay out at a visible size without JavaScript — the fallback ladder must show every level's detail stacked/);
+  const overlapping = noJsProblems(NO_JS.levelsPage, viewport, cleanNoJsFlow({ panelsOverlap: true }));
+  assert.equal(overlapping.length, 1);
+  assert.match(overlapping[0], /the ACMM level panels overlap each other without JavaScript — the \.js-scoped stacked-panel composition leaked out of its scope/);
+  assert.match(overlapping[0], /#489/);
+});
+
+test("noJsProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const viewport = VIEWPORTS[0];
+  const hero = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroSlideCount: 0, heroVisible: [] }));
+  assert.equal(hero.length, 1);
+  assert.match(hero[0], /the markup no longer carries \[data-hero-slide\] — the no-JavaScript step cannot run/);
+  const controls = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroControlsCount: 0 }));
+  assert.equal(controls.length, 1);
+  assert.match(controls[0], /the markup no longer carries \.hero-controls — the no-JavaScript step cannot run/);
+  const openers = noJsProblems(NO_JS.storyPage, viewport, cleanNoJsFlow({ storyOpenerCount: 0 }));
+  assert.equal(openers.length, 1);
+  assert.match(openers[0], /the markup no longer carries \[data-story-open\] — the no-JavaScript step cannot run/);
+  const panels = noJsProblems(NO_JS.levelsPage, viewport, cleanNoJsFlow({ panelCount: 0, panelVisible: 0 }));
+  assert.equal(panels.length, 1);
+  assert.match(panels[0], /the markup no longer carries \[data-acmm-panel\] — the no-JavaScript step cannot run/);
+});
+
+test("focusVisibilityProblems: a walk where every keyboard-focused control shows an indication reports nothing, in every shape the browsers report", () => {
+  const viewport = VIEWPORTS[0];
+  assert.deepEqual(focusVisibilityProblems("index.html", viewport, cleanFocusWalk()), []);
+  // The three real shapes: the shared :focus-visible rule (2px solid), the
+  // shadow rings (dots, ACMM cards — outline none, box-shadow set) and the
+  // UA default ring 404.html's unstyled links get (1px auto).
+  assert.deepEqual(focusVisibilityProblems("404.html", viewport, { landings: [{ label: "a", outlineWidth: "1px", outlineStyle: "auto", boxShadow: "none" }] }), []);
+  assert.deepEqual(focusVisibilityProblems("index.html", viewport, { landings: [{ label: "button.dot", outlineWidth: "0px", outlineStyle: "none", boxShadow: "0px 0px 0px 5px rgb(224, 163, 58)" }] }), []);
+});
+
+test("focusVisibilityProblems: a keyboard-focused control with no outline and no box-shadow is the #506 shape — a focus-style regression no stub-DOM gate can see", () => {
+  const viewport = VIEWPORTS[2];
+  const invisible = focusVisibilityProblems("index.html", viewport, cleanFocusWalk({ landings: [visibleLanding(), { label: "a.skip", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" }] }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /index\.html at a 1280px viewport: a\.skip shows no visible focus indication when keyboard-focused \(outline "0px" "none", no box-shadow\) — the focus styles are broken \(the #506 shape\)/);
+  // An outline style of none with a width the browser still reports (the
+  // `outline: none` regression) and an unparseable width are both invisible;
+  // a width that parses above zero with a non-none style is not.
+  assert.equal(focusVisibilityProblems("index.html", viewport, { landings: [{ label: "a", outlineWidth: "3px", outlineStyle: "none", boxShadow: "none" }] }).length, 1, "outline-style none means no ring however wide");
+  assert.equal(focusVisibilityProblems("index.html", viewport, { landings: [{ label: "a", outlineWidth: "medium", outlineStyle: "solid", boxShadow: "none" }] }).length, 1, "a width parseFloat cannot read is not a ring");
+});
+
+test("focusVisibilityProblems: a walk that reaches no focusable control at all is the keyboard-dead shape", () => {
+  const problems = focusVisibilityProblems("index.html", VIEWPORTS[0], { landings: [] });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 320px viewport: Tab reaches no focusable control — the page is keyboard-dead \(the #506 shape\)/);
+});
+
+test("dialogKeyboardProblems: a clean keyboard flow reports nothing", () => {
+  assert.deepEqual(dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogKeyboardFlow()), []);
+});
+
+test("dialogKeyboardProblems: a dialog that never opens is the #216 dead-opener shape, and nothing downstream is asserted", () => {
+  const problems = dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[1], cleanDialogKeyboardFlow({ opened: false, focusedOnOpen: false, leaked: [1, 2], wrappedForward: false, escapeClosed: false }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /stories\/index\.html at a 768px viewport: clicking \[data-story-open\] does not open the story dialog — the keyboard step cannot run/);
+  assert.match(problems[0], /#216/);
+});
+
+test("dialogKeyboardProblems: a broken focus-on-open contract, a leaking trap and broken wraps are each reported", () => {
+  const viewport = VIEWPORTS[2];
+  const unfocused = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ focusedOnOpen: false }));
+  assert.equal(unfocused.length, 1);
+  assert.match(unfocused[0], /opening the story dialog does not focus #story-name — the focus-on-open contract is broken/);
+  const leaking = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ leaked: [4, 5] }));
+  assert.equal(leaking.length, 2);
+  assert.match(leaking[0], /Tab 4 moves focus outside the open story dialog — the focus trap is broken/);
+  assert.match(leaking[1], /Tab 5 moves focus outside the open story dialog/);
+  const forward = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ wrappedForward: false }));
+  assert.equal(forward.length, 1);
+  assert.match(forward[0], /Tab from the dialog's last focusable control does not wrap to its first — the trap's forward wrap is broken/);
+  const backward = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ wrappedBackward: false }));
+  assert.equal(backward.length, 1);
+  assert.match(backward[0], /Shift\+Tab from the dialog's first focusable control does not wrap to its last — the trap's backward wrap is broken/);
+});
+
+test("dialogKeyboardProblems: an in-dialog landing without visible focus, an Escape that does not close and focus that does not return are each reported", () => {
+  const viewport = VIEWPORTS[0];
+  const invisible = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ landings: [visibleLanding({ label: "input#story-profile", outlineWidth: "0px", outlineStyle: "none" })] }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /input#story-profile shows no visible focus indication when keyboard-focused/);
+  const escape = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ escapeClosed: false }));
+  assert.equal(escape.length, 1);
+  assert.match(escape[0], /Escape does not close the story dialog/);
+  const restore = dialogKeyboardProblems(STORY_DIALOG.page, viewport, cleanDialogKeyboardFlow({ focusRestored: false }));
+  assert.equal(restore.length, 1);
+  assert.match(restore[0], /focus does not return to \[data-story-open\] after Escape closes the dialog — the opener is not re-focused/);
+});
+
+test("dialogKeyboardProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogKeyboardFlow({ missing: ["#story-dialog"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries #story-dialog — the keyboard dialog step cannot run/);
+});
+
+test("dialogKeyboardProblems: a driver that reports no leak list and no landings reports nothing, rather than throwing", () => {
+  // A dialog whose focusable ring is empty (a dialog that never laid out its
+  // controls) walks nothing: no presses, no leaks, no landings — the verdicts
+  // must treat the missing lists as empty, not crash on them.
+  const minimal = { missing: [], opened: true, focusedOnOpen: true, wrappedForward: true, wrappedBackward: true, escapeClosed: true, focusRestored: true };
+  assert.deepEqual(dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], minimal), []);
+});
+
+test("acmmKeyboardProblems: a clean keyboard flow reports nothing", () => {
+  assert.deepEqual(acmmKeyboardProblems(ACMM.page, VIEWPORTS[0], cleanAcmmKeyboardFlow()), []);
+});
+
+test("acmmKeyboardProblems: a tablist Tab never reaches is the #506 shape, and nothing downstream is asserted", () => {
+  const problems = acmmKeyboardProblems(ACMM.page, VIEWPORTS[2], cleanAcmmKeyboardFlow({ reached: false, tabs: 60, focus: null, arrowMoved: false, entered: null }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 1280px viewport: Tab never reaches an ACMM level button within 60 presses — the tablist is not keyboard-reachable \(the #506 shape\)/);
+});
+
+test("acmmKeyboardProblems: a reached tab without visible focus, an ArrowRight that moves neither selection nor focus, and an Enter that activates nothing are each reported", () => {
+  const viewport = VIEWPORTS[0];
+  const invisible = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ focus: { label: "button#acmm-tab-1.acmm-card", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" } }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /button#acmm-tab-1\.acmm-card shows no visible focus indication when keyboard-focused/);
+  const arrows = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ arrowMoved: false, arrowFocused: false }));
+  assert.equal(arrows.length, 2);
+  assert.match(arrows[0], /ArrowRight on a level button does not move the tablist's selection — the tablist's keyboard navigation is broken/);
+  assert.match(arrows[1], /ArrowRight does not move focus to the newly selected level button — the roving tabindex is broken/);
+  const unselected = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ entered: { selected: false, panelActive: true, panelHidden: "false" } }));
+  assert.equal(unselected.length, 1);
+  assert.match(unselected[0], /Enter on a level button does not select it — the tablist cannot be activated from the keyboard/);
+  const deadPanel = acmmKeyboardProblems(ACMM.page, viewport, cleanAcmmKeyboardFlow({ entered: { selected: true, panelActive: false, panelHidden: "true" } }));
+  assert.equal(deadPanel.length, 1);
+  assert.match(deadPanel[0], /Enter on a level button does not reveal its detail panel — the tablist cannot be activated from the keyboard \(the #506 shape\)/);
+});
+
+test("acmmKeyboardProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = acmmKeyboardProblems(ACMM.page, VIEWPORTS[0], cleanAcmmKeyboardFlow({ missing: ["[data-acmm-tab]"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries \[data-acmm-tab\] — the ACMM keyboard step cannot run/);
 });
 
 test("pageCoverageProblems: a content page the gate does not render is the #459 shape — it would ship with zero browser-rendered coverage", () => {
@@ -660,6 +990,71 @@ test("runGate: the story dialog is driven only on its page, at every width in th
   );
 });
 
+test("runGate: the Tab walk is driven on every rendered page, in every combination of the matrix", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(
+    driver.walkAsked,
+    ENGINES.flatMap((engine) => PAGES.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${page}@${viewport.name}:${scheme}`)))),
+  );
+});
+
+test("runGate: the story dialog's keyboard flow is driven wherever its pointer flow is, and the ACMM keyboard flow wherever the tablist flow is", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(driver.dialogKeyboardAsked, driver.dialogAsked, "the keyboard dialog step must cover exactly the combinations the pointer dialog flow covers");
+  assert.deepEqual(driver.acmmKeyboardAsked, driver.acmmAsked, "the ACMM keyboard step must cover exactly the combinations the tablist flow covers");
+});
+
+test("runGate: keyboard: null opts every keyboard step out without dropping the pointer flows", async () => {
+  const driver = fakeDriver();
+  assert.deepEqual(await runGate(driver, { keyboard: null }), []);
+  assert.deepEqual(driver.walkAsked, [], "keyboard: null skips the Tab walk");
+  assert.deepEqual(driver.dialogKeyboardAsked, [], "keyboard: null skips the dialog keyboard flow");
+  assert.deepEqual(driver.acmmKeyboardAsked, [], "keyboard: null skips the ACMM keyboard flow");
+  assert.deepEqual(
+    driver.dialogAsked,
+    ENGINES.flatMap((engine) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${STORY_DIALOG.page}@${viewport.name}:${scheme}`))),
+    "the pointer dialog flow still runs",
+  );
+});
+
+test("runGate: a scripted keyboard regression is reported under its engine, after that combination's overflow problems", async () => {
+  const driver = fakeDriver({
+    "chromium:stories/index.html@mobile:dark": {
+      overflow: { scrollWidth: 400, clientWidth: 320 },
+      walk: cleanFocusWalk({ landings: [{ label: "a.skip", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" }] }),
+      dialogKeyboard: cleanDialogKeyboardFlow({ wrappedForward: false, wrappedBackward: false }),
+    },
+    "chromium:index.html@desktop:dark": { acmmKeyboard: cleanAcmmKeyboardFlow({ reached: false, tabs: 60, focus: null, arrowMoved: false, entered: null }) },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 5);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 1280px viewport: Tab never reaches an ACMM level button within 60 presses/);
+  assert.match(problems[1], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: a\.skip shows no visible focus indication/);
+  assert.match(problems[3], /^\[chromium\] stories\/index\.html at a 320px viewport: Tab from the dialog's last focusable control does not wrap/);
+  assert.match(problems[4], /^\[chromium\] stories\/index\.html at a 320px viewport: Shift\+Tab from the dialog's first focusable control does not wrap/);
+});
+
+test("runGate: each keyboard step runs before its pointer twin, so a broken keyboard flow is named before the pointer flow piles on", async () => {
+  // The order is a contract of the driver interface, not a stylistic choice:
+  // the pointer dialog flow leaves the dialog open (a second showModal()
+  // would throw), and the pointer tablist flow's synthetic click lands focus
+  // on the tab it activated, past which a forward Tab walk cannot reach the
+  // tablist — the keyboard steps must go first.
+  const driver = fakeDriver({
+    "chromium:index.html@mobile:dark": { acmmKeyboard: cleanAcmmKeyboardFlow({ arrowMoved: false }), acmm: cleanAcmmFlow({ activated: false }) },
+    "chromium:stories/index.html@mobile:dark": { dialogKeyboard: cleanDialogKeyboardFlow({ escapeClosed: false }), dialog: cleanDialogFlow({ opened: false }) },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 4);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: ArrowRight on a level button does not move the tablist's selection/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 320px viewport: clicking level 4's tab does not activate its panel/);
+  assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: Escape does not close the story dialog/);
+  assert.match(problems[3], /^\[chromium\] stories\/index\.html at a 320px viewport: clicking \[data-story-open\] does not open the story dialog/);
+});
+
 test("runGate: the ACMM tablist and hero carousel are driven only on their page, at the bracketing widths of the matrix", async () => {
   const driver = fakeDriver();
   await runGate(driver);
@@ -682,9 +1077,14 @@ test("runGate: the ACMM tablist and hero carousel are driven only on their page,
 test("runGate: the default-motion render opens one context per engine after that engine's matrix, and is skipped when its page, viewport or scheme is configured away", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver), []);
+  // The hero and the projects carousel live on different pages (#517): every
+  // engine renders the hero page, and the projects page is rendered only on
+  // the engines that can measure it.
+  const heroKey = (engine) => `${engine.name}:${MOTION.page}@${MOTION.viewportName}:${MOTION.scheme}`;
+  const projectsKey = (engine) => `${engine.name}:${MOTION.projectsPage}@${MOTION.viewportName}:${MOTION.scheme}`;
   assert.deepEqual(
     driver.motionOpened,
-    ENGINES.map((engine) => `${engine.name}:${MOTION.page}@${MOTION.viewportName}:${MOTION.scheme}`),
+    ENGINES.flatMap((engine) => [heroKey(engine), ...(MOTION.projectsEngines.includes(engine.name) ? [projectsKey(engine)] : [])]),
   );
   assert.deepEqual(driver.motionAsked, driver.motionOpened, "every opened default-motion context is asked for its flow");
   assert.deepEqual(driver.motionClosed, driver.motionOpened, "every opened default-motion context is closed");
@@ -692,12 +1092,18 @@ test("runGate: the default-motion render opens one context per engine after that
   // builds perform the script's smooth scrollTo (#491); the hero assertions
   // run on every engine.
   assert.deepEqual(
-    driver.motionConfigs.map(({ key, motion }) => [key, motion.projectsAssessed]),
-    ENGINES.map((engine) => [`${engine.name}:${MOTION.page}@${MOTION.viewportName}:${MOTION.scheme}`, MOTION.projectsEngines.includes(engine.name)]),
+    driver.motionConfigs.map(({ key, motion }) => [key, motion.heroAssessed, motion.projectsAssessed]),
+    ENGINES.flatMap((engine) => [[heroKey(engine), true, false], ...(MOTION.projectsEngines.includes(engine.name) ? [[projectsKey(engine), false, true]] : [])]),
   );
   const otherPage = fakeDriver();
   await runGate(otherPage, { pages: ["a.html"] });
-  assert.deepEqual(otherPage.motionOpened, [], "a page list without the motion page skips the default-motion render");
+  assert.deepEqual(otherPage.motionOpened, [], "a page list without the motion pages skips the default-motion render");
+  const heroPageOnly = fakeDriver();
+  await runGate(heroPageOnly, { pages: [MOTION.page] });
+  assert.deepEqual(heroPageOnly.motionOpened, ENGINES.map(heroKey), "a page list without the projects page renders the hero page alone");
+  const projectsPageOnly = fakeDriver();
+  await runGate(projectsPageOnly, { pages: [MOTION.projectsPage] });
+  assert.deepEqual(projectsPageOnly.motionOpened, MOTION.projectsEngines.map((name) => projectsKey({ name })), "a page list without the hero page renders the projects page alone, on the engines that assess it");
   const otherViewport = fakeDriver();
   await runGate(otherViewport, { viewports: [{ name: "tablet", width: 768 }] });
   assert.deepEqual(otherViewport.motionOpened, [], "a viewport list without the motion viewport skips the default-motion render");
@@ -709,7 +1115,11 @@ test("runGate: the default-motion render opens one context per engine after that
   assert.deepEqual(optedOut.motionOpened, [], "motion: null opts the default-motion render out entirely");
   const allEngines = fakeDriver();
   await runGate(allEngines, { motion: { ...MOTION, projectsEngines: ENGINES.map((engine) => engine.name) } });
-  assert.deepEqual(allEngines.motionConfigs.map(({ motion }) => motion.projectsAssessed), ENGINES.map(() => true), "an engine list naming every engine assesses the projects carousel on all of them");
+  assert.deepEqual(
+    allEngines.motionConfigs.filter(({ motion }) => motion.projectsAssessed).map(({ key }) => key),
+    ENGINES.map(projectsKey),
+    "an engine list naming every engine assesses the projects carousel on all of them",
+  );
 });
 
 test("runGate: a scripted default-motion regression is reported under its engine, after that engine's matrix problems", async () => {
@@ -730,6 +1140,53 @@ test("runGate: browser runtime errors from the default-motion render are reporte
   const problems = await runGate(driver);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /^\[webkit\] index\.html at a 1280px viewport: browser runtime error — uncaught exception: TypeError: Cannot read properties of null/);
+});
+
+test("runGate: the no-JavaScript render opens one context per page, viewport and scheme on its engine, after that engine's matrix, and is skipped when configured away", async () => {
+  const driver = fakeDriver();
+  assert.deepEqual(await runGate(driver), []);
+  assert.deepEqual(
+    driver.noJsOpened,
+    PAGES.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `chromium:${page}@${viewport.name}:${scheme}`))),
+  );
+  assert.deepEqual(driver.noJsAsked, driver.noJsOpened, "every opened no-JavaScript context is asked for its flow");
+  assert.deepEqual(driver.noJsClosed, driver.noJsOpened, "every opened no-JavaScript context is closed");
+  // The render belongs to the engine NO_JS names: an engine list without it
+  // opens none (the #489 pass is Chromium-only because no page script runs,
+  // so engine differences reduce to CSS rendering).
+  const otherEngine = fakeDriver();
+  await runGate(otherEngine, { engines: [ENGINES[1]] });
+  assert.deepEqual(otherEngine.noJsOpened, [], "an engine list without the no-JavaScript engine skips the render");
+  const optedOut = fakeDriver();
+  await runGate(optedOut, { noJs: null });
+  assert.deepEqual(optedOut.noJsOpened, [], "noJs: null opts the no-JavaScript render out entirely");
+  const narrowed = fakeDriver();
+  await runGate(narrowed, { pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }], schemes: ["dark"] });
+  assert.deepEqual(narrowed.noJsOpened, ["chromium:a.html@tiny:dark"], "a narrowed matrix narrows the no-JavaScript render with it");
+});
+
+test("runGate: a scripted no-JavaScript regression is reported under its engine, after that engine's matrix and motion problems", async () => {
+  const driver = fakeDriver({
+    "chromium:index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+    "no-js:chromium:index.html@mobile:dark": { noJs: cleanNoJsFlow({ keptNoJs: false, htmlClasses: "js" }), overflow: { scrollWidth: 400, clientWidth: 320 } },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 320px viewport without JavaScript: documentElement carries "js", not the no-js class/);
+  assert.match(problems[2], /^\[chromium\] index\.html at a 320px viewport without JavaScript: the document is 400px wide/);
+});
+
+test("runGate: browser runtime errors from the no-JavaScript render are reported under its engine", async () => {
+  // Scripts are disabled in these contexts, so no page error can occur — but
+  // a 404'd same-origin subresource still logs an error-level console
+  // message, and the no-JavaScript state must not ship one.
+  const driver = fakeDriver({
+    "no-js:chromium:stories/index.html@mobile:dark": { runtimeErrors: ["console error from http://127.0.0.1:49152/missing.png: Failed to load resource: the server responded with a status of 404 (Not Found)"] },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^\[chromium\] stories\/index\.html at a 320px viewport: browser runtime error — console error from http:\/\/127\.0\.0\.1:49152\/missing\.png/);
 });
 
 test("runGate: a scripted ACMM or hero regression is reported after that combination's overflow problems, in matrix order", async () => {
@@ -771,12 +1228,12 @@ test("runGate: a scheme-only regression is reported under its scheme, and the cl
 test("runGate: scripted regressions are reported per page, viewport and scheme, in matrix order", async () => {
   const driver = fakeDriver({
     "chromium:stories/index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
-    "chromium:index.html@desktop:dark": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
+    "chromium:projects/index.html@desktop:dark": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 3);
-  assert.match(problems[0], /^\[chromium\] index\.html at a 1280px viewport: .* never the last/);
-  assert.match(problems[1], /^\[chromium\] index\.html at a 1280px viewport: .* maximum scroll/);
+  assert.match(problems[0], /^\[chromium\] projects\/index\.html at a 1280px viewport: .* never the last/);
+  assert.match(problems[1], /^\[chromium\] projects\/index\.html at a 1280px viewport: .* maximum scroll/);
   assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
 });
 
@@ -827,8 +1284,14 @@ test("runGate: a synthetic page whose inline script throws and that references a
         async overflowMetrics() {
           return { scrollWidth: viewport.width, clientWidth: viewport.width };
         },
+        async focusWalk() {
+          return cleanFocusWalk();
+        },
         async carouselReach() {
           return { scrollable: false, slideCount: 0, current: -1, scrollLeft: 0, maxScrollLeft: 0 };
+        },
+        async dialogKeyboardFlow() {
+          return cleanDialogKeyboardFlow();
         },
         async dialogFlow() {
           return cleanDialogFlow();
@@ -836,11 +1299,28 @@ test("runGate: a synthetic page whose inline script throws and that references a
         async acmmTablist() {
           return cleanAcmmFlow();
         },
+        async acmmKeyboardFlow() {
+          return cleanAcmmKeyboardFlow();
+        },
         async heroVisibility() {
           return cleanHeroFlow();
         },
         async runtimeErrors() {
           return runtimeErrors();
+        },
+        async close() {},
+      };
+    },
+    async openNoJsPage() {
+      return {
+        async noJsFlow() {
+          return cleanNoJsFlow();
+        },
+        async overflowMetrics() {
+          return { scrollWidth: VIEWPORTS[0].width, clientWidth: VIEWPORTS[0].width };
+        },
+        async runtimeErrors() {
+          return [];
         },
         async close() {},
       };
@@ -862,6 +1342,7 @@ test("runGate: the engine, page, viewport, scheme and carousel matrices are conf
   assert.deepEqual(driver.carouselAsked, [], "a page outside the carousel config is not asked for carousel reach");
   assert.deepEqual(driver.dialogAsked, [], "a page outside the story dialog config is not asked for the dialog flow");
   assert.deepEqual(driver.acmmAsked, [], "a page outside the ACMM config is not asked for the tablist flow");
+  assert.deepEqual(driver.walkAsked, ["chromium:a.html@tiny:dark", "chromium:a.html@tiny:light"], "the Tab walk follows the page matrix — every rendered page is walked");
   assert.deepEqual(driver.heroAsked, [], "a page outside the hero config is not asked for hero visibility");
   assert.deepEqual(driver.schemeAsked, [], "a page outside the scheme marker config is not asked for the marker");
   const webkitOnly = fakeDriver();
@@ -872,10 +1353,10 @@ test("runGate: the engine, page, viewport, scheme and carousel matrices are conf
   assert.deepEqual(darkOnly.opened, ["chromium:a.html@tiny:dark"], "a single-scheme list renders that scheme alone");
   const narrowed = fakeDriver();
   assert.deepEqual(
-    await runGate(narrowed, { engines: [ENGINES[0]], pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
+    await runGate(narrowed, { engines: [ENGINES[0]], pages: [CAROUSEL.page], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
     [],
   );
-  assert.deepEqual(narrowed.carouselAsked, ["chromium:index.html@tablet:dark", "chromium:index.html@tablet:light"]);
+  assert.deepEqual(narrowed.carouselAsked, [`chromium:${CAROUSEL.page}@tablet:dark`, `chromium:${CAROUSEL.page}@tablet:light`]);
   const dialogOnly = fakeDriver();
   assert.deepEqual(
     await runGate(dialogOnly, { engines: [ENGINES[0]], pages: ["stories/index.html"], viewports: [{ name: "mobile", width: 320 }], storyDialog: { ...STORY_DIALOG, viewportNames: ["mobile"] } }),
@@ -902,13 +1383,22 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
         async overflowMetrics() {
           throw new Error("net::ERR_CONNECTION_REFUSED at 320px");
         },
+        async focusWalk() {
+          throw new Error("not reached");
+        },
         async carouselReach() {
+          throw new Error("not reached");
+        },
+        async dialogKeyboardFlow() {
           throw new Error("not reached");
         },
         async dialogFlow() {
           throw new Error("not reached");
         },
         async acmmTablist() {
+          throw new Error("not reached");
+        },
+        async acmmKeyboardFlow() {
           throw new Error("not reached");
         },
         async heroVisibility() {
@@ -935,6 +1425,22 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
         },
       };
     },
+    async openNoJsPage() {
+      return {
+        async noJsFlow() {
+          throw new Error("not reached");
+        },
+        async overflowMetrics() {
+          throw new Error("not reached");
+        },
+        async runtimeErrors() {
+          throw new Error("not reached");
+        },
+        async close() {
+          closed.push(true);
+        },
+      };
+    },
   };
   await assert.rejects(runGate(driver), /ERR_CONNECTION_REFUSED/);
   assert.deepEqual(closed, [true]);
@@ -949,11 +1455,11 @@ test("live tree: the gate renders committed pages and queries the carousel selec
   // it for every unknown path, so only this gate can see a layout regression
   // there (#444).
   assert.ok(PAGES.includes("404.html"), "404.html is the site's third self-styled content page — the gate must render it");
-  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const carouselPage = readFileSync(join(ROOT, CAROUSEL.page), "utf8");
   for (const selector of [CAROUSEL.root, CAROUSEL.track, CAROUSEL.slide, CAROUSEL.next]) {
-    assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
+    assert.ok(carouselPage.includes(selector.slice(1, -1)), `${CAROUSEL.page} no longer carries ${selector}`);
   }
-  assert.ok(index.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
+  assert.ok(carouselPage.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
   assert.ok(PAGES.includes(CAROUSEL.page), "the carousel page must be one the gate renders");
 });
 
@@ -1003,6 +1509,53 @@ test("live tree: the gate queries the story dialog selectors the stories page ca
   assert.ok(stories.includes(`value="${STORY_DIALOG.values.role}"`), `the role value ${JSON.stringify(STORY_DIALOG.values.role)} is no longer an option the select carries`);
 });
 
+test("live tree: the keyboard dialog step marks the trap's own focusable ring, so its selector cannot drift from the page script's", () => {
+  const stories = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  // The driver's dialogKeyboardFlow re-derives the trap's first and last
+  // focusable control to assert the wraps — with the same selector and
+  // offsetParent filter trapFocus uses. If the page script's selector
+  // changes, the gate's copy would silently test a different ring, so the
+  // exact string is pinned to the markup.
+  const focusableSelector = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+  assert.ok(stories.includes(`"${focusableSelector}"`), `stories/index.html no longer carries the trap's focusable selector — the keyboard step's copy (${focusableSelector}) has drifted`);
+  // The wiring the keyboard step exercises: the trap listens for keydown, the
+  // open focuses the name field, and the close restores the opener's focus.
+  assert.ok(stories.includes("dialog.addEventListener(\"keydown\", trapFocus)"), "the story dialog no longer listens for keydown through trapFocus");
+  assert.ok(stories.includes("document.getElementById(\"story-name\").focus()"), "the story dialog script no longer focuses #story-name on open");
+  assert.ok(stories.includes("lastFocus.focus()"), "the story dialog script no longer restores focus to the opener on close");
+});
+
+test("live tree: the ACMM keyboard step's contracts are the ones the tablist script implements", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  // The roving tabindex is what makes the tablist keyboard-reachable at all
+  // (exactly the active tab stays in the tab order), and the arrow keys are
+  // its keyboard navigation — the two contracts acmmKeyboardProblems asserts
+  // against real key presses.
+  assert.ok(index.includes("button.tabIndex = active ? 0 : -1"), "the ACMM script no longer keeps a roving tabindex on its level buttons");
+  assert.ok(index.includes("'ArrowRight'"), "the ACMM script no longer navigates its tablist with ArrowRight");
+  assert.ok(index.includes("'ArrowLeft'"), "the ACMM script no longer navigates its tablist with ArrowLeft");
+});
+
+test("live tree: the keyboard bounds leave room for the pages the steps actually walk", () => {
+  // walkMaxTabs is a sample of the focus order, not the whole of it — it only
+  // has to reach controls (zero would make the walk vacuous and report the
+  // page keyboard-dead). acmmMaxTabs has to reach past every focusable the
+  // markup lays out before the tablist: the real Tab distance observed in a
+  // browser is 39, and the markup's focusable-tag count before the first
+  // level button (40 today) is the fast-suite proxy for it — script-generated
+  // carousel dots and hidden controls shift the two by a control or two, so
+  // the bound must exceed the count, not equal it.
+  assert.ok(KEYBOARD.walkMaxTabs >= 1, "walkMaxTabs must press Tab at least once, or the walk reports nothing");
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const beforeTablist = index.slice(0, index.indexOf(ACMM.tab.slice(1, -1)));
+  const focusableTags = (beforeTablist.match(/<a\s|<button|<input|<select|<textarea/g) ?? []).length;
+  assert.ok(focusableTags > 0, "index.html carries no focusable tags before the ACMM tablist — the bound pin would pass vacuously");
+  assert.ok(
+    KEYBOARD.acmmMaxTabs > focusableTags,
+    `acmmMaxTabs (${KEYBOARD.acmmMaxTabs}) must exceed the ${focusableTags} focusable tags index.html lays out before the ACMM tablist, or the walk cannot reach a level button`,
+  );
+});
+
 test("live tree: the gate queries the ACMM tablist selectors the markup carries, and the clicked level exists", () => {
   const index = readFileSync(join(ROOT, "index.html"), "utf8");
   for (const selector of [ACMM.root, ACMM.level, ACMM.tab, ACMM.panel]) {
@@ -1035,9 +1588,13 @@ test("live tree: the gate queries the hero carousel selectors the markup carries
 });
 
 test("live tree: the default-motion step queries the selectors the markup carries, on a page, viewport and scheme the matrix renders", () => {
-  const index = readFileSync(join(ROOT, "index.html"), "utf8");
-  for (const selector of [MOTION.heroRoot, MOTION.heroSlide, MOTION.carouselRoot, MOTION.carouselTrack, MOTION.carouselSlide, MOTION.carouselNext, MOTION.carouselControls]) {
-    assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
+  const index = readFileSync(join(ROOT, MOTION.page), "utf8");
+  const projects = readFileSync(join(ROOT, MOTION.projectsPage), "utf8");
+  for (const selector of [MOTION.heroRoot, MOTION.heroSlide]) {
+    assert.ok(index.includes(selector.slice(1, -1)), `${MOTION.page} no longer carries ${selector}`);
+  }
+  for (const selector of [MOTION.carouselRoot, MOTION.carouselTrack, MOTION.carouselSlide, MOTION.carouselNext, MOTION.carouselControls]) {
+    assert.ok(projects.includes(selector.slice(1, -1)), `${MOTION.projectsPage} no longer carries ${selector}`);
   }
   // The mirrored selectors must not drift from the configs the reduce-motion
   // matrix already pins to the markup.
@@ -1048,7 +1605,10 @@ test("live tree: the default-motion step queries the selectors the markup carrie
   assert.equal(MOTION.carouselSlide, CAROUSEL.slide, "MOTION.carouselSlide must mirror CAROUSEL.slide");
   assert.equal(MOTION.carouselNext, CAROUSEL.next, "MOTION.carouselNext must mirror CAROUSEL.next");
   assert.equal(MOTION.carouselCurrentClass, CAROUSEL.currentClass, "MOTION.carouselCurrentClass must mirror CAROUSEL.currentClass");
-  assert.ok(PAGES.includes(MOTION.page), "the default-motion page must be one the gate renders");
+  assert.ok(PAGES.includes(MOTION.page), "the default-motion hero page must be one the gate renders");
+  assert.ok(PAGES.includes(MOTION.projectsPage), "the default-motion projects page must be one the gate renders");
+  assert.equal(MOTION.projectsPage, CAROUSEL.page, "MOTION.projectsPage must mirror CAROUSEL.page");
+  assert.equal(MOTION.page, HERO.page, "MOTION.page must mirror HERO.page");
   assert.ok(SCHEMES.includes(MOTION.scheme), `MOTION names scheme "${MOTION.scheme}" but SCHEMES does not`);
   assert.ok(["reduce", "no-preference"].includes(MOTION.reducedMotion), `${JSON.stringify(MOTION.reducedMotion)} is not a token Playwright's reducedMotion option takes`);
   // The render must happen where the projects track actually scrolls, or the
@@ -1058,11 +1618,12 @@ test("live tree: the default-motion step queries the selectors the markup carrie
 });
 
 test("live tree: the default-motion timings track the page scripts' intervals and bound every wait", () => {
-  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const index = readFileSync(join(ROOT, MOTION.page), "utf8");
+  const projects = readFileSync(join(ROOT, MOTION.projectsPage), "utf8");
   const heroInterval = Number(/AUTO_ROTATE_MS\s*=\s*(\d+)/.exec(index)?.[1]);
-  const projectsInterval = Number(/AUTO_ADVANCE_MS\s*=\s*(\d+)/.exec(index)?.[1]);
-  assert.ok(heroInterval > 0, "index.html no longer pins AUTO_ROTATE_MS — the hero interval the default-motion step waits for");
-  assert.ok(projectsInterval > 0, "index.html no longer pins AUTO_ADVANCE_MS — the projects interval the default-motion step waits past");
+  const projectsInterval = Number(/AUTO_ADVANCE_MS\s*=\s*(\d+)/.exec(projects)?.[1]);
+  assert.ok(heroInterval > 0, `${MOTION.page} no longer pins AUTO_ROTATE_MS — the hero interval the default-motion step waits for`);
+  assert.ok(projectsInterval > 0, `${MOTION.projectsPage} no longer pins AUTO_ADVANCE_MS — the projects interval the default-motion step waits past`);
   assert.equal(MOTION.heroIntervalMs, heroInterval, "MOTION.heroIntervalMs must track the hero script's AUTO_ROTATE_MS");
   const slowest = Math.max(heroInterval, projectsInterval);
   assert.ok(MOTION.advanceTimeoutMs >= slowest * 1.5, `advanceTimeoutMs (${MOTION.advanceTimeoutMs}ms) must bound a full interval of the slower carousel (${slowest}ms) plus slack, or a dead timer looks merely slow`);
@@ -1081,6 +1642,60 @@ test("live tree: the engines that assess the projects carousel under default mot
   }
   assert.ok(MOTION.projectsEngines.includes("chromium"), "chromium must assess the projects carousel under default motion — it is the engine both seeded regressions shipped on, and its headless build performs the smooth scrollTo");
   assert.equal(new Set(MOTION.projectsEngines).size, MOTION.projectsEngines.length, "engine names must be unique");
+});
+
+test("live tree: the no-JavaScript step queries the selectors the markup carries, on the engine the gate renders, mirroring the matrix configs", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const stories = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  // The selectors must exist on the pages the config scopes them to.
+  assert.ok(index.includes(NO_JS.heroSlide.slice(1, -1)), `index.html no longer carries ${NO_JS.heroSlide}`);
+  assert.ok(index.includes('class="hero-controls"'), `index.html no longer carries the hero-controls class the .no-js rule hides`);
+  assert.ok(stories.includes(NO_JS.storyOpen.slice(1, -1)), `stories/index.html no longer carries ${NO_JS.storyOpen}`);
+  assert.ok(index.includes(NO_JS.levelPanel.slice(1, -1)), `index.html no longer carries ${NO_JS.levelPanel}`);
+  // The mirrored selectors and pages must not drift from the configs the
+  // script-enabled matrix already pins to the markup.
+  assert.equal(NO_JS.heroSlide, HERO.slide, "NO_JS.heroSlide must mirror HERO.slide");
+  assert.equal(NO_JS.heroPage, HERO.page, "NO_JS.heroPage must mirror HERO.page");
+  assert.equal(NO_JS.storyOpen, STORY_DIALOG.open, "NO_JS.storyOpen must mirror STORY_DIALOG.open");
+  assert.equal(NO_JS.storyPage, STORY_DIALOG.page, "NO_JS.storyPage must mirror STORY_DIALOG.page");
+  assert.equal(NO_JS.levelPanel, ACMM.panel, "NO_JS.levelPanel must mirror ACMM.panel");
+  assert.equal(NO_JS.levelsPage, ACMM.page, "NO_JS.levelsPage must mirror ACMM.page");
+  // The engine must be one the gate renders — Chromium alone is enough, since
+  // no page script runs and engine differences reduce to CSS rendering.
+  assert.ok(ENGINES.some((engine) => engine.name === NO_JS.engine), `NO_JS names engine "${NO_JS.engine}" but ENGINES does not render it`);
+});
+
+test("live tree: the no-JavaScript class marker is asserted exactly on the rendered pages that ship the class and the toggle", () => {
+  // The pages whose <html> ships the no-js class — the state the one-line
+  // toggle replaces with `js` when JavaScript runs. 404.html carries no
+  // scripts at all, so it has no JavaScript state to fall back from and must
+  // stay out of the marker scope (the same shape the scheme marker's page
+  // list tracks for the stylesheet linkers, #470).
+  const shippers = PAGES.filter((page) => new RegExp(`<html[^>]*class="[^"]*\\b${NO_JS.htmlClass}\\b`).test(readFileSync(join(ROOT, page), "utf8")));
+  assert.ok(shippers.length >= 2, `fewer than two rendered pages ship the ${NO_JS.htmlClass} class — the marker scope would pass vacuously (found ${JSON.stringify(shippers)})`);
+  assert.deepEqual(
+    [...NO_JS.classPages].sort(),
+    [...shippers].sort(),
+    `NO_JS.classPages must be exactly the rendered pages that ship the ${NO_JS.htmlClass} class on <html> — a page shipping it outside the scope renders unasserted, a page inside it without the class asserts a state it never had`,
+  );
+  // Every page in the scope must also carry the toggle, or the marker could
+  // never fail and would assert nothing.
+  for (const page of NO_JS.classPages) {
+    assert.ok(readFileSync(join(ROOT, page), "utf8").includes(`classList.replace('${NO_JS.htmlClass}', 'js')`), `${page} no longer carries the one-line class toggle — the no-JavaScript class marker would always pass`);
+  }
+});
+
+test("live tree: style.css keeps the .no-js rules and the .js scope the fallback layout composes from", () => {
+  // The rendered gate asserts these rules compose in a real browser; these
+  // pins make a renamed rule fail the fast suite first, with the rule's own
+  // name in the message.
+  const css = readFileSync(join(ROOT, "style.css"), "utf8");
+  assert.ok(css.includes(".no-js .hero-slide:not(:first-child)"), "style.css no longer hides the fallback hero's later slides — the no-JavaScript hero would stack every slide");
+  assert.ok(css.includes(".no-js .hero-controls"), "style.css no longer hides the hero controls without JavaScript — the carousel's dead controls would render");
+  assert.ok(css.includes(".no-js [data-story-open]"), "style.css no longer hides the story openers without JavaScript — the #216 dead-opener shape would return");
+  // The stacked-panel composition must stay .js-scoped: unscoped, the level
+  // panels overlap and the fallback ladder hides five levels of content.
+  assert.ok(css.includes(".js .level-detail"), "style.css no longer scopes the stacked level panels to .js — without JavaScript the fallback ladder would stack them on top of each other");
 });
 
 test("live tree: the prefixes the runtime-error collector ignores are exactly the project sites check-links.sh probes live", () => {

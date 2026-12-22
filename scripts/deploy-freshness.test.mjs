@@ -6,21 +6,29 @@
 // verdict (failed, unrecognised or stuck deployment, stalled behind main,
 // diverged from main's history, in flight, catching up, quiet-but-current), the
 // wiring of the step into links.yml, and the CLI end to end against a fake
-// `gh` on PATH. Zero dependencies.
+// `gh` on PATH. The `--siblings` pass (#511) extends the same rule to the
+// sibling Pages project repos behind check-links.sh's PROJECT_SITES prefixes:
+// fixtures cover the parser that reads each entry's `# owner/repo` comment, the
+// wiring of the pass into links.yml, the CLI end to end against a fake `gh`
+// answering per-repo API calls, and the live tree's pins — every PROJECT_SITES
+// entry must name its sibling repo, and the availability runbook must carry a
+// triage row for a sibling deploy stalled behind its main. Zero dependencies.
 // Usage: node --test scripts/deploy-freshness.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { STALENESS_HOURS, deploymentProblems, newestDeployment, newestStatus, wiringProblems } from "./deploy-freshness.mjs";
+import { STALENESS_HOURS, deploymentProblems, newestDeployment, newestStatus, projectSiteRepos, wiringProblems } from "./deploy-freshness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const TOOL = join(HERE, "deploy-freshness.mjs");
 const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
+const CHECKER = join(HERE, "check-links.sh");
+const RUNBOOK = join(ROOT, "runbooks", "availability-failure.md");
 const NOW = new Date("2026-12-20T12:00:00Z");
 const HEAD = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 const OLD = "f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3b2a1f6e5";
@@ -96,6 +104,32 @@ test("fixture: a deployment ahead of this run's HEAD passes (a push raced the pr
     [`the deployed commit ${OLD} differs from main HEAD ${HEAD} but no comparison was given`]);
 });
 
+const SITES_FIXTURE = `PROJECT_SITES=(
+  /software-factory/   # hivecommons/software-factory
+
+  '/quoted-site/'      # hivecommons/quoted
+  "/double-quoted/"    # hivecommons/double
+  /no-comment/
+  /wrong-comment/      # not-a-repo-slug
+  /prose-comment/      # served by hivecommons/prose but only in prose after a word
+)
+`;
+
+test("fixture: projectSiteRepos pairs each PROJECT_SITES prefix with the owner/repo its comment names", () => {
+  assert.deepEqual(projectSiteRepos(SITES_FIXTURE), [
+    { prefix: "/software-factory/", repo: "hivecommons/software-factory" },
+    { prefix: "/quoted-site/", repo: "hivecommons/quoted" },
+    { prefix: "/double-quoted/", repo: "hivecommons/double" },
+    { prefix: "/no-comment/", repo: null },
+    { prefix: "/wrong-comment/", repo: null },
+    // The repo must be the comment's first word: a prose comment naming it
+    // later is not the machine-readable form, so it reads as absent.
+    { prefix: "/prose-comment/", repo: null },
+  ]);
+  assert.deepEqual(projectSiteRepos(SITES_FIXTURE.replace("PROJECT_SITES=(", "OTHER=(")), []);
+  assert.deepEqual(projectSiteRepos("PROJECT_SITES=(\n)\n"), []);
+});
+
 const WIRED_YAML = `name: Link check
 
 on:
@@ -125,23 +159,54 @@ jobs:
           GH_REPO: \${{ github.repository }}
           HEAD_SHA: \${{ github.sha }}
         run: node scripts/deploy-freshness.mjs
+      - name: Check the sibling project-site deployments are current
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: node scripts/deploy-freshness.mjs --siblings
+`;
+
+const MAIN_STEP = `      - name: Check the Pages deployment is current
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+          HEAD_SHA: \${{ github.sha }}
+        run: node scripts/deploy-freshness.mjs
+`;
+const SIBLING_STEP = `      - name: Check the sibling project-site deployments are current
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: node scripts/deploy-freshness.mjs --siblings
 `;
 
 test("fixture: a wired availability job passes; a dropped step, permission, HEAD_SHA or GH_TOKEN is reported", () => {
   assert.deepEqual(wiringProblems(WIRED_YAML), []);
   assert.deepEqual(wiringProblems("name: x\njobs:\n  links:\n"), ["links.yml has no availability job to carry the deploy-freshness step"]);
-  const noStep = wiringProblems(WIRED_YAML.replace("      - name: Check the Pages deployment is current\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          HEAD_SHA: \${{ github.sha }}\n        run: node scripts/deploy-freshness.mjs\n", ""));
+  const noStep = wiringProblems(WIRED_YAML.replace(MAIN_STEP, ""));
   assert.deepEqual(noStep, [
     "the availability job does not run scripts/deploy-freshness.mjs: a stalled Pages deploy keeps every check green (#442)",
     "the deploy-freshness step does not pass HEAD_SHA: ${{ github.sha }}, the main HEAD the deployment is compared against",
-    "the deploy-freshness step does not pass GH_TOKEN: ${{ github.token }}, so its gh calls cannot authenticate",
   ], noStep.join("\n"));
+  // The sibling pass is a separate step (#511): dropping it reopens the blind
+  // spot for the project sites even with the main step intact.
+  const noSibling = wiringProblems(WIRED_YAML.replace(SIBLING_STEP, ""));
+  assert.deepEqual(noSibling, ["the availability job does not run scripts/deploy-freshness.mjs --siblings: a stalled sibling project-site deploy serves stale homepage-hero content with every check green (#511)"], noSibling.join("\n"));
   const noPerm = wiringProblems(WIRED_YAML.replace("      deployments: read\n", ""));
   assert.deepEqual(noPerm, ["the availability job grants no `deployments: read` permission, so the deploy-freshness step cannot read the Pages deployment"]);
   const noSha = wiringProblems(WIRED_YAML.replace("HEAD_SHA: \${{ github.sha }}", "HEAD_SHA: hardcoded"));
   assert.deepEqual(noSha, ["the deploy-freshness step does not pass HEAD_SHA: ${{ github.sha }}, the main HEAD the deployment is compared against"]);
   const noToken = wiringProblems(WIRED_YAML.replace("GH_TOKEN: \${{ github.token }}", "GH_TOKEN: x"));
-  assert.deepEqual(noToken, ["the deploy-freshness step does not pass GH_TOKEN: ${{ github.token }}, so its gh calls cannot authenticate"]);
+  assert.deepEqual(noToken, ["a deploy-freshness step does not pass GH_TOKEN: ${{ github.token }}, so its gh calls cannot authenticate"], noToken.join("\n"));
+  const noSiblingToken = wiringProblems(WIRED_YAML.replace(SIBLING_STEP, SIBLING_STEP.replace("GH_TOKEN: \${{ github.token }}", "GH_TOKEN: x")));
+  assert.deepEqual(noSiblingToken, ["a deploy-freshness step does not pass GH_TOKEN: ${{ github.token }}, so its gh calls cannot authenticate"], noSiblingToken.join("\n"));
+  // An availability job that runs neither pass (so no run lines and no tokens
+  // exist to count) is reported on every axis at once.
+  const bare = "name: x\njobs:\n  availability:\n    steps:\n      - run: curl https://hivecommons.dev/\n  links:\n    steps:\n      - run: echo hi\n";
+  assert.deepEqual(wiringProblems(bare), [
+    "the availability job does not run scripts/deploy-freshness.mjs: a stalled Pages deploy keeps every check green (#442)",
+    "the availability job does not run scripts/deploy-freshness.mjs --siblings: a stalled sibling project-site deploy serves stale homepage-hero content with every check green (#511)",
+    "the availability job grants no `deployments: read` permission, so the deploy-freshness step cannot read the Pages deployment",
+    "the deploy-freshness step does not pass HEAD_SHA: ${{ github.sha }}, the main HEAD the deployment is compared against",
+  ], bare);
 });
 
 test("CLI: reads the deployments API through gh and passes on a current successful deployment", () => {
@@ -198,6 +263,119 @@ esac
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
+});
+
+test("CLI: --siblings reads the sibling list from check-links.sh and checks each sibling's deployment against its own main", () => {
+  const bin = mkdtempSync(join(tmpdir(), "deploy-freshness-siblings-"));
+  const fixtures = join(bin, "fixtures");
+  try {
+    // Fake `gh api <path>` keyed by repository: the sibling pass asks the same
+    // three endpoints of each repo PROJECT_SITES names, plus that repo's main
+    // HEAD. Per-repo answers come from fixture files ($FAKE_DIR/<repo>.sha,
+    // .state, .age, .gone) the test writes per scenario, so the fake answers
+    // whatever repos scripts/check-links.sh declares.
+    writeFileSync(join(bin, "gh"), `#!/bin/sh
+repo="$(printf '%s' "$2" | sed -n 's|^repos/\\([^/]*\\)/\\([^/]*\\)/.*|\\1/\\2|p')"
+key="$(printf '%s' "$repo" | tr '/-' '__')"
+dir="$FAKE_DIR/$key"
+case "$2" in
+  repos/*/commits/main)
+    if [ -f "$dir.gone" ]; then echo "gh: Not Found" >&2; exit 1; fi
+    printf '{"sha":"%s"}\\n' "$(cat "$dir.head")" ;;
+  repos/*/deployments\\?environment=github-pages\\&per_page=10)
+    if [ -f "$dir.none" ]; then printf '[]\\n'; exit 0; fi
+    printf '[{"id":7,"sha":"%s","created_at":"%s"}]\\n' "$(cat "$dir.sha")" "$(date -u -d "@$(( $(date -u +%s) - $(cat "$dir.age") * 3600 ))" +%Y-%m-%dT%H:%M:%SZ)" ;;
+  repos/*/deployments/7/statuses\\?per_page=100)
+    printf '[{"id":2,"state":"%s"}]\\n' "$(cat "$dir.state")" ;;
+  repos/*/compare/*)
+    if [ -n "$FAKE_COMPARE_FAIL" ]; then echo "gh: Not Found" >&2; exit 1; fi
+    printf '{"status":"%s"}\\n' "$FAKE_COMPARE" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 3 ;;
+esac
+`);
+    chmodSync(join(bin, "gh"), 0o755);
+    // The pass reads the real scripts/check-links.sh, so the sibling repos it
+    // checks are the ones that file names — the fixtures cover them all, and
+    // a new PROJECT_SITES entry is checked automatically.
+    const sites = projectSiteRepos(readFileSync(CHECKER, "utf8"));
+    assert.ok(sites.length >= 2, `could not read PROJECT_SITES from scripts/check-links.sh (found ${JSON.stringify(sites)})`);
+    const writeSites = (perRepo) => {
+      rmSync(fixtures, { recursive: true, force: true });
+      mkdirSync(fixtures);
+      for (const { repo } of sites) {
+        const f = perRepo[repo] ?? {};
+        const base = join(fixtures, repo.replace(/[-/]/g, "_"));
+        if (f.gone) writeFileSync(`${base}.gone`, "1");
+        if (f.none) writeFileSync(`${base}.none`, "1");
+        writeFileSync(`${base}.head`, f.head ?? HEAD);
+        writeFileSync(`${base}.sha`, f.sha ?? HEAD);
+        writeFileSync(`${base}.state`, f.state ?? "success");
+        writeFileSync(`${base}.age`, String(f.ageHours ?? 1));
+      }
+    };
+    const run = () => spawnSync(process.execPath, [TOOL, "--siblings"], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_DIR: fixtures, FAKE_COMPARE: "ahead" },
+    });
+
+    writeSites({});
+    const ok = run();
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    for (const { repo } of sites) {
+      assert.match(ok.stdout, new RegExp(`${repo}: github-pages deployment ${HEAD} \\(success, `), ok.stdout);
+    }
+
+    // One sibling stalled behind its own main (the #511 shape): the other
+    // stays green, and both are still probed before the pass fails.
+    const [stalledRepo, healthyRepo] = [sites[0].repo, sites[1].repo];
+    writeSites({ [stalledRepo]: { sha: OLD, ageHours: 50 } });
+    const stalled = run();
+    assert.equal(stalled.status, 1, stalled.stdout + stalled.stderr);
+    assert.match(stalled.stdout, new RegExp(`::error::${stalledRepo.replace(/\//g, "\\/")}: Pages is serving .* \\(50 h old, limit 48 h\\)`));
+    assert.match(stalled.stdout, new RegExp(`${healthyRepo.replace(/\//g, "\\/")}: github-pages deployment ${HEAD} \\(success, `));
+
+    // A sibling whose main HEAD cannot be read (repo gone or branch renamed)
+    // is reported, not crashed on.
+    writeSites({ [healthyRepo]: { gone: true } });
+    const gone = run();
+    assert.equal(gone.status, 1, gone.stdout + gone.stderr);
+    assert.match(gone.stdout, new RegExp(`::error::${healthyRepo.replace(/\//g, "\\/")}: could not read the main HEAD of ${healthyRepo.replace(/\//g, "\\/")}`));
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+// The sibling pass can now fail the job on a stalled sibling deploy; the
+// availability runbook's triage table must tell the on-call what that symptom
+// is and where to fix it (the sibling repo, not this one).
+export function runbookSiblingProblems(markdown) {
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /sibling deploy check fails/i.test(l) && /stalled behind/i.test(l))) {
+    return ["runbooks/availability-failure.md has no triage row for a sibling project-site deploy stalled behind its main (the --siblings pass now fails on it)"];
+  }
+  return [];
+}
+
+test("fixture: a triage row for a sibling deploy stalled behind its main passes; a missing row is reported", () => {
+  const row = "# Runbook\n\n| Symptom | Cause | Action |\n|---|---|---|\n| Sibling deploy check fails: a project site's deployment is stalled behind that sibling repo's main | the sibling's Pages build stopped | triage in that repo |\n";
+  assert.deepEqual(runbookSiblingProblems(row), []);
+  const missing = "runbooks/availability-failure.md has no triage row for a sibling project-site deploy stalled behind its main (the --siblings pass now fails on it)";
+  assert.deepEqual(runbookSiblingProblems("# Runbook\n\n| Symptom | Cause |\n|---|---|\n| 5xx | degradation |\n"), [missing]);
+  assert.deepEqual(runbookSiblingProblems("The sibling pass may fail, but only in prose.\n"), [missing]);
+});
+
+test("check-links.sh: every PROJECT_SITES prefix names the sibling Pages repo that serves it", () => {
+  const sites = projectSiteRepos(readFileSync(CHECKER, "utf8"));
+  assert.ok(sites.length >= 2, `PROJECT_SITES in scripts/check-links.sh is empty; the --siblings pass needs at least one entry`);
+  for (const { prefix, repo } of sites) {
+    assert.match(prefix, /^\/[^\s/]+\/$/, `${prefix} is not a /-delimited directory prefix`);
+    assert.match(repo ?? "", /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/,
+      `${prefix} carries no "# owner/repo" comment naming the sibling repo whose Pages deployment the --siblings pass checks; add one (scripts/deploy-freshness.mjs reads it)`);
+  }
+});
+
+test("runbooks/availability-failure.md covers a sibling project-site deploy stalled behind its main", () => {
+  assert.deepEqual(runbookSiblingProblems(readFileSync(RUNBOOK, "utf8")), []);
 });
 
 test("links.yml: the availability job runs the deploy-freshness step with the permissions and inputs it needs", () => {

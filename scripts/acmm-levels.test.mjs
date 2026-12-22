@@ -183,6 +183,30 @@ test("page markup: one ACMM root, six levels with tabs, six matching panels", ()
   assert.equal((html.match(/class="level-detail is-active"/g) || []).length, 1, "exactly one panel pre-marked active");
 });
 
+test("page markup: the ACMM band and llms.txt link the canonical policy matrix", () => {
+  // The tablist is the site's deepest ACMM explanation; without an outbound
+  // link the org's differentiating concept has no citable URL, and llms.txt
+  // (the crawler-facing summary) omits it entirely (#509). Strip inline
+  // scripts so selector strings in the JS don't count as markup.
+  const POLICY_MATRIX = "https://docs.hivecommons.dev/docs/hive/acmm-policy-matrix";
+  const ADR = "https://docs.hivecommons.dev/docs/hive/reference/architecture-decision-records/0003-acmm-autonomy-levels";
+  const html = readFileSync(PAGE, "utf8").replace(/<script>[\s\S]*?<\/script>/g, "");
+  const start = html.indexOf('id="hive"');
+  const end = html.indexOf('id="hive-in-practice"');
+  assert.ok(start >= 0 && end > start, "What Hive does band found");
+  const band = html.slice(start, end);
+  const g = band.indexOf("Governance enforced in code");
+  assert.ok(g >= 0, "governance pillar found");
+  const pillar = band.slice(g, band.indexOf("</article>", g));
+  assert.ok(pillar.includes(`href="${POLICY_MATRIX}"`), "governance pillar links the policy matrix");
+  const ladder = band.slice(band.indexOf("data-acmm-levels"), band.indexOf('class="agents-line"'));
+  assert.ok(ladder.includes(`href="${POLICY_MATRIX}"`), "ACMM tablist links the policy matrix");
+  assert.ok(ladder.includes(`href="${ADR}"`), "ACMM tablist links the autonomy-levels ADR");
+  const llms = readFileSync(join(HERE, "..", "llms.txt"), "utf8");
+  assert.ok(/ACMM/.test(llms), "llms.txt mentions ACMM");
+  assert.ok(llms.includes(POLICY_MATRIX), "llms.txt links the policy matrix");
+});
+
 test("boot normalises state: active level gets roving tabindex and panels get aria-hidden", () => {
   const t = boot();
   assertActive(t, 0);

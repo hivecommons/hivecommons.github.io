@@ -8,6 +8,8 @@ export const HARNESSED_SCRIPTS = {
   "index.html": [
     { hook: "[data-hero-carousel]", harness: "scripts/carousels.test.mjs" },
     { hook: "[data-acmm-levels]", harness: "scripts/acmm-levels.test.mjs" },
+  ],
+  "projects/index.html": [
     { hook: "[data-carousel]", harness: "scripts/carousels.test.mjs" },
   ],
   "stories/index.html": [

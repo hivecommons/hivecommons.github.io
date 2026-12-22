@@ -268,20 +268,29 @@ for (const page of pages) {
 
 test("index.html: the interactive scripts' data-* hooks are the ones the stub-DOM tests exercise", () => {
   const hooks = scriptDataHooks(readFileSync(join(ROOT, "index.html"), "utf8"));
-  for (const expected of ["data-hero-carousel", "data-hero-slide", "data-acmm-levels", "data-acmm-panel", "data-carousel", "data-car-track"]) {
+  for (const expected of ["data-hero-carousel", "data-hero-slide", "data-acmm-levels", "data-acmm-panel"]) {
     assert.ok(hooks.includes(expected), `expected inline scripts to query [${expected}]; got ${hooks.join(", ")}`);
   }
 });
 
-test("index.html: Crux is the second project, with getting-started and source links", () => {
-  const html = readFileSync(join(ROOT, "index.html"), "utf8");
+test("projects/index.html: the projects carousel script's data-* hooks are the ones the stub-DOM tests exercise", () => {
+  const hooks = scriptDataHooks(readFileSync(join(ROOT, "projects", "index.html"), "utf8"));
+  for (const expected of ["data-carousel", "data-car-track"]) {
+    assert.ok(hooks.includes(expected), `expected inline scripts to query [${expected}]; got ${hooks.join(", ")}`);
+  }
+});
+
+test("projects/index.html: Crux is the second project, with getting-started, source and releases links", () => {
+  const html = readFileSync(join(ROOT, "projects", "index.html"), "utf8");
   const cards = [...html.matchAll(/<li class="slide" data-slide>([\s\S]*?)<\/li>/g)];
   assert.match(cards[0][1], /<h3>Hive\b/);
   assert.match(cards[1][1], /<h3>Crux\b/);
   assert.equal(cards.filter(card => /<h3>Crux\b/.test(card[1])).length, 1);
   assert.match(cards[1][1], /href="https:\/\/docs\.hivecommons\.dev\/docs\/crux\/overview\/introduction"/);
   assert.match(cards[1][1], /href="https:\/\/github\.com\/hivecommons\/crux"/);
+  assert.match(cards[1][1], /href="https:\/\/github\.com\/hivecommons\/crux\/releases"/, "the catalog links the canonical releases page instead of pinning a version (#495's drift class)");
   assert.match(cards[1][1], /<div class="card">/);
+  assert.doesNotMatch(cards[1][1], /v\d+\.\d+\.\d+/, "a pinned version on the card is a copy that drifts");
 });
 
 test("stories/index.html: Crux contributors can select their project", () => {
