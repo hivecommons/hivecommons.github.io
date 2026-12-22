@@ -30,8 +30,9 @@ jobs:
     steps:
       # The probe's body checks read the committed tree: the soft-404 pattern
       # from scripts/check-links.sh, the homepage's expected <title> from
-      # index.html and the rendering assets to probe (below). Without a
-      # checkout those markers and that asset list cannot be derived.
+      # index.html, the rendering assets to probe and the featured talks'
+      # YouTube video ids to check (below). Without a checkout those markers
+      # and those lists cannot be derived.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -73,8 +74,27 @@ jobs:
             refs="$(sed -n 's/.*url(\([^)]*\)).*$/\1/p' "${css#/}" | tr -d "\"'" | grep -E '^/[^/]' || true)"
             asset_paths="$asset_paths $refs"
           done <<< "$stylesheets"
+          # Slow origins and masked retries (#518): recording only the final
+          # HTTP status let a degraded origin that answered 200 in 10-25s pass
+          # every 6-hourly check green until the 30s --max-time cliff turned it
+          # into an outage, while --retry 2 silently absorbed up to two
+          # transient faults per URL. Each curl below therefore writes out
+          # %{time_total} with the status and the per-URL log line prints it;
+          # any page or rendering asset — the requests against this site's own
+          # origin — that answers slower than SLOW_SECONDS fails the probe
+          # (10s is far above the sub-second a healthy Pages origin answers in
+          # and below --max-time, so only real degradation trips it; the oEmbed
+          # probe measures YouTube, not this origin, so it prints its duration
+          # but is exempt from the threshold). Each curl also runs with --fail
+          # and captures its stderr into $err: every retried attempt — a
+          # transport error, or with --fail a retryable HTTP status — leaves
+          # its error line there, so a 200 that only arrived after a retry is
+          # reported with a ::warning:: instead of passing as a clean
+          # first-try success.
+          SLOW_SECONDS=10
           body="$(mktemp)"
-          trap 'rm -f "$body"' EXIT
+          err="$(mktemp)"
+          trap 'rm -f "$body" "$err"' EXIT
           probed=0
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
@@ -88,14 +108,32 @@ jobs:
             # `|| true` keeps a curl transport failure (DNS, TLS, timeout) from
             # tripping `set -e` before the ::error:: line below is printed;
             # --write-out still yields 000 in that case, which fails the != 200 test.
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$url" || true)
+            # --fail makes a retryable HTTP status a curl error too, so --retry
+            # retries it and the attempt's error line lands in $err (#518).
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             probed=$((probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Live page $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
+            fi
+            # Whole seconds are enough at a 10s threshold.
+            seconds="${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live page $url answered HTTP $status in ${duration}s, over the ${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
             fi
             if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then
               echo "::error::Live page $url returned HTTP 200 with an error-page body (soft 404)"
@@ -107,7 +145,7 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-            echo "$url returned HTTP $status"
+            echo "$url returned HTTP $status in ${duration}s"
           done
           # Probe the rendering assets the same way: every one before failing
           # so the log shows how far the break reaches, HTTP 200 plus a
@@ -117,14 +155,30 @@ jobs:
           asset_probed=0
           for path in $asset_paths; do
             url="https://hivecommons.dev$path"
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$url" || true)
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             asset_probed=$((asset_probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Live asset $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
+            fi
+            # Same slow-origin threshold as the pages: same origin, same CDN.
+            seconds="${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live asset $url answered HTTP $status in ${duration}s, over the ${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
             fi
             if [[ ! -s "$body" ]]; then
               echo "::error::Live asset $url returned HTTP 200 with an empty body"
@@ -136,8 +190,46 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-            echo "$url returned HTTP $status"
+            echo "$url returned HTTP $status in ${duration}s"
           done
+          # Featured talks (#510): the homepage's flagship talks are
+          # youtube-nocookie.com embeds, and that embed endpoint answers
+          # HTTP 200 with an error player for a video that was deleted or
+          # made private — every check above passes while each visitor sees
+          # YouTube's "Video unavailable" frame in the section that carries
+          # the org's external proof points. YouTube's oEmbed endpoint is
+          # the one keyless probe that distinguishes playability: 200 for
+          # an available video, 400 for a nonexistent id. Derive every
+          # embed id from the checkout (any page's, not only the
+          # homepage's, so adding or moving a talk cannot rot the list)
+          # and require each to answer 200.
+          video_probed=0
+          while IFS= read -r video_id; do
+            [[ -n "$video_id" ]] || continue
+            oembed_url="https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D${video_id}&format=json"
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$oembed_url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
+            video_probed=$((video_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
+              failed=$((failed + 1))
+              continue
+            fi
+            # No slow-origin threshold here: oEmbed latency measures YouTube,
+            # not this site's origin. A masked retry is still worth a warning.
+            if [[ -s "$err" ]]; then
+              echo "::warning::YouTube's oEmbed endpoint answered 200 for video $video_id only after curl retried past a transient fault (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
+          done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
+            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
           # Insecure-origin enforcement (#502): every probe above speaks TLS, so
           # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
           # over plain HTTP to any visitor arriving on the insecure scheme while
@@ -150,9 +242,11 @@ jobs:
           # that redirect, counting a failure into the same total so it reaches
           # availability-alert and the runbook unchanged.
           redirect_probed=0
-          insecure_status=$(curl --silent --show-error --head --output "$body" \
-            --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-            --retry 2 --retry-delay 5 http://hivecommons.dev/ || true)
+          status_time=$(curl --silent --show-error --fail --head --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 http://hivecommons.dev/ 2>"$err" || true)
+          insecure_status="${status_time%% *}"
+          duration="${status_time#* }"
           # --head writes the response headers to $body: read the redirect
           # target from the Location header line (the last one, in case a
           # redirect chain or a retry answered more than once) and strip the
@@ -166,10 +260,14 @@ jobs:
             echo "::error::http://hivecommons.dev/ does not redirect to an https URL (Location: \"$insecure_location\")"
             failed=$((failed + 1))
           else
-            echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location"
+            if [[ -s "$err" ]]; then
+              echo "::warning::http://hivecommons.dev/ answered $insecure_status only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location in ${duration}s"
           fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + redirect_probed)) probed pages, rendering assets and the insecure-origin redirect did not return HTTP 200, the right content or the expected https redirect"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + redirect_probed)) probed pages, rendering assets, featured talks and the insecure-origin redirect did not return HTTP 200, the right content, a timely response or the expected https redirect"
             exit 1
           fi
       - name: Check the Pages deployment is current
@@ -358,12 +456,46 @@ jobs:
         # transformation is a deliberate TRANSFORMED_ALLOWLIST edit in the
         # gate, not silent drift.
         run: |
-          gem install github-pages --no-document
+          # The github-pages metagem carries the exact Jekyll and plugin
+          # versions GitHub's Pages builder runs (its runtime deps are `=`
+          # pins), so pinning the metagem's version fixes the toolchain this
+          # job builds with. Without the pin the install re-resolves to
+          # whatever rubygems.org serves at run time (#520). 232 is the
+          # release the Pages builder currently reports; the gem-drift job
+          # below compares the pin with what Pages reports and fails on
+          # drift, so it is bumped deliberately when GitHub moves the
+          # toolchain (workflow-hardening.test.mjs holds the pin in place).
+          gem install github-pages --version 232 --no-document
           jekyll build
           test -f _site/index.html
           test -f _site/.well-known/security.txt
           scripts/check-build-output.sh _site
           scripts/check-build-output.sh --compare _site
+
+  gem-drift:
+    # The build job above pins its github-pages gem install (#520) so the CI
+    # build runs fixed toolchain versions instead of whatever rubygems.org
+    # serves at run time. A pin nothing watches also fails silently in the
+    # other direction: GitHub upgrades the Pages toolchain on their side, the
+    # pin stays put, and the "build the site the way Pages does" job quietly
+    # stops matching production — the mismatch it exists to catch. This job
+    # compares the pinned version with the one GitHub publishes for the Pages
+    # builder and fails naming both, so the pin rotates deliberately. Weekly
+    # and manual dispatch only, never on a PR or push: a GitHub-side
+    # toolchain move is not a contributor's regression, and a drift failure
+    # flows into the weekly-alert tracking issue like any weekly failure.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the pinned github-pages gem matches the Pages toolchain
+        # The pin is read from the checked-out links.yml, so the comparison
+        # cannot rot when the workflow is edited; pages-gem-drift.test.mjs
+        # pins this job's wiring.
+        run: node scripts/pages-gem-drift.mjs
 
   viewport:
     # The rendered-viewport layout gate (#431): the only job that loads the
@@ -426,7 +558,7 @@ jobs:
     # a red scheduled run is emailed only to whoever last edited the cron; open one
     # tracking issue so the failure is seen, as availability-alert does for outages.
     if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [build, links, test, viewport, redirects]
+    needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -445,7 +577,7 @@ jobs:
             gh issue comment "$number" --body "Still failing: $RUN_URL"
           else
             gh issue create --title "$title" \
-              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
+              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, build shows the Jekyll error, and gem-drift names the pinned and live github-pages versions when the CI build's gem pin has drifted from the Pages toolchain."
           fi
 
   weekly-recovered:
@@ -454,7 +586,7 @@ jobs:
     # exactly the jobs weekly-alert reports on. A no-op when no such issue is
     # open.
     if: success() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [build, links, test, viewport, redirects]
+    needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -14,6 +14,16 @@ stylesheet the committed `index.html` links and the self-hosted fonts that style
 references, both derived from the checkout — and fails unless each returns HTTP 200 with
 a non-empty body that is not an error page, so a 404'd or replaced asset on the deployed
 origin cannot pass every scheduled check while the site renders unstyled (#484). The job
+also asks YouTube's oEmbed endpoint about every featured talk the committed pages embed
+(the youtube-nocookie.com iframes in the homepage's Hive in practice section), because the
+embed endpoint itself answers HTTP 200 with an error player for a video that was deleted or
+made private — only oEmbed, 200 for an available video and 400 for a nonexistent one, can
+see a removed talk (#510). Every request is also timed: the job records how long each page,
+asset and talk answer took, fails any page or rendering asset that returns 200 slower than
+a 10-second slow-origin threshold — a degraded origin that is slow but alive now shows red
+in the run history instead of waiting to cross the 30-second timeout and become an outage —
+and reports with a warning annotation when a 200 arrived only after curl retried past a
+transient fault, so an intermittent fault leaves a trace even on a green run (#518). The job
 also fetches the insecure origin `http://hivecommons.dev/` and fails unless it answers
 with a 301/308 redirect to the https site — the answer Pages gives while the repository's
 "Enforce HTTPS" setting is on; with it off, the insecure origin serves the site over
@@ -49,11 +59,15 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages, rendering assets and the insecure-origin redirect` line tells
-   one path (or asset) from every path directly.
+   `N of M probed pages, rendering assets, featured talks and the insecure-origin
+   redirect` line tells one path (or asset, or talk) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
+   A slow-origin error means the URL answered 200 but slower than the 10-second
+   threshold; a `::warning::` annotation means the URL answered 200 only after curl
+   retried past a transient fault — treat warnings that recur on the same URL across
+   runs as degradation, not noise (#518).
 2. Re-run the probe to rule out a transient fault:
    `gh workflow run links.yml --repo hivecommons/hivecommons.github.io`
 3. Check the site directly:
@@ -72,9 +86,11 @@ incident, not two.
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
+| Pages answer 200 but the run fails the slow-origin threshold: one or more URLs answered in more than 10 seconds | Pages/CDN degradation — the origin is alive but slow, invisible to a status-only probe until it crosses the 30-second timeout (#518) | Read each URL's recorded duration in the run's log and compare with earlier runs; check <https://www.githubstatus.com/> for a Pages incident; escalate only if it persists across consecutive runs |
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
 | 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
+| A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
 | The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (the `www` origin has already shown that shape, #496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
@@ -84,9 +100,11 @@ A red probe needs a probe that ran. When the schedule itself has stopped, nothin
 above fires: no red run, no issue. The Link check workflow's `schedule-freshness` job
 covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
 which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`)
-is not `active`, or when its latest scheduled run is older than twice its shortest cron
-cadence. Each `::error::` line names the workflow and either its state or the time and
-URL of its last scheduled run.
+is not `active`, when its latest scheduled run is older than twice its shortest cron
+cadence, or when that run concluded in failure — a workflow that fires on cadence but
+fails every week stays active and fresh, so the red run itself is a freshness problem
+too. Each `::error::` line names the workflow and either its state or the time, URL
+and conclusion of its last scheduled run.
 
 1. `disabled_inactivity`: GitHub disables a public repository's scheduled workflows after
    60 days without repository activity. `disabled_manually`: someone disabled it in the
@@ -99,7 +117,12 @@ URL of its last scheduled run.
 3. Active but stale: check <https://www.githubstatus.com/> for an Actions incident
    delaying schedules, and the workflow's run list for scheduled runs that were queued
    and never started. If the cron was changed on purpose, the limit follows it.
-4. Every outage or link-rot week the schedule missed went unchecked: run the probe and
+4. Active, fresh, but concluded in failure: the schedule fires and the run is red. Open
+   the tracking issue the workflow's alert job holds open (`availability: live-site
+   probe failing`, `link check: weekly scheduled run failing` or `scorecard: weekly
+   scheduled run failing`), read that failed run's log, and fix forward. The job stays
+   red until a scheduled run goes green, the same recovery the tracking issue waits on.
+5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
    a full link check (`gh workflow run links.yml`) before closing the incident.
 
 ## After

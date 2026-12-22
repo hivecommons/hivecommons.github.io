@@ -9,7 +9,12 @@
 // executable bit was lost fails only at run time, and README `## Checks` and the
 // pull request template's `## Checks run locally` are the only inventories a
 // contributor reads. The shellcheck step over those shell scripts (#468) is
-// pinned too, or deleting it would merge green. Each rule has a fixture self-test.
+// pinned too, or deleting it would merge green. CONTRIBUTING.md's
+// `### Required status checks` list is pinned to the jobs that run on every
+// PR/push (#515): the branch protection rule lives in repository settings,
+// not in the tree, so that list is its only in-repo record — without the pin
+// a job added to links.yml merges green while the merge still gates on the
+// old set. Each rule has a fixture self-test.
 // Zero dependencies.
 // Usage: node --test scripts/ci-wiring.test.mjs
 import { test } from "node:test";
@@ -197,6 +202,29 @@ export function nodePinProblems(yaml, contributing) {
     } else if (contributing !== undefined && !new RegExp(`Node\\.js ${version}(?!\\d)`).test(contributing)) {
       problems.push(`CONTRIBUTING.md does not name Node.js ${version}, the major job \`${job.name}\` pins`);
     }
+  }
+  return problems;
+}
+
+// The jobs that run on every pull request are the merge gates: branch
+// protection on `main` is what turns a red `build` or `viewport` into a
+// blocked merge (#515), and that rule lives in repository settings, not in
+// the tree — CONTRIBUTING.md's `### Required status checks` list is its only
+// in-repo record. This rule pins the list to the workflow: it must name
+// every job that runs on every PR/push, and nothing else, so a job added to
+// links.yml cannot merge without the list (and the rule it records) being
+// updated too.
+export function requiredChecksProblems(yaml, contributing) {
+  const section = /^### Required status checks\s*$([\s\S]*?)(?=^#{2,3} |(?![\s\S]))/m.exec(contributing)?.[1];
+  if (section === undefined) return ["CONTRIBUTING.md has no `### Required status checks` section"];
+  const listed = [...section.matchAll(/^- `([A-Za-z0-9_-]+)`[ \t]*$/gm)].map((m) => m[1]);
+  const gates = workflowJobs(yaml).filter((j) => !isGatedByCondition(j.body)).map((j) => j.name);
+  const problems = [];
+  for (const job of gates) {
+    if (!listed.includes(job)) problems.push(`CONTRIBUTING.md \`### Required status checks\` does not list \`${job}\``);
+  }
+  for (const name of listed) {
+    if (!gates.includes(name)) problems.push(`\`${name}\` is listed in CONTRIBUTING.md \`### Required status checks\` but no links.yml job of that name runs on every pull request`);
   }
   return problems;
 }
@@ -478,6 +506,51 @@ test("fixture: a second setup-node job running node/npx must pin the major CONTR
   assert.deepEqual(nodePinProblems(shellOnly, CONTRIB), []);
 });
 
+// CONTRIBUTING.md fixture matching the YAML fixture above: the jobs that run
+// on every PR/push there are links, redirects and test.
+const CONTRIB_OK = `## Before you open a pull request
+
+Local checks prose.
+
+### Required status checks
+
+Branch protection on \`main\` requires:
+
+- \`links\`
+- \`redirects\`
+- \`test\`
+
+Closing prose.
+
+## Finding something to work on
+`;
+
+test("fixture: CONTRIBUTING.md Required status checks names exactly the jobs that run on every PR/push", () => {
+  assert.deepEqual(requiredChecksProblems(YAML, CONTRIB_OK), []);
+  // Order is irrelevant, and the section may close the file (no next heading).
+  const shuffled = CONTRIB_OK.replace("- `links`\n- `redirects`\n- `test`\n", "- `test`\n- `links`\n- `redirects`\n");
+  assert.deepEqual(requiredChecksProblems(YAML, shuffled), []);
+  assert.deepEqual(requiredChecksProblems(YAML, CONTRIB_OK.replace("\n## Finding something to work on\n", "")), []);
+});
+
+test("fixture: a missing section, a missing job and a stale or misspelled entry are reported", () => {
+  assert.deepEqual(requiredChecksProblems(YAML, "## Before you open a pull request\n\nLocal checks prose.\n"), ["CONTRIBUTING.md has no `### Required status checks` section"]);
+  assert.deepEqual(requiredChecksProblems(YAML, CONTRIB_OK.replace("- `redirects`\n", "")), ["CONTRIBUTING.md `### Required status checks` does not list `redirects`"]);
+  assert.deepEqual(requiredChecksProblems(YAML, CONTRIB_OK.replace("- `redirects`\n", "- `redirects-x`\n")), [
+    "CONTRIBUTING.md `### Required status checks` does not list `redirects`",
+    "`redirects-x` is listed in CONTRIBUTING.md `### Required status checks` but no links.yml job of that name runs on every pull request",
+  ]);
+});
+
+test("fixture: a job made conditional in links.yml must leave the list, a new unconditional job must join it", () => {
+  const conditional = YAML.replace("  redirects:\n    runs-on", "  redirects:\n    if: github.event_name == 'schedule'\n    runs-on");
+  assert.deepEqual(requiredChecksProblems(conditional, CONTRIB_OK), [
+    "`redirects` is listed in CONTRIBUTING.md `### Required status checks` but no links.yml job of that name runs on every pull request",
+  ]);
+  const added = YAML.replace("  redirects:\n", "  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: scripts/check-build-output.sh _site\n\n  redirects:\n");
+  assert.deepEqual(requiredChecksProblems(added, CONTRIB_OK), ["CONTRIBUTING.md `### Required status checks` does not list `build`"]);
+});
+
 test("fixture: shell scripts without an executable bit are reported", () => {
   assert.deepEqual(modeProblems([{ name: "a.sh", mode: 0o100755 }, { name: "b.mjs", mode: 0o100644 }]), []);
   assert.deepEqual(modeProblems([{ name: "a.sh", mode: 0o100644 }]), ["a.sh is not executable (CI runs it directly)"]);
@@ -495,6 +568,10 @@ test("links.yml: every scripts/ gate and self-test is run by an unconditional st
 
 test("links.yml: every job that runs node/npx on a setup-node pin uses a Node major CONTRIBUTING.md names", () => {
   assert.deepEqual(nodePinProblems(yaml, readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
+});
+
+test("CONTRIBUTING.md `### Required status checks` names exactly the links.yml jobs that run on every pull request", () => {
+  assert.deepEqual(requiredChecksProblems(yaml, readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
 });
 
 test("links.yml: runs on pull_request and on push to main", () => {
