@@ -338,8 +338,15 @@ export const HERO = {
 // is left out until a CI run shows its headless build animates the smooth
 // scroll; adding it is then a one-name change. The hero assertions need no
 // scrolling (its slides toggle `hidden`), so they run on every engine.
+//
+// #517 graduated the projects carousel to projects/index.html, so the two
+// carousels no longer share a page: the render is split per page. `page` is
+// the hero's page (index.html) and is rendered with the hero assertions only;
+// `projectsPage` is the projects carousel's page and is rendered, on the
+// engines `projectsEngines` names, with the projects assertions only.
 export const MOTION = {
   page: "index.html",
+  projectsPage: CAROUSEL.page,
   viewportName: "desktop",
   scheme: "dark",
   reducedMotion: "no-preference",
@@ -393,7 +400,7 @@ export const MOTION = {
 export const NO_JS = {
   engine: "chromium",
   htmlClass: "no-js",
-  classPages: ["index.html", "stories/index.html"],
+  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
   heroPage: HERO.page,
   heroSlide: HERO.slide,
   heroControls: ".hero-controls",
@@ -716,7 +723,8 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
   if (!flow.emulated) {
     problems.push(`${where}: matchMedia("(prefers-reduced-motion: reduce)") still matches — the motion emulation is not in effect (the #470 shape, one dimension over)`);
   }
-  if (flow.heroAdvances !== 1) {
+  const assessHero = flow.heroAssessed !== false;
+  if (assessHero && flow.heroAdvances !== 1) {
     if (flow.heroAdvances === 0) {
       problems.push(`${where}: the hero carousel did not auto-advance within ${motion.advanceTimeoutMs}ms — auto-advance never fires under default motion (the #491 shape)`);
     } else if (flow.heroAdvances > 1) {
@@ -725,7 +733,7 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
       problems.push(`${where}: the default-motion step cannot read the hero's current slide (${flow.heroAdvances}), so auto-advance cannot be measured`);
     }
   }
-  if (flow.heroAdvances === 1) {
+  if (assessHero && flow.heroAdvances === 1) {
     if (!flow.heroHeldOnHover) {
       problems.push(`${where}: the hero carousel advanced while the pointer was inside it — auto-advance does not pause on hover (the #271 shape)`);
     }
@@ -874,15 +882,26 @@ export async function runGate(
     // ignores programmatic smooth scrolls, so its projects track never moves
     // and measuring reach or pause there would report the harness, not the
     // page — the hero assertions need no scrolling and run everywhere.
-    if (motion && pages.includes(motion.page) && schemes.includes(motion.scheme) && viewports.some((one) => one.name === motion.viewportName)) {
+    // The hero and the projects carousel live on different pages (#517), so
+    // the render is split: the hero page is rendered for the hero assertions on
+    // every engine, the projects page for the projects assertions on the
+    // engines that can measure them.
+    if (motion && schemes.includes(motion.scheme) && viewports.some((one) => one.name === motion.viewportName)) {
       const viewport = viewports.find((one) => one.name === motion.viewportName);
-      const engineMotion = { ...motion, projectsAssessed: motion.projectsEngines.includes(engine.name) };
-      const handle = await driver.openMotionPage(motion.page, viewport, engine, engineMotion);
-      try {
-        problems.push(...forEngine(motionProblems(motion.page, viewport, await handle.motionFlow(engineMotion), engineMotion)));
-        problems.push(...forEngine(runtimeErrorProblems(motion.page, viewport, await handle.runtimeErrors())));
-      } finally {
-        await handle.close();
+      const projectsHere = motion.projectsEngines.includes(engine.name);
+      const renders = [
+        { page: motion.page, heroAssessed: true, projectsAssessed: false },
+        { page: motion.projectsPage, heroAssessed: false, projectsAssessed: projectsHere },
+      ].filter((render) => pages.includes(render.page) && (render.heroAssessed || render.projectsAssessed));
+      for (const render of renders) {
+        const engineMotion = { ...motion, heroAssessed: render.heroAssessed, projectsAssessed: render.projectsAssessed };
+        const handle = await driver.openMotionPage(render.page, viewport, engine, engineMotion);
+        try {
+          problems.push(...forEngine(motionProblems(render.page, viewport, await handle.motionFlow(engineMotion), engineMotion)));
+          problems.push(...forEngine(runtimeErrorProblems(render.page, viewport, await handle.runtimeErrors())));
+        } finally {
+          await handle.close();
+        }
       }
     }
     // The no-JavaScript render (#489), still on the engine NO_JS names: one
@@ -1190,8 +1209,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           },
           async motionFlow(cfg) {
             const flow = await tab.evaluate(async (cfg) => {
-              const flow = { missing: [], emulated: false, heroAdvances: -1, heroHeldOnHover: false, projectsHeldOnHover: false, heroResumedAfterHover: false, projectsResumedAfterHover: false, reach: null, projectsAssessed: cfg.projectsAssessed !== false };
-              flow.missing = [cfg.heroRoot, cfg.heroSlide, cfg.carouselRoot, cfg.carouselTrack, cfg.carouselSlide, cfg.carouselNext, cfg.carouselControls].filter((selector) => !document.querySelector(selector));
+              const flow = { missing: [], emulated: false, heroAdvances: -1, heroHeldOnHover: false, projectsHeldOnHover: false, heroResumedAfterHover: false, projectsResumedAfterHover: false, reach: null, heroAssessed: cfg.heroAssessed !== false, projectsAssessed: cfg.projectsAssessed !== false };
+              const wanted = [];
+              if (flow.heroAssessed) wanted.push(cfg.heroRoot, cfg.heroSlide);
+              if (flow.projectsAssessed) wanted.push(cfg.carouselRoot, cfg.carouselTrack, cfg.carouselSlide, cfg.carouselNext, cfg.carouselControls);
+              flow.missing = wanted.filter((selector) => !document.querySelector(selector));
               if (flow.missing.length) return flow;
               // The marker that proves the motion emulation took effect: under
               // a no-preference context the reduce query must not match — a
@@ -1200,17 +1222,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               // plays for the palettes.
               flow.emulated = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
               const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-              const heroSlides = Array.from(document.querySelector(cfg.heroRoot).querySelectorAll(cfg.heroSlide));
+              const assessHero = flow.heroAssessed;
+              const assessProjects = flow.projectsAssessed;
+              const heroSlides = assessHero ? Array.from(document.querySelector(cfg.heroRoot).querySelectorAll(cfg.heroSlide)) : [];
               const heroIndex = () => heroSlides.findIndex((slide) => !slide.hidden);
-              const projectsSlides = Array.from(document.querySelector(cfg.carouselRoot).querySelectorAll(cfg.carouselSlide));
+              const projectsSlides = assessProjects ? Array.from(document.querySelector(cfg.carouselRoot).querySelectorAll(cfg.carouselSlide)) : [];
               const projectsIndex = () => projectsSlides.findIndex((slide) => slide.classList.contains(cfg.carouselCurrentClass));
-              const assessProjects = cfg.projectsAssessed !== false;
               // 1. The hero must auto-advance exactly one slide: wait, bounded,
               //    for the first advance, then guard a window short of one
               //    interval during which a second advance means the timer
               //    double-fires. A stalled timer fails the bounded wait.
               const start = heroIndex();
-              if (start !== -1) {
+              if (assessHero && start !== -1) {
                 let advanced = false;
                 let deadline = performance.now() + cfg.advanceTimeoutMs;
                 while (performance.now() < deadline) {
@@ -1236,19 +1259,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               //    interval of either carousel, and read whether either moved.
               const heroAtHover = heroIndex();
               const projectsAtHover = projectsIndex();
-              document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseenter"));
+              if (assessHero) document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseenter"));
               if (assessProjects) document.querySelector(cfg.carouselControls).dispatchEvent(new MouseEvent("mouseenter"));
               await wait(cfg.pauseProofMs);
-              flow.heroHeldOnHover = heroIndex() === heroAtHover;
+              if (assessHero) flow.heroHeldOnHover = heroIndex() === heroAtHover;
               if (assessProjects) flow.projectsHeldOnHover = projectsIndex() === projectsAtHover;
-              document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseleave"));
+              if (assessHero) document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseleave"));
               if (assessProjects) document.querySelector(cfg.carouselControls).dispatchEvent(new MouseEvent("mouseleave"));
               // 3. ... and resume once the pointer leaves: the carousels
               //    restart their intervals, so each must advance again within
               //    the bounded wait.
               let deadline = performance.now() + cfg.advanceTimeoutMs;
-              while (performance.now() < deadline && (heroIndex() === heroAtHover || (assessProjects && projectsIndex() === projectsAtHover))) await wait(100);
-              flow.heroResumedAfterHover = heroIndex() !== heroAtHover;
+              while (performance.now() < deadline && ((assessHero && heroIndex() === heroAtHover) || (assessProjects && projectsIndex() === projectsAtHover))) await wait(100);
+              if (assessHero) flow.heroResumedAfterHover = heroIndex() !== heroAtHover;
               if (assessProjects) flow.projectsResumedAfterHover = projectsIndex() !== projectsAtHover;
               // 4. The projects carousel must still reach its last slide
               //    through the script's smooth-scroll path — the #408
@@ -1296,9 +1319,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               }
               return flow;
             }, motion);
-            console.log(
-              `[${engine.name}] ${page} at ${viewport.width}px in the ${motion.scheme} color scheme under default motion: hero advanced ${flow.heroAdvances} slide(s), held on hover ${flow.heroHeldOnHover ? "yes" : "no"}, resumed after hover ${flow.heroResumedAfterHover ? "yes" : "no"}${flow.projectsAssessed ? `, projects held on hover ${flow.projectsHeldOnHover ? "yes" : "no"}, resumed ${flow.projectsResumedAfterHover ? "yes" : "no"}, reached ${flow.reach && flow.reach.scrollable ? `${flow.reach.current + 1}/${flow.reach.slideCount}` : "an unscrollable track"}` : ", projects not assessed on this engine (MOTION.projectsEngines)"}`,
-            );
+            const heroLog = flow.heroAssessed ? `hero advanced ${flow.heroAdvances} slide(s), held on hover ${flow.heroHeldOnHover ? "yes" : "no"}, resumed after hover ${flow.heroResumedAfterHover ? "yes" : "no"}` : "";
+            const projectsLog = flow.projectsAssessed ? `projects held on hover ${flow.projectsHeldOnHover ? "yes" : "no"}, resumed ${flow.projectsResumedAfterHover ? "yes" : "no"}, reached ${flow.reach && flow.reach.scrollable ? `${flow.reach.current + 1}/${flow.reach.slideCount}` : "an unscrollable track"}` : "";
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${motion.scheme} color scheme under default motion: ${[heroLog, projectsLog].filter(Boolean).join(", ")}`);
             return flow;
           },
           async close() {
