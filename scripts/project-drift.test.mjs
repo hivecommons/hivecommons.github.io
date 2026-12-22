@@ -375,3 +375,19 @@ test("links.yml listing-drift job holds its contract, and README names the track
   const readme = readFileSync(join(ROOT, "README.md"), "utf8");
   assert.ok(readme.includes(ISSUE_TITLE), "README.md no longer names the tracking-issue title the listing-drift job opens or comments on");
 });
+
+// The runbook is the intake decision guide for the tracking issue the job
+// opens; it is registered by this gate (artifact-registry.test.mjs) and kept
+// in step with the job's contract the same way availability-probes.test.mjs
+// pins runbooks/availability-failure.md.
+test("runbooks/project-listing-drift.md names the job, script, allowlist and tracking-issue title it triages", () => {
+  const runbook = readFileSync(join(ROOT, "runbooks", "project-listing-drift.md"), "utf8");
+  assert.ok(runbook.includes("`listing-drift`"), "the runbook no longer names the listing-drift job — an operator reading the tracking issue cannot find the job that opened it");
+  assert.ok(runbook.includes("scripts/project-drift.mjs"), "the runbook no longer names the drift script the job runs");
+  assert.ok(runbook.includes(ALLOWLIST_PATH), "the runbook no longer names the allowlist a deliberately unlisted repository is recorded in");
+  assert.ok(runbook.includes(ISSUE_TITLE), "the runbook no longer names the tracking-issue title the job opens or comments on");
+  // The intake guide must keep both decisions (and only they decide): listing
+  // the repository, or recording it as deliberately unlisted.
+  assert.match(runbook, /List it:/, "the runbook no longer walks through listing the repository on the site");
+  assert.match(runbook, /deliberately unlisted/, "the runbook no longer walks through recording a repository as deliberately unlisted");
+});
