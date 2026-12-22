@@ -162,7 +162,28 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   Firefox ignores programmatic smooth scrolls, so its projects track never
   moves and measuring it would report the harness, not the page), the
   projects carousel must also pause on its controls and still reach its last
-  slide through the smooth-scroll path. Every other gate stays zero-dependency; locally this
+  slide through the smooth-scroll path. And it renders the no-JavaScript
+  state (#489): every context the matrix above opens runs with JavaScript
+  enabled, so the one-line toggle always swaps the `<html>` element's
+  `no-js` class for `js` before the first assertion, and the static-CSS
+  fallback layout every visitor whose JavaScript is blocked, slow or failing
+  gets was never rendered by any executed check — its coverage was entirely
+  static (markup and stylesheet text) or stub-DOM (the inline scripts, i.e.
+  the post-toggle state). One extra Chromium context per page, viewport and
+  scheme opens with `javaScriptEnabled: false` (Chromium alone is enough,
+  since no page script runs and engine differences reduce to CSS rendering)
+  and asserts, per page: no horizontal overflow (invariant 1 again, one
+  state over), the `<html>` element still carries `no-js` (the toggle never
+  ran), the hero on `/` shows exactly its first slide with its controls not
+  rendered, the `[data-story-open]` buttons on `/stories/` are not rendered
+  (they are dead without their script — #216 shipped them to no-JavaScript
+  visitors once), and the ACMM level panels all lay out stacked and visible
+  in the `acmm-details` grid's normal flow — without the `js` class,
+  `style.css` never stacks the `.level-detail` panels on top of each other,
+  so a composition break that only manifests without JavaScript (a
+  stacked-panel rule leaked out of its `.js` scope, a `.no-js` rule that
+  starts hiding content instead of dead controls) merged green while every
+  check stayed green. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium webkit firefox` first.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
@@ -190,7 +211,16 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   reported — checks that the render's selectors still exist in the markup and
   mirror the reduce-motion matrix's, and that its timing fields track the page
   scripts' auto-advance intervals, so a changed interval fails the fast suite
-  before the gate's bounded waits go stale. Zero dependencies.
+  before the gate's bounded waits go stale. It also drives the no-JavaScript
+  render's decision logic (#489) — an `<html>` element that lost its `no-js`
+  class (the toggle ran, so the render is not the fallback state), a fallback
+  hero that shows no slide, several slides or not its first, dead controls or
+  story openers that render without their scripts, and level panels that hide
+  or overlap without the `.js` scope are each reported — and checks that the
+  render's selectors still exist in the markup and mirror the matrix configs',
+  that its class-marker scope is exactly the rendered pages shipping the
+  `no-js` class and the toggle, and that `style.css` keeps the `.no-js` rules
+  and the `.js` scope the fallback layout composes from. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"
