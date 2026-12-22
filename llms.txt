@@ -2,6 +2,12 @@
 
 Hive Commons maintains Hive, an Apache-2.0 control layer for governed, audited fleets of AI coding agents.
 
+Hive Commons is a CNCF Sandbox project: the CNCF Technical Oversight Committee accepted it in October 2026 (https://github.com/cncf/sandbox/issues/516).
+
+Agent trust is dialed up one capability at a time through ACMM, the AI-native Capability Maturity Model. Its six levels scope what an agent may do, from advisory only through merging when checks pass, enforced in code rather than prompts.
+
+A hosted Hive is available on Hive Commons infrastructure — no Kubernetes, no setup. Request one at https://hive.hivecommons.dev/get-started, or self-host with the guide at https://docs.hivecommons.dev/docs/hive/getting-started.
+
 Crux is the agent runtime taken from Hive. Use it without Hive to start agents, send work, and recover from stalls and crashes.
 
 Hive Commons also maintains Spektacular (Spek), a spec-driven workflow tool; the specs it produces are called speks.
@@ -29,11 +35,18 @@ Hive supports inference engines and gateways including vLLM, llm-d, LiteLLM, IBM
 
 See all integrations: https://docs.hivecommons.dev/docs/hive/integrations
 
+## Canonical surfaces
+
+- Documentation: https://docs.hivecommons.dev
+- Live benchmarks: https://hivecommons.dev/benchmarks/
+- Contributor stories: https://hivecommons.dev/stories/
+- Software factory walkthrough, from a filed issue to a merged and verified change: https://hivecommons.dev/software-factory/
+
 ## Adopters
 
 Hive runs in production at KubeStellar Console, tunaos.org and Project Bluefin; other adopters are pre-production. The list is kept in ADOPTERS.md: https://github.com/hivecommons/hive/blob/HEAD/ADOPTERS.md
 
-Live benchmarks: real pull-request outcomes per model and agent across the hosted fleet (merge rate, CI first-try, estimated cost), published at the Benchmarks page linked from the site navigation; data, schema and methodology: https://github.com/hivecommons/benchmarks
+Live benchmarks: real pull-request outcomes per model and agent across the hosted fleet (merge rate, CI first-try, estimated cost), published at https://hivecommons.dev/benchmarks/; data, schema and methodology: https://github.com/hivecommons/benchmarks
 
 Video overview, How Hive works: https://www.youtube.com/watch?v=uo1KGTyJJyU
 
