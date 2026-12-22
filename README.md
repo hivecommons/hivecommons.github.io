@@ -234,7 +234,9 @@ local model of what Pages publishes.
   local `url()` (self-hosted `@font-face` files, images) names a committed file whose magic
   bytes match its `format()` hint or extension; and every font file under `assets/fonts/`
   is referenced by some `url()`; and every text and button color-token pair in the dark and
-  light palettes reaches WCAG AA contrast (4.5:1); and every `:focus`/`:focus-visible` rule
+  light palettes reaches WCAG AA contrast (4.5:1), while every `color:`/`background:` token
+  pair the stylesheet composes must carry a contrast entry, so a new pair cannot opt out of
+  the ratio check silently (#512); and every `:focus`/`:focus-visible` rule
   that suppresses the outline must paint a replacement indicator (`box-shadow`, `border`
   or `background`) in the same block, while some rule keeps a visible focus ring on the
   bare `a`, `button` and `[tabindex]` selectors, so the keyboard focus indicator cannot be
