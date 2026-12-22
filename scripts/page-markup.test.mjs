@@ -297,3 +297,17 @@ test("stories/index.html: Quorum Companion contributors can select their project
   assert.ok(choices, "story project choices must exist");
   assert.match(choices[1], /<option value="Quorum Companion">/);
 });
+
+test("stories/index.html: buzzsaw contributors can select their project", () => {
+  const html = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  const choices = /<datalist id="story-projects">([\s\S]*?)<\/datalist>/.exec(html);
+  assert.ok(choices, "story project choices must exist");
+  assert.match(choices[1], /<option value="buzzsaw">/);
+});
+
+test("stories/index.html: forager contributors can select their project", () => {
+  const html = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  const choices = /<datalist id="story-projects">([\s\S]*?)<\/datalist>/.exec(html);
+  assert.ok(choices, "story project choices must exist");
+  assert.match(choices[1], /<option value="forager">/);
+});

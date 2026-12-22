@@ -18,6 +18,8 @@ Hive Commons also maintains Spektacular (Spek), a spec-driven workflow tool; the
 - [dibs](https://dibs.hivecommons.dev): contributor attribution layer for the AI-agent era, connecting ideators with hive-managed repositories.
 - [quorum](https://github.com/hivecommons/quorum): lets AI agents take part in live Microsoft Teams, Google Meet, Zoom and Discord meetings; streams a per-speaker transcript and exposes the meeting as Model Context Protocol (MCP) tools.
 - [Quorum Companion](https://github.com/hivecommons/quorum-companion): desktop app that lets hive's meeting assistant Betty take part in a live call through the person's own meeting app — Zoom, Teams, Google Meet in a browser, Webex and Slack huddles — after they confirm the participants were told; the path quorum's meeting coverage takes on Zoom, which allows no automated web-client bots. Installs with Homebrew (brew install --cask hivecommons/hive/quorum-companion). macOS v1 prototype; Windows and Linux are experimental. Docs: https://docs.hivecommons.dev/docs/hive/meetings
+- [buzzsaw](https://github.com/hivecommons/buzzsaw): open-source CI maximizer for GitHub Actions and Tekton; measures what your CI really costs, diagnoses where the minutes go, and sizes the runners and merge queue needed to hit a target merge rate. Latest release v0.4.0.
+- [forager](https://github.com/hivecommons/forager): Linux desktop app for Hive contributors; sign in with GitHub and run a contributor relay that works hive tasks in a container, within your AI quota reserve.
 
 ## Supported agents and inference engines
 
