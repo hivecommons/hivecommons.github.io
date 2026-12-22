@@ -607,7 +607,12 @@ local model of what Pages publishes.
   (plus its own `github.event.schedule` gate for `weekly-alert`), its `needs:` list,
   `permissions: issues: write`, gh authenticating as the job's own token, and both
   branches — comment on the open tracking issue, create it when none exists, found
-  through the quoted `--search` and exact-title `--jq` match; and the FOSSA fallback's
+  through the quoted `--search` and exact-title `--jq` match; the recovery jobs'
+  contracts the same way (#485): each recovered-close job's
+  `if: success() && github.event_name == 'schedule'` (plus its own
+  `github.event.schedule` gate for `weekly-recovered`), its `needs:` list, and closing
+  the open tracking issue with a comment carrying the recovering run URL — a no-op when
+  none is open; and the FOSSA fallback's
   `set +e` before the diff test, the diff test against `"$FOSSA_BASE_SHA"` with stderr
   captured, the exact `grep -q 'was not found'` trigger, a fallback `fossa test` of
   the PR revision without `--diff`, and a final `exit "$rc"` so any other failure
@@ -741,6 +746,14 @@ runs skip the heavier jobs; the full link check runs weekly. External link
 failures are warnings on pull requests and pushes; the weekly and manual runs
 fail on them. When a weekly scheduled run fails, its `weekly-alert` job
 likewise opens or comments on one issue titled `link check: weekly scheduled run failing`.
+
+Both tracking issues close themselves again: when a scheduled probe (or a weekly run)
+goes green after a failure, the workflow's `availability-recovered` and
+`weekly-recovered` jobs comment the recovering run on the open issue and close it, so
+an open issue means the failure was still present at the last scheduled run. The
+recovery jobs are gated `if: success() && github.event_name == 'schedule'` — a green
+manual dispatch does not close what a scheduled failure opened, and a green pull
+request or push run cannot close it either.
 
 Both alerts need a scheduled run to happen. GitHub disables a public repository's
 scheduled workflows after 60 days without repository activity, and a workflow can be
