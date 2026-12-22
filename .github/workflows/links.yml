@@ -142,6 +142,18 @@ jobs:
             echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
             exit 1
           fi
+      - name: Check the custom domain's TLS certificate expiry
+        # Every check above fails on a TLS failure only once it already blocks
+        # visitors: GitHub renews the Pages certificate for the custom domain
+        # roughly monthly, and a renewal that stalls for its whole renewal
+        # window passes every 200-and-body marker silently — the first signal
+        # is the probe going red with HTTP 000 after the certificate has
+        # already expired and browsers are already warning visitors (#497).
+        # Read the served certificate's notAfter and fail while there is still
+        # time to re-trigger provisioning. One TLS connection, nothing beyond
+        # the handshake leaves the runner; a failure reaches
+        # availability-alert like any probe failure.
+        run: node scripts/cert-expiry.mjs
       - name: Check the Pages deployment is current
         # The probe above cannot tell a healthy deploy from a stalled one
         # (#442): a failed Pages build keeps serving the last successful build,

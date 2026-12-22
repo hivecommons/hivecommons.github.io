@@ -17,7 +17,12 @@ origin cannot pass every scheduled check while the site renders unstyled (#484).
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
-last successful build with every content marker intact. Use this runbook when that
+last successful build with every content marker intact. The job also checks the
+custom domain's TLS certificate (issue #497): GitHub renews the Pages certificate
+for `hivecommons.dev` roughly monthly, and a renewal that stalls would pass every
+check above until the certificate is invalid and visitors get browser errors — so
+the job reads the served certificate's expiry and fails when fewer than 14 days of
+validity remain, while the site is still up. Use this runbook when that
 job is red and no recent
 deploy explains it; for a bad commit, use the [rollback runbook](release-rollback.md).
 
@@ -63,6 +68,7 @@ incident, not two.
 |---------|-------|--------|
 | All paths fail, default `*.github.io` host also fails | GitHub Pages incident or failed Pages build | Check `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest`; wait for GitHub, or push a forward fix if the build error is ours |
 | Custom domain fails, default host works | `CNAME` missing or altered, DNS change, or expired/unprovisioned certificate | Confirm `CNAME` reads `hivecommons.dev`; review Settings → Pages for DNS or HTTPS warnings; re-save the custom domain to re-trigger certificate provisioning |
+| Certificate check fails: the apex certificate has fewer than 14 days of validity left (or is already expired) | GitHub's automatic renewal of the Pages certificate for the custom domain has stalled or failed (#497) | Review Settings → Pages for DNS or HTTPS warnings; confirm the custom domain's DNS records still point at Pages; re-save the custom domain to re-trigger certificate provisioning — the site stays up until the certificate actually expires, so act before it does |
 | One or two paths return 404 | Redirect page or top-level page removed or renamed | Fix the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; do not hand-edit generated redirect pages |
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |

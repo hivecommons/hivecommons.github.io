@@ -455,6 +455,19 @@ local model of what Pages publishes.
   deployment is old but current (never a false positive) — plus the wiring of the step
   into `links.yml` (the step, its `deployments: read` permission and its `HEAD_SHA`
   input) and the CLI end to end against a fake `gh`. Zero dependencies.
+- `node --test scripts/cert-expiry.test.mjs` — self-test of
+  `scripts/cert-expiry.mjs`, the certificate-expiry step the scheduled
+  `availability` job runs after the live probe (see
+  [Availability monitoring](#availability-monitoring)): every 200-and-body check
+  passes while the custom domain's certificate is days from expiry, because GitHub
+  renews the Pages certificate roughly monthly and a stalled renewal surfaced only
+  as the probe failing after visitors were already getting browser errors. Fixtures
+  cover each verdict — a certificate with time left, one exactly at the threshold,
+  one below it, one already expired, an unreadable expiry, no certificate served —
+  plus the wiring of the step into `links.yml`, the runbook's triage row for the
+  symptom, the certificate fetch itself (a local TLS server with a fixture
+  certificate, a refused connection, a handshake that never completes) and the CLI
+  end to end against that local server. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
   `scripts/schedule-freshness.mjs`, the run-history check behind the `schedule-freshness`
   job (see [Availability monitoring](#availability-monitoring)): fixtures for reading the
@@ -758,6 +771,17 @@ is healthy however old it is, so a quiet repository is never a false positive. A
 failed or stuck deployment, or one stalled behind `main` past the window, turns the
 job red and flows into the same `availability-alert` tracking issue as a probe
 failure.
+
+Those checks cannot see a certificate that is about to expire, either: GitHub
+renews the Pages certificate for the custom domain roughly monthly, and a renewal
+that stalls passes every 200-and-body marker until the certificate is invalid and
+the probe fails with HTTP 000 — after visitors are already getting browser errors
+(issue #497). So the same job also runs `node scripts/cert-expiry.mjs`, which opens
+one TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
+fails when fewer than 14 days of validity remain, so a stalled renewal is visible
+while the site is still up. It sends nothing beyond the handshake, and a
+certificate-expiry failure flows into the same `availability-alert` tracking issue
+as a probe failure.
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one
 issue titled `availability: live-site probe failing`, or comments on it with the run
