@@ -491,8 +491,10 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   the same lower-only/delete-at-zero rule `TEST_HELPER_BASELINE` applies. Each rule has a
   fixture self-test. Offline; needs only bash.
 - `node --test scripts/llms-txt.test.mjs` — static gate keeping `llms.txt` in step with
-  `index.html`: the agent CLIs it names must equal the Agent CLIs chips, the inference
-  engines/gateways it names must equal the engine and gateway chips (classifier chips
+  the content pages (`index.html`, `projects/index.html`, `integrations/index.html`): the
+  agent CLIs it names must equal the Agent CLIs chips and the inference
+  engines/gateways it names must equal the engine and gateway chips (both on
+  `integrations/index.html`; classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
   fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`,
@@ -503,7 +505,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   URL tied to the anchor that carries it on `index.html`.
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/jsonld-contract.test.mjs` — static gate keeping the schema.org
-  JSON-LD on `index.html` in step with the page it describes (`page-scripts.test.mjs` only
+  JSON-LD on `index.html` in step with the content pages it describes (`page-scripts.test.mjs` only
   checks that it parses): exactly one `application/ld+json` graph with `@context`
   `https://schema.org`; the `Organization`'s `sponsor` and `funder` lists are identical and
   name exactly the infra-thanks logos (label minus its parenthetical, e.g. `Akamai (Linode)`
@@ -512,8 +514,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   integration chip (classifier chips included), every keyword is a chip or visible page text
   (case-insensitive, plural allowed), none repeats, and every name an `including …` list in
   `featureList` enumerates is a chip; every `url`, `codeRepository`, `sameAs` and
-  sponsor `url` is `https` and linked by an `href` somewhere on the page (trailing-slash
-  differences ignored); and the Projects carousel and the `SoftwareApplication` nodes
+  sponsor `url` is `https` and linked by an `href` somewhere on those pages (trailing-slash
+  differences ignored); and the Projects carousel (on `projects/index.html`) and the `SoftwareApplication` nodes
   describe the same set of projects — every card (its `<h3>` minus the `tag` badge) has a
   node of that name whose `codeRepository` is the card's GitHub link, and every node has a
   card. Each rule has a fixture self-test. Zero dependencies.
@@ -598,7 +600,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `scripts/project-drift.mjs`, the project-listing drift check behind the
   `listing-drift` job (see [Project listing drift](#project-listing-drift)):
   fixtures for every rule that decides a repository is already listed (project
-  name from the `#projects` carousel or `llms.txt`'s `## Projects` bullets,
+  name from the `#projects` carousel (`projects/index.html`) or `llms.txt`'s `## Projects` bullets,
   repository link, homepage link, served site path), for the shipping filter
   (a release, a homepage or GitHub Pages, never a fork or an archived
   repository), for the allowlist parser and the tracking-issue bodies, and for
@@ -640,7 +642,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
@@ -970,8 +972,8 @@ requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.g
 
 ## Project listing drift
 
-The site is the declared discovery surface for Hive Commons projects — the homepage project
-cards for people, `llms.txt` for LLM crawlers — but until #494 nothing compared either
+The site is the declared discovery surface for Hive Commons projects — the project
+cards on `projects/index.html` for people, `llms.txt` for LLM crawlers — but until #494 nothing compared either
 surface with the org's actual repositories: `scripts/llms-txt.test.mjs` and
 `scripts/jsonld-contract.test.mjs` keep the cards, the bullets and the JSON-LD nodes equal
 to each other, so a project that shipped unlisted (quorum in #390, Quorum Companion in
