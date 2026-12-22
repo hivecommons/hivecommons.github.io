@@ -14,6 +14,7 @@ declare -A MAP=(
   [discord]="https://discord.gg/kQbCKGySvp|the Hive Commons Discord"
   [doc]="https://docs.hivecommons.dev/docs/community/what-is-hive-commons|the Hive Commons docs"
   [docs]="https://docs.hivecommons.dev/docs/community/what-is-hive-commons|the Hive Commons docs"
+  [acmm]="https://docs.hivecommons.dev/docs/hive/security/acmm-policy-matrix|the ACMM policy matrix"
   [code]="https://github.com/hivecommons|the Hive Commons GitHub org"
   [github]="https://github.com/hivecommons|the Hive Commons GitHub org"
   [joinus]="https://groups.google.com/g/hivecommons-dev|the hivecommons-dev Google Group"
