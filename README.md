@@ -3,7 +3,9 @@ Source for hivecommons.dev (GitHub Pages). Static site: `index.html`, `style.css
 
 Custom domain is pinned via `CNAME`. `llms.txt` carries a short machine-readable summary
 for LLM crawlers (its integration, sponsor, community and adopter lists are gated against
-`index.html` by `scripts/llms-txt.test.mjs`), and `sitemap.xml` lists the canonical top-level pages (not every
+`index.html` by `scripts/llms-txt.test.mjs`, which also enforces a completeness contract of
+positioning facts the summary must always carry: the CNCF Sandbox status, ACMM, the hosted
+offering and the canonical surfaces), and `sitemap.xml` lists the canonical top-level pages (not every
 shortcut redirect) for `robots.txt`'s `Sitemap:` entry — when adding a new top-level
 page, add it to `sitemap.xml` too.
 
@@ -403,7 +405,12 @@ local model of what Pages publishes.
   engines/gateways it names must equal the engine and gateway chips (classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
-  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`.
+  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`,
+  and enforces the completeness contract (#507): the summary must carry the CNCF
+  Sandbox status, ACMM (the AI-native Capability Maturity Model), the hosted offering,
+  and a pointer to every canonical surface the home page links (docs, benchmarks,
+  stories, the software factory walkthrough, the hosted get-started CTA) — each surface
+  URL tied to the anchor that carries it on `index.html`.
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/jsonld-contract.test.mjs` — static gate keeping the schema.org
   JSON-LD on `index.html` in step with the page it describes (`page-scripts.test.mjs` only

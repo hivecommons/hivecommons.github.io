@@ -507,3 +507,95 @@ test("llms.txt Adopters section names the production adopters and links ADOPTERS
   assert.ok(video, "index.html lost its How Hive works video link");
   assert.ok(section.includes(video[1]), `llms.txt '## Adopters' omits the How Hive works video ${video[1]}`);
 });
+
+// --- completeness contract (#507) ---------------------------------------------
+//
+// The gates above keep llms.txt's lists in step with index.html, but none of
+// them required any key positioning fact to be present at all: the CNCF
+// Sandbox status, the ACMM maturity model, the hosted offering and pointers
+// to the canonical surfaces each went missing for long stretches because
+// curation was item-driven — whatever no issue named stayed absent. This is
+// the named floor instead: the facts the crawler-facing summary must always
+// carry, each with the reason it earns its place.
+
+// Facts asserted by pattern: every pattern must match somewhere in llms.txt.
+export const REQUIRED_FACTS = [
+  {
+    name: "CNCF Sandbox status",
+    why: "the homepage community band states it; for the crawler audience it is the org's strongest trust signal",
+    patterns: [/CNCF Sandbox/],
+  },
+  {
+    name: "ACMM, the AI-native Capability Maturity Model",
+    why: "the homepage 'What Hive does' band presents the six-level maturity model as the core of Hive's governance claim",
+    patterns: [/ACMM/, /Capability Maturity Model/],
+  },
+  {
+    name: "the hosted offering",
+    why: "the homepage's primary CTA is 'Request a Hive' — the summary must say a hosted Hive exists, not only name the projects",
+    patterns: [/hosted Hive/i],
+  },
+];
+
+// Every fact pattern llms.txt fails to carry, as "name: why (expected
+// pattern)" strings — empty when the contract is met.
+export function missingFacts(text, facts = REQUIRED_FACTS) {
+  const missing = [];
+  for (const fact of facts) {
+    for (const pattern of fact.patterns) {
+      if (!pattern.test(text)) missing.push(`${fact.name}: ${fact.why} (expected ${pattern})`);
+    }
+  }
+  return missing;
+}
+
+// The decoded, absolutized href of the first anchor whose full markup matches
+// `re` — the tie between llms.txt's surface pointers and the links the home
+// page actually carries, so a renamed or moved page drags the summary with it.
+export function anchorHref(html, re) {
+  for (const m of html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    if (re.test(m[0])) {
+      const href = decode(m[1]);
+      return href.startsWith("/") ? SITE_ORIGIN + href : href;
+    }
+  }
+  return null;
+}
+
+// The canonical surfaces the summary must point at, each tied to the anchor
+// that carries it on index.html (the primary CTA among them: the get-started
+// URL must be the one the home page's button actually points at).
+export const SURFACE_ANCHORS = [
+  { surface: "documentation", anchor: />Docs<\/a>/ },
+  { surface: "live benchmarks", anchor: />Benchmarks<\/a>/ },
+  { surface: "contributor stories", anchor: />Stories<\/a>/ },
+  { surface: "software factory walkthrough", anchor: />Open full screen/ },
+  { surface: "hosted Hive request (primary CTA)", anchor: />Request a Hive/ },
+];
+
+test("fixture: anchorHref returns the first matching anchor's decoded, absolutized href", () => {
+  const html = `<nav><a href="/docs">Docs</a> <a href="https://x.test/a?b=1&amp;c=2">X</a></nav><a href="/later">Docs</a>`;
+  assert.equal(anchorHref(html, />Docs<\/a>/), `${SITE_ORIGIN}/docs`);
+  assert.equal(anchorHref(html, />X<\/a>/), "https://x.test/a?b=1&c=2");
+  assert.equal(anchorHref(html, />Nope/), null);
+  assert.equal(anchorHref("<p>no anchors</p>", />Docs<\/a>/), null);
+});
+
+test("fixture: missingFacts lists every unmet pattern with the fact's why, and none when met", () => {
+  const facts = [{ name: "F", why: "because", patterns: [/a/, /b/] }];
+  assert.deepEqual(missingFacts("a b", facts), []);
+  assert.deepEqual(missingFacts("a", facts), ["F: because (expected /b/)"]);
+  assert.deepEqual(missingFacts("", facts), ["F: because (expected /a/)", "F: because (expected /b/)"]);
+});
+
+test("llms.txt carries every fact the completeness contract names", () => {
+  assert.deepEqual(missingFacts(LLMS_TXT), []);
+});
+
+test("llms.txt points at every canonical surface the home page carries", () => {
+  for (const { surface, anchor } of SURFACE_ANCHORS) {
+    const url = anchorHref(INDEX_HTML, anchor);
+    assert.ok(url, `index.html lost its ${surface} anchor (${anchor}) — update this contract`);
+    assert.ok(LLMS_TXT.includes(url), `llms.txt does not point at the ${surface} (${url}) — add it`);
+  }
+});

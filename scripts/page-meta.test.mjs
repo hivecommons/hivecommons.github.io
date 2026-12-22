@@ -16,6 +16,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const SITE_ORIGIN = "https://hivecommons.dev";
 
+// Path prefixes served on hivecommons.dev by sibling GitHub Pages *project*
+// repos (the same PROJECT_SITES list check-links.sh probes live): they have no
+// file in this tree, so a doc pointing at the live page is not a dead link.
+const PROJECT_SITE_PREFIXES = ["/software-factory/", "/benchmarks/"];
+
 function htmlFiles(dir = ROOT) {
   const out = [];
   for (const name of readdirSync(dir)) {
@@ -258,6 +263,7 @@ export function docLinkProblems(text, fileAbs, root = ROOT, fs = { existsSync, r
   }
   for (const m of text.matchAll(/https?:\/\/(?:www\.)?hivecommons\.dev(\/[A-Za-z0-9._~\/-]*)?(?=$|[\s)\]>`"'.,;])/g)) {
     const url = SITE_ORIGIN + (m[1] ?? "/");
+    if (PROJECT_SITE_PREFIXES.some((p) => (m[1] ?? "").startsWith(p))) continue;
     if (!siteUrlToFile(url, root)) problems.push(`site link ${m[0]} does not resolve to a committed page`);
   }
   return problems;
@@ -391,6 +397,7 @@ test("fixture: doc links — dead relative target and dead site URL are reported
     "[ok](../README.md) [ext](https://github.com/x) [mail](mailto:a@b) [anchor](#top)",
     "[dead](../no-such-file.md)",
     `${SITE_ORIGIN}/ and ${SITE_ORIGIN}/stories/ are fine; ${SITE_ORIGIN}/nope/ is not.`,
+    `${SITE_ORIGIN}/software-factory/ and ${SITE_ORIGIN}/benchmarks/ live in sibling project repos, not this tree.`,
     "`https://hivecommons.dev/<redirect>` is a placeholder, host-only `https://hivecommons.dev` is the home page",
   ].join("\n");
   const p = docLinkProblems(md, join(ROOT, "runbooks", "fixture.md"));

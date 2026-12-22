@@ -50,6 +50,10 @@ repository's own rules:
 - A new top-level page goes in `sitemap.xml`.
 - A change to the integration, sponsor, community-link or adopter lists in `index.html`
   must be mirrored in `llms.txt`.
+- `llms.txt` has a completeness contract (`REQUIRED_FACTS` and `SURFACE_ANCHORS` in
+  `scripts/llms-txt.test.mjs`): it must always carry the CNCF Sandbox status, ACMM, the
+  hosted offering, and a pointer to every canonical surface the home page links. Removing
+  one of these facts, or moving a surface's page, fails CI until the summary follows.
 
 Sign off every commit (`git commit -s`) for the Developer Certificate of Origin check.
 
