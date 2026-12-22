@@ -17,6 +17,7 @@ Hive Commons also maintains Spektacular (Spek), a spec-driven workflow tool; the
 - [rationguard](https://github.com/hivecommons/rationguard): detects and rebuts rationalization patterns in AI agent output.
 - [dibs](https://dibs.hivecommons.dev): contributor attribution layer for the AI-agent era, connecting ideators with hive-managed repositories.
 - [quorum](https://github.com/hivecommons/quorum): lets AI agents take part in live Microsoft Teams, Google Meet, Zoom and Discord meetings; streams a per-speaker transcript and exposes the meeting as Model Context Protocol (MCP) tools.
+- [Quorum Companion](https://github.com/hivecommons/quorum-companion): desktop app that lets hive's meeting assistant Betty take part in a live call through the person's own meeting app — Zoom, Teams, Google Meet in a browser, Webex and Slack huddles — after they confirm the participants were told; the path quorum's meeting coverage takes on Zoom, which allows no automated web-client bots. Installs with Homebrew (brew install --cask hivecommons/hive/quorum-companion). macOS v1 prototype; Windows and Linux are experimental. Docs: https://docs.hivecommons.dev/docs/hive/meetings
 
 ## Supported agents and inference engines
 
