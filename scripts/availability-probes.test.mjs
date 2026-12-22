@@ -389,7 +389,10 @@ export function httpsEnforcementProblems(yaml) {
   if (!lines.some((l) => l.includes("[[") && /[Ll]ocation/.test(l) && l.includes("https://"))) {
     problems.push("the insecure-origin probe does not check that the redirect target is an https URL (a redirect to another http URL would pass)");
   }
-  if (!lines.some((l) => /(sed|grep|awk)/.test(l) && /[Ll]ocation:/.test(l))) {
+  // The regex must accept the bracket form: the extraction writes the sed
+  // character class literally ("[Ll]ocation:"), and a plain /[Ll]ocation:/
+  // never matches it — the "]" sits between the "l" and the "o".
+  if (!lines.some((l) => /(sed|grep|awk)/.test(l) && /(\[Ll\]|[Ll])ocation:/.test(l))) {
     problems.push("the insecure-origin probe does not read the redirect target from the response headers (a Location check that never sees the header cannot tell where the redirect points)");
   }
   if (!lines.some((l) => l.includes("::error::") && l.includes("http://hivecommons.dev"))) {
@@ -965,8 +968,8 @@ test("fixture: an absent availability job or run block is reported, not crashed 
 
 const HTTPS_RUNBOOK = `# Runbook: probe failing
 
-The job requests the live homepage over HTTPS and also fetches the insecure
-origin, requiring its 301/308 redirect to the https site.
+The job requests the live homepage over HTTPS and also fetches the insecure origin,
+requiring its 301/308 redirect to the https site.
 
 ## Likely causes and fixes
 
