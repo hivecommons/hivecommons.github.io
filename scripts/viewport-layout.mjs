@@ -59,6 +59,27 @@
 //      scrolls, so its projects track never moves at all), it also asserts
 //      the projects carousel pauses on its controls and still reaches its
 //      last slide through the smooth-scroll path.
+//   9. the no-JavaScript state renders (#489) — every context the matrix
+//      above opens runs with JavaScript enabled, so the one-line toggle
+//      (index.html:27) always swaps the html element's `no-js` class for
+//      `js` before the first assertion, and the static-CSS fallback layout
+//      every visitor whose JavaScript is blocked, slow or failing gets was
+//      never rendered by any executed check: its coverage was entirely
+//      static (no-js-controls.test.mjs reads markup and stylesheet text)
+//      or stub-DOM (the behaviour harnesses run the inline scripts, i.e.
+//      the post-toggle `.js` state). One extra Chromium context per page,
+//      viewport and scheme opens with `javaScriptEnabled: false` and
+//      asserts, per page: no horizontal overflow (invariant 1 again, one
+//      state over), the html element still carries `no-js` (the toggle
+//      never ran), the hero on / shows exactly its first slide with its
+//      controls not rendered, the story openers on /stories/ are not
+//      rendered, and the ACMM level panels all lay out stacked and visible
+//      — without the `js` class, style.css hides every hero slide but the
+//      first and never stacks the level-detail panels, so a composition
+//      break that only manifests without JavaScript (a stacked-panel rule
+//      leaked out of its `.js` scope, a `.no-js` rule that starts hiding
+//      content instead of dead controls) merged green while every check
+//      stayed green.
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -335,12 +356,60 @@ export const MOTION = {
   projectsEngines: ["chromium"],
 };
 
+// The no-JavaScript render (#489): one extra context per page, viewport and
+// scheme, on the single engine `engine` names — Chromium alone is enough,
+// because no page script runs, so engine differences reduce to CSS
+// rendering, and one engine keeps the pass's cost bounded (18 contexts).
+// `javaScriptEnabled: false` is the whole emulation; `htmlClass` is the
+// class the pages ship on <html> and the one-line toggle replaces with `js`
+// when JavaScript runs, so a context whose scripts silently ran reports the
+// `js` class and the marker fails the gate (the #470 scheme shape, one
+// dimension over). `classPages` are the rendered pages that ship that class
+// and that toggle — 404.html carries no scripts at all, so it has no
+// JavaScript state to fall back from and its no-JS render is just its
+// render; the class marker is asserted only where the class exists. The
+// selector fields mirror HERO, STORY_DIALOG and ACMM so the step queries
+// what the reduce-motion matrix already pins (the live-tree tests hold
+// them equal):
+//   - `heroSlide` — style.css's `.no-js .hero-slide:not(:first-child)` rule
+//     must leave exactly the first slide laying out (the markup's own
+//     `hidden` attributes on the later slides are the belt to that rule's
+//     braces — a markup edit dropping them leaves the rule as the only
+//     thing keeping the fallback hero clean);
+//   - `heroControls` — the carousel's prev/next/dots cluster is dead
+//     without its script, so the `.no-js .hero-controls` rule must keep it
+//     from rendering;
+//   - `storyOpen` — the Share-your-story openers are dead buttons without
+//     their script and shipped exactly that way once (#216), so the
+//     `.no-js [data-story-open]` rule must keep them hidden;
+//   - `levelPanel` — without the `js` class, style.css's stacked-panel
+//     composition (`.js .level-detail` grid-area/opacity rules) never
+//     applies, so every panel must lay out in the acmm-details grid's
+//     normal flow: visible, and stacked one after another rather than
+//     overlapped.
+export const NO_JS = {
+  engine: "chromium",
+  htmlClass: "no-js",
+  classPages: ["index.html", "stories/index.html"],
+  heroPage: HERO.page,
+  heroSlide: HERO.slide,
+  heroControls: ".hero-controls",
+  storyPage: STORY_DIALOG.page,
+  storyOpen: STORY_DIALOG.open,
+  levelsPage: ACMM.page,
+  levelPanel: ACMM.panel,
+};
+
 // One problem per overflowing page/viewport combination, none when the document
-// fits. 1px is tolerated so rounding cannot fail the gate.
-export function overflowProblems(page, viewport, metrics) {
+// fits. 1px is tolerated so rounding cannot fail the gate. `context`, when
+// given, is appended to the where-clause so a render state the matrix does
+// not cover can name itself — the no-JavaScript render (#489) passes
+// " without JavaScript", or an overflow only that state sees would read as
+// the script-enabled matrix's.
+export function overflowProblems(page, viewport, metrics, context = "") {
   if (metrics.scrollWidth > metrics.clientWidth + 1) {
     return [
-      `${page} at a ${viewport.width}px viewport: the document is ${metrics.scrollWidth}px wide but the viewport only ${metrics.clientWidth}px — horizontal overflow (the #364 hero-clip shape)`,
+      `${page} at a ${viewport.width}px viewport${context}: the document is ${metrics.scrollWidth}px wide but the viewport only ${metrics.clientWidth}px — horizontal overflow (the #364 hero-clip shape)`,
     ];
   }
   return [];
@@ -675,6 +744,64 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
   return problems;
 }
 
+// One problem per way the no-JavaScript render can fail (#489). `flow` is
+// what the browser reports from the javaScriptEnabled: false context:
+//   { htmlClasses, keptNoJs, heroSlideCount, heroVisible,
+//     heroControlsCount, heroControlsVisible, storyOpenerCount,
+//     storyOpenerVisible, panelCount, panelVisible, panelsOverlap }
+// where `keptNoJs` proves the JavaScript emulation took effect (the #470
+// scheme shape one dimension over: a Playwright default change silently
+// running scripts in this context would toggle the html class to `js` and
+// unrender the fallback layout again), `heroVisible` lists every hero slide
+// laying out at a non-zero box, the visible counters count elements laying
+// out at a non-zero box, and `panelsOverlap` reports whether the ACMM level
+// panels stack on top of each other instead of in the grid's normal flow.
+// The assertions are page-scoped the way the matrix configs are: the hero,
+// its controls and the level panels live on index.html, the story openers
+// on stories/index.html, and the class marker only on the pages that ship
+// the class — so one flow shape serves every rendered page.
+export function noJsProblems(page, viewport, flow, noJs = NO_JS) {
+  const where = `${page} at a ${viewport.width}px viewport without JavaScript`;
+  const problems = [];
+  if (noJs.classPages.includes(page) && !flow.keptNoJs) {
+    problems.push(`${where}: documentElement carries ${JSON.stringify(flow.htmlClasses)}, not the ${noJs.htmlClass} class — the JavaScript class toggle ran anyway, so this is not the no-JavaScript state (the #489 shape)`);
+  }
+  if (page === noJs.heroPage) {
+    if (flow.heroSlideCount === 0) {
+      problems.push(`${where}: the markup no longer carries ${noJs.heroSlide} — the no-JavaScript step cannot run`);
+    } else if (flow.heroVisible.length !== 1 || flow.heroVisible[0].index !== 0) {
+      problems.push(`${where}: ${flow.heroVisible.length} of ${flow.heroSlideCount} hero slides lay out at a visible size without JavaScript (slide numbers ${flow.heroVisible.map((slide) => slide.index + 1).join(", ") || "none"}) — the .no-js .hero-slide:not(:first-child) rule is broken, so the fallback hero must show exactly its first slide`);
+    } else if (flow.heroVisible[0].width <= 0 || flow.heroVisible[0].height <= 0) {
+      problems.push(`${where}: the first hero slide renders into a ${flow.heroVisible[0].width}x${flow.heroVisible[0].height}px box without JavaScript, so the fallback hero is not visible at a real size`);
+    }
+    if (flow.heroControlsCount === 0) {
+      problems.push(`${where}: the markup no longer carries ${noJs.heroControls} — the no-JavaScript step cannot run`);
+    } else if (flow.heroControlsVisible > 0) {
+      problems.push(`${where}: ${flow.heroControlsVisible} of ${flow.heroControlsCount} hero control cluster(s) render without JavaScript — the .no-js .hero-controls rule no longer hides the carousel's dead controls (the #216 shape)`);
+    }
+  }
+  if (page === noJs.storyPage) {
+    if (flow.storyOpenerCount === 0) {
+      problems.push(`${where}: the markup no longer carries ${noJs.storyOpen} — the no-JavaScript step cannot run`);
+    } else if (flow.storyOpenerVisible > 0) {
+      problems.push(`${where}: ${flow.storyOpenerVisible} of ${flow.storyOpenerCount} story opener(s) render without JavaScript — the .no-js [data-story-open] rule no longer hides them (the #216 dead-opener shape)`);
+    }
+  }
+  if (page === noJs.levelsPage) {
+    if (flow.panelCount === 0) {
+      problems.push(`${where}: the markup no longer carries ${noJs.levelPanel} — the no-JavaScript step cannot run`);
+    } else {
+      if (flow.panelVisible !== flow.panelCount) {
+        problems.push(`${where}: only ${flow.panelVisible} of ${flow.panelCount} ACMM level panels lay out at a visible size without JavaScript — the fallback ladder must show every level's detail stacked, not only the script-activated one`);
+      }
+      if (flow.panelsOverlap) {
+        problems.push(`${where}: the ACMM level panels overlap each other without JavaScript — the .js-scoped stacked-panel composition leaked out of its scope, so the fallback ladder hides content (the #489 shape)`);
+      }
+    }
+  }
+  return problems;
+}
+
 // Renders every page at every viewport in every engine and color scheme
 // through `driver` and returns the list of layout problems (empty when the
 // layout is clean). `driver.openPage(page, viewport, engine, scheme)` resolves
@@ -684,7 +811,13 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
 // matrix, `driver.openMotionPage(page, viewport, engine, motion)` resolves to
 // a handle with `motionFlow(motion)`, `runtimeErrors()` and `close()` for the
 // default-motion render (#491) — skipped when the motion config's page,
-// viewport or scheme is configured away, or when `motion` is null.
+// viewport or scheme is configured away, or when `motion` is null. After the
+// engine NO_JS names' matrix and motion render, `driver.openNoJsPage(page,
+// viewport, engine, scheme, noJs)` resolves to a handle with
+// `noJsFlow(noJs)`, `overflowMetrics()`, `runtimeErrors()` and `close()` for
+// the no-JavaScript render (#489) — one context per page, viewport and
+// scheme, skipped when `noJs` is null or its engine is not in the engine
+// list.
 // scripts/ viewport-layout.test.mjs drives a fake one; the CLI block below
 // drives a real browser for each engine in ENGINES through the same interface.
 // Every problem is prefixed with the engine that reported it, so a failing run
@@ -692,7 +825,7 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
@@ -749,6 +882,32 @@ export async function runGate(
         await handle.close();
       }
     }
+    // The no-JavaScript render (#489), still on the engine NO_JS names: one
+    // extra context per page, viewport and scheme with scripts disabled, so
+    // the static-CSS fallback layout composes. Every context the matrix above
+    // opens runs scripts, so without this pass the no-JS state — what every
+    // visitor whose JavaScript is blocked, slow or failing gets — never
+    // renders anywhere. An engine list without NO_JS's engine skips the pass
+    // whole, and `noJs: null` opts it out entirely, the way `motion: null`
+    // does. The class marker is read first: a context whose scripts ran
+    // invalidates every other measurement the combination reports, so it is
+    // named before them; runtime errors are read last, as in the matrix.
+    if (noJs && engine.name === noJs.engine) {
+      for (const page of pages) {
+        for (const viewport of viewports) {
+          for (const scheme of schemes) {
+            const handle = await driver.openNoJsPage(page, viewport, engine, scheme, noJs);
+            try {
+              problems.push(...forEngine(noJsProblems(page, viewport, await handle.noJsFlow(noJs), noJs)));
+              problems.push(...forEngine(overflowProblems(page, viewport, await handle.overflowMetrics(), " without JavaScript")));
+              problems.push(...forEngine(runtimeErrorProblems(page, viewport, await handle.runtimeErrors())));
+            } finally {
+              await handle.close();
+            }
+          }
+        }
+      }
+    }
   }
   return problems;
 }
@@ -802,11 +961,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // token yields null and the marker step reports it, so a stylesheet edit
     // cannot leave the scheme assertion silently comparing nothing.
     const palettes = paletteBackgrounds(readFileSync(join(ROOT, "style.css"), "utf8"), SCHEME_MARKER.token);
-    // One context + tab per render, shared by the matrix pages and the
-    // default-motion render (#491): the runtime-error collectors are attached
+    // One context + tab per render, shared by the matrix pages, the
+    // default-motion render (#491) and the no-JavaScript render (#489): the
+    // runtime-error collectors are attached
     // before navigation (#449) and fonts are waited for after it (they change
     // text width), so every handle measures the same settled page.
-    const openTab = async (page, viewport, engine, scheme, reducedMotion) => {
+    const openTab = async (page, viewport, engine, scheme, reducedMotion, javaScriptEnabled = true) => {
       const browser = browsers.get(engine.name);
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: PAGE_HEIGHT },
@@ -815,6 +975,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         // to 'light', and the site's dark palette is what dark-mode OS
         // visitors see, so every combination renders once per scheme.
         colorScheme: scheme,
+        // The no-JavaScript render (#489): the one set of contexts that
+        // disable scripts, so the html element keeps its no-js class and
+        // the static-CSS fallback layout composes.
+        javaScriptEnabled,
       });
       // The layout does not depend on third-party content (off-site avatars
       // carry width/height attributes); aborting those requests keeps the run
@@ -1139,6 +1303,89 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           },
         };
       },
+      // The no-JavaScript render (#489): the one set of contexts that
+      // disable scripts, so the html element keeps its no-js class and the
+      // static-CSS fallback layout — what every visitor whose JavaScript is
+      // blocked, slow or failing gets — actually composes. No page script
+      // runs, so there is nothing to drive: the step only measures what the
+      // stylesheet lays out on its own.
+      async openNoJsPage(page, viewport, engine, scheme, noJs) {
+        const { context, tab, runtimeErrors } = await openTab(page, viewport, engine, scheme, "reduce", false);
+        return {
+          async runtimeErrors() {
+            return runtimeErrors();
+          },
+          async overflowMetrics() {
+            const metrics = await tab.evaluate(() => ({
+              scrollWidth: document.documentElement.scrollWidth,
+              clientWidth: document.documentElement.clientWidth,
+            }));
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme without JavaScript: document ${metrics.scrollWidth}px wide, viewport ${metrics.clientWidth}px`);
+            return metrics;
+          },
+          async noJsFlow(cfg) {
+            const flow = await tab.evaluate((cfg) => {
+              const flow = {
+                htmlClasses: document.documentElement.className,
+                keptNoJs: document.documentElement.classList.contains(cfg.htmlClass),
+                heroSlideCount: 0,
+                heroVisible: [],
+                heroControlsCount: 0,
+                heroControlsVisible: 0,
+                storyOpenerCount: 0,
+                storyOpenerVisible: 0,
+                panelCount: 0,
+                panelVisible: 0,
+                panelsOverlap: false,
+              };
+              const visible = (el) => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              };
+              // The fallback hero: exactly the first slide must lay out —
+              // the markup's `hidden` attributes on the later slides and
+              // the .no-js .hero-slide:not(:first-child) rule each hide
+              // them without any script.
+              const heroSlides = Array.from(document.querySelectorAll(cfg.heroSlide));
+              flow.heroSlideCount = heroSlides.length;
+              flow.heroVisible = heroSlides
+                .map((slide, index) => ({ index, rect: slide.getBoundingClientRect() }))
+                .filter((slide) => slide.rect.width > 0 && slide.rect.height > 0)
+                .map((slide) => ({ index: slide.index, width: Math.round(slide.rect.width), height: Math.round(slide.rect.height) }));
+              // The hero controls and story openers are dead without their
+              // scripts, so the .no-js display rules must keep them from
+              // rendering at all.
+              const controls = Array.from(document.querySelectorAll(cfg.heroControls));
+              flow.heroControlsCount = controls.length;
+              flow.heroControlsVisible = controls.filter(visible).length;
+              const openers = Array.from(document.querySelectorAll(cfg.storyOpen));
+              flow.storyOpenerCount = openers.length;
+              flow.storyOpenerVisible = openers.filter(visible).length;
+              // The ACMM level panels: without the js class every panel must
+              // lay out in the acmm-details grid's normal flow — visible,
+              // and stacked one after another rather than overlapped (the
+              // .js scope is what stacks them on top of each other).
+              const panels = Array.from(document.querySelectorAll(cfg.levelPanel));
+              flow.panelCount = panels.length;
+              flow.panelVisible = panels.filter(visible).length;
+              flow.panelsOverlap = panels.some((panel, index) => {
+                if (index === 0) return false;
+                const rect = panel.getBoundingClientRect();
+                const previous = panels[index - 1].getBoundingClientRect();
+                return rect.top < previous.bottom - 1;
+              });
+              return flow;
+            }, cfg);
+            console.log(
+              `[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme without JavaScript: html class ${JSON.stringify(flow.htmlClasses)}, hero ${flow.heroVisible.length}/${flow.heroSlideCount} slide(s) visible, controls ${flow.heroControlsVisible}/${flow.heroControlsCount} visible, story openers ${flow.storyOpenerVisible}/${flow.storyOpenerCount} visible, level panels ${flow.panelVisible}/${flow.panelCount} visible${flow.panelsOverlap ? " (overlapping)" : ""}`,
+            );
+            return flow;
+          },
+          async close() {
+            await context.close();
+          },
+        };
+      },
     };
     try {
       for (const engine of ENGINES) {
@@ -1150,7 +1397,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         console.error(`viewport-layout: ${problems.length} problem(s) — layout or browser runtime error`);
         process.exitCode = 1;
       } else {
-        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length * SCHEMES.length} page/viewport/engine/scheme combination(s) rendered clean, plus ${ENGINES.length} default-motion render(s) (#491)`);
+        console.log(`viewport-layout: ${ENGINES.length * PAGES.length * VIEWPORTS.length * SCHEMES.length} page/viewport/engine/scheme combination(s) rendered clean, plus ${ENGINES.length} default-motion render(s) (#491) and ${PAGES.length * VIEWPORTS.length * SCHEMES.length} no-JavaScript render(s) (#489)`);
       }
     } catch (error) {
       console.error(`viewport-layout: ${error && error.message ? error.message : error}`);
