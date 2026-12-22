@@ -196,6 +196,12 @@ jobs:
         run: scripts/check-redirects.test.sh
       - name: Self-test check-build-output
         run: scripts/check-build-output.test.sh
+      - name: Self-test shell branch coverage floor
+        # The .mjs floor above reads V8 coverage, which cannot see bash; this
+        # one re-runs the three shell self-tests under bash line tracing and
+        # fails on any branch of check-links.sh / check-redirects.sh /
+        # check-build-output.sh no fixture exercised (#472).
+        run: scripts/coverage-floor-sh.test.sh
       - name: Self-test page scripts
         run: node --test scripts/*.test.mjs
 

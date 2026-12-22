@@ -20,6 +20,7 @@ Closes #<!-- issue number, if this PR resolves one -->
 - [ ] `scripts/check-redirects.sh`
 - [ ] `scripts/check-build-output.test.sh`
 - [ ] `scripts/check-build-output.sh _site` (needs a local `jekyll build`; CI's `build` job runs it — note if skipped)
+- [ ] `scripts/coverage-floor-sh.test.sh` (shell branch-coverage floor; re-runs the three shell self-tests)
 
 ## Checklist
 

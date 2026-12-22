@@ -347,6 +347,24 @@ local model of what Pages publishes.
   without one must be fully asserted, and a stale entry fails. Each rule has a fixture
   self-test, including real child runs over a tmp helper, a tmp page and a tmp gate with
   one dead branch each. Zero dependencies.
+- `scripts/coverage-floor-sh.test.sh` — the same branch-coverage floor for the shell CI
+  helpers V8 cannot see (`check-links.sh`, `check-redirects.sh`, `check-build-output.sh`;
+  #472): it runs each helper's self-test once more with bash line tracing on
+  (`SHELLOPTS=xtrace` inherited by every bash child, the trace on a private fd through
+  `BASH_XTRACEFD` so the self-tests' own output assertions are untouched, `PS4` carrying
+  `BASH_SOURCE` and `LINENO`), collects the executed lines of each helper, and fails
+  naming each branch-taking line — `if`/`elif`/`else`/`case`/`while`/`until` and every
+  case arm — whose body no traced line fell in, with file, line, the construct and the
+  quoted source slice, so a branch added to a shell helper cannot merge green without a
+  fixture asserting what it decides. A branch counts as covered only when a command
+  inside its body traced: an `if` whose condition merely evaluated, with the body never
+  taken, stays a finding, exactly like a V8 block with count 0. Uncovered branches are
+  ratcheted per helper through `SHELL_BASELINE` (lower-only, deleted at zero — currently
+  one defensive branch in `check-links.sh` no fixture input can reach). Branches inside
+  multi-line `<(...)` process substitutions are skipped: bash reports their `LINENO` in
+  the substitution's own coordinates, so no file line can be attributed. Each rule has a
+  fixture self-test. Zero dependencies beyond bash and awk; needs no network (it re-runs
+  the three offline self-tests, ~10 s).
 - `node --test scripts/llms-txt.test.mjs` — static gate keeping `llms.txt` in step with
   `index.html`: the agent CLIs it names must equal the Agent CLIs chips, the inference
   engines/gateways it names must equal the engine and gateway chips (classifier chips
@@ -634,6 +652,7 @@ scripts/check-links.test.sh     # link-checker self-test (offline)
 scripts/check-redirects.test.sh # redirect-gate self-test (offline)
 scripts/check-redirects.sh      # redirect-page drift gate
 scripts/check-build-output.test.sh # build-output-gate self-test (offline)
+scripts/coverage-floor-sh.test.sh # shell branch-coverage floor (re-runs the self-tests)
 node scripts/update-csp-hashes.mjs  # after editing an inline <script>: refresh its CSP hash
 node scripts/viewport-layout.mjs    # rendered-viewport gate (needs Playwright; see Checks)
 ```

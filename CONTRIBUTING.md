@@ -20,6 +20,7 @@ scripts/check-links.test.sh
 scripts/check-redirects.test.sh
 scripts/check-redirects.sh
 scripts/check-build-output.test.sh
+scripts/coverage-floor-sh.test.sh
 ```
 
 CI additionally renders the pages in headless real browsers — Chromium, WebKit and Firefox,
