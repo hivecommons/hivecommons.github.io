@@ -408,9 +408,15 @@ local model of what Pages publishes.
   response body but fails a 200 with wrong content — the soft-404 pattern, read from
   `check-links.sh` so it has one definition, on every probed page but the 404 page (the one
   page meant to carry not-found wording) and the committed `index.html` `<title>` on the
-  homepage, both read from a checkout in the same job; and the intro of
+  homepage, both read from a checkout in the same job; the probe also fetches the homepage's
+  rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
+  every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
+  from the checkout so the asset list cannot rot, each required to return 200 with a
+  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); and
+  the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
-  every other probe verbatim) and its triage table covers the wrong-content symptom, so
+  every other probe verbatim) and its triage table covers the wrong-content and
+  rendering-asset symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -701,6 +707,13 @@ probed page but `/404.html` must stay clear of the soft-404 pattern
 `scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
 page served with 200 fails the probe (the list and the body checks are
 kept in step with the committed pages by `scripts/availability-probes.test.mjs`).
+The same job also fetches the homepage's rendering assets — the stylesheet `index.html`
+links and the self-hosted fonts that stylesheet references, both derived from the
+committed tree — and fails unless each returns HTTP 200 with a non-empty, non-error-page
+body, so a 404'd or replaced rendering asset on the deployed origin turns the job red
+instead of passing every scheduled check while the site renders unstyled (issue #484; the
+rendered-viewport gate cannot catch it, because it renders the committed tree from a local
+server, pre-deploy).
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
 the checkout; they do not probe the production site.
