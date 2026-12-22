@@ -69,6 +69,26 @@ local model of what Pages publishes.
   Paths listed in its `PROJECT_SITES` array (currently /software-factory/ and /benchmarks/, served on
   hivecommons.dev by the sibling `hivecommons/software-factory` and `hivecommons/benchmarks` Pages repos) have no file in
   this tree and are probed live instead of being resolved against it.
+- `node scripts/release-currency.mjs [--warn]` — release-currency gate for the
+  hand-maintained "latest release" version pins on the project cards and in
+  `llms.txt` (#495): it reads every `vX.Y.Z` card tag and `Latest release` claim
+  off the committed tree and compares each with the project's actual latest
+  release (`gh api repos/<org>/<repo>/releases/latest`), so a pin left stale by
+  a release is reported instead of silently advertising an old version — the
+  drift that recurred three times (#334, #376, #495) because the parity-only
+  `llms.txt` gate keeps the two surfaces equal to each other, never equal to
+  the release. CI runs it in the `links` job on every pull request and on every
+  push to `main` with `--warn` (a release landing while a PR is open must not
+  block an unrelated contributor), and hard-fails on the weekly scheduled run
+  and manual dispatch, where drift reaches the weekly-alert tracking issue like
+  link rot. Needs `GH_TOKEN`; zero dependencies.
+- `node --test scripts/release-currency.test.mjs` — fixture self-test of the
+  release-currency gate: every parser branch (version-tagged and word-tagged
+  cards, GitHub and non-GitHub card links, a missing `#projects` section, claim
+  bullets with and without the phrase), every currency verdict (current, stale,
+  unreadable latest release, vacuous), the wiring of the step into `links.yml`,
+  and the CLI end to end against a fake `gh` on PATH. Runs offline; zero
+  dependencies.
 - `shellcheck make-redirects.sh scripts/*.sh` — static analysis of every shell script in
   the repository (#468). The self-tests execute only the paths their fixtures reach, so an
   unquoted expansion or a masked exit code elsewhere would merge green. It runs in the

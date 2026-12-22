@@ -247,6 +247,19 @@ jobs:
         # the run so link rot is actually surfaced.
         # The non-empty value must be on the `&&` side: `''` is falsy in Actions expressions.
         run: scripts/check-links.sh ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--external-warn' || '' }}
+      - name: Check release-version currency
+        # The homepage project cards and llms.txt pin "latest release" versions
+        # by hand (#495): the only gate covering them kept the two surfaces
+        # equal to each other, never equal to the project's actual latest
+        # release, so the pins drifted three times (#334, #376, #495). Compare
+        # every pin against the releases API. PR/push: drift is a warning (a
+        # release landing while a PR is open must not block an unrelated
+        # contributor — the same split the link check above gives external
+        # breakage, #403/#404). Weekly schedule / manual dispatch: drift fails
+        # the run, reaching weekly-alert's tracking issue like link rot.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-currency.mjs ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--warn' || '' }}
 
   test:
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
@@ -415,7 +428,7 @@ jobs:
             gh issue comment "$number" --body "Still failing: $RUN_URL"
           else
             gh issue create --title "$title" \
-              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
+              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link and any stale release-version pin, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
           fi
 
   weekly-recovered:
