@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-e2g5HkZP+fghbsY1m7moq4GopOo7zRRaAHNyQ2Q7oSI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>What's new — Hive Commons</title>
+<meta name="description" content="What's new across Hive Commons: recent releases generated from the org's public GitHub release feed, plus the always-live benchmarks, YouTube channel and community surfaces.">
+<link rel="canonical" href="https://hivecommons.dev/news/">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#14110b">
+<meta name="color-scheme" content="dark light">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hive Commons">
+<meta property="og:title" content="What's new — Hive Commons">
+<meta property="og:description" content="Recent releases across Hive Commons projects, generated from the org's public GitHub release feed, plus the always-live benchmarks and community surfaces.">
+<meta property="og:url" content="https://hivecommons.dev/news/">
+<meta property="og:image" content="https://hivecommons.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="What's new — Hive Commons">
+<meta name="twitter:description" content="Recent releases across Hive Commons projects, generated from the org's public GitHub release feed, plus the always-live benchmarks and community surfaces.">
+<meta name="twitter:image" content="https://hivecommons.dev/og.png">
+<script>document.documentElement.classList.replace('no-js', 'js');</script>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="/" aria-label="Hive Commons home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M16 9l6 3.5v7L16 23l-6-3.5v-7z" fill="currentColor"/>
+      </svg>
+      <span>Hive Commons</span>
+    </a>
+    <nav class="top-nav" aria-label="Site">
+      <a href="/#hive">Hive</a>
+      <a href="/#projects">Projects</a>
+      <a href="/#fit">How it fits</a>
+      <a href="/stories/">Stories</a>
+      <a href="/benchmarks/">Benchmarks</a>
+      <a href="/news/" aria-current="page">What's new</a>
+      <a href="/#community">Community</a>
+      <a href="https://docs.hivecommons.dev">Docs</a>
+      <a href="/discord">Join our Discord</a>
+      <a href="https://github.com/hivecommons">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-hero" aria-labelledby="news-title">
+    <div class="wrap page-hero-grid">
+      <div>
+        <p class="kicker">The front door's recency surface</p>
+        <h1 id="news-title">What's new</h1>
+        <p class="lede">Hive Commons ships constantly: releases land weekly, talks and benchmarks surface regularly, and new projects join the family. This page is where a returning visitor sees that — its release list is generated from the org's public GitHub releases, never typed by hand, and refreshed by a scheduled workflow so it cannot quietly go stale.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/benchmarks/">Open the live benchmarks →</a>
+          <a class="btn btn-quiet" href="/tv">Watch on YouTube</a>
+          <a class="btn btn-quiet" href="https://github.com/hivecommons">Browse the GitHub org</a>
+        </div>
+      </div>
+      <figure class="hero-art story-art">
+        <svg class="hero-visual" width="520" height="420" viewBox="0 0 520 420" role="img" aria-labelledby="news-art-title">
+          <title id="news-art-title">A release travels from a repository to this page</title>
+          <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M78 164l62-36 62 36v72l-62 36-62-36z"/>
+            <path d="M230 124l62-36 62 36v72l-62 36-62-36z" fill="#221c11" stroke="#e0a33a"/>
+            <path d="M382 164l62-36 62 36v72l-62 36-62-36z"/>
+            <path d="M202 200h24M354 160h24" stroke="#e0a33a"/>
+            <path d="M218 192l10 8-10 8M370 152l10 8-10 8" stroke="#e0a33a"/>
+          </g>
+          <g class="workflow-labels" font-family="'IBM Plex Sans', system-ui, sans-serif" font-size="15" text-anchor="middle">
+            <text x="140" y="205">ship</text>
+            <text x="292" y="165">tag</text>
+            <text x="444" y="205">news</text>
+          </g>
+        </svg>
+        <figcaption>Every entry comes from a public GitHub release; the list regenerates itself on a schedule.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band band-alt" aria-labelledby="releases-title">
+    <div class="wrap">
+      <div class="band-head">
+        <p class="kicker">Shipped</p>
+        <h2 id="releases-title">Recent releases</h2>
+        <p class="band-lede">The newest release of each Hive Commons repository, newest first — generated from the org's public GitHub release feed, so no entry is hand-copied and none can drift.</p>
+      </div>
+      <!-- scripts/update-news.mjs regenerates everything between the two
+           news-releases markers below (the org's public repositories, then
+           each repository's newest release). Hand edits between the markers
+           are overwritten by the next refresh; to change the page around the
+           list, edit outside the markers. The weekly News refresh workflow
+           (.github/workflows/news.yml) keeps it current, and
+           scripts/news-releases.test.mjs gates the result. -->
+      <!-- news-releases:start -->
+<ol class="news-list" data-news-releases data-generated-at="2026-12-22T15:58:39.203Z">
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/hive">hive</a>
+        <a class="news-tag" href="https://github.com/hivecommons/hive/releases/tag/v6.365.10">v6.365.10</a>
+        <time class="news-date" datetime="2026-12-22T15:10:02Z">December 22, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/quorum">quorum</a>
+        <a class="news-tag" href="https://github.com/hivecommons/quorum/releases/tag/v0.7.5">v0.7.5</a>
+        <time class="news-date" datetime="2026-12-21T21:56:02Z">December 21, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/pluk">pluk</a>
+        <a class="news-tag" href="https://github.com/hivecommons/pluk/releases/tag/v0.13.0">v0.13.0</a>
+        <time class="news-date" datetime="2026-12-21T18:57:54Z">December 21, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/buzzsaw">buzzsaw</a>
+        <a class="news-tag" href="https://github.com/hivecommons/buzzsaw/releases/tag/v0.4.0">v0.4.0</a>
+        <time class="news-date" datetime="2026-12-17T03:34:25Z">December 17, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/crux">crux</a>
+        <a class="news-tag" href="https://github.com/hivecommons/crux/releases/tag/v0.5.0">v0.5.0</a>
+        <time class="news-date" datetime="2026-12-15T01:31:36Z">December 15, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/promptargs">promptargs</a>
+        <a class="news-tag" href="https://github.com/hivecommons/promptargs/releases/tag/v0.11.1">v0.11.1</a>
+        <time class="news-date" datetime="2026-12-10T17:20:38Z">December 10, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/hotshot">hotshot</a>
+        <a class="news-tag" href="https://github.com/hivecommons/hotshot/releases/tag/v0.2.1">v0.2.1</a>
+        <time class="news-date" datetime="2026-12-01T14:44:43Z">December 1, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/spektacular">spektacular</a>
+        <a class="news-tag" href="https://github.com/hivecommons/spektacular/releases/tag/0.35.0">0.35.0</a>
+        <time class="news-date" datetime="2026-11-23T09:07:30Z">November 23, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/colony">colony</a>
+        <a class="news-tag" href="https://github.com/hivecommons/colony/releases/tag/v0.2.0">v0.2.0</a>
+        <time class="news-date" datetime="2026-11-19T17:57:42Z">November 19, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/quorum-companion">quorum-companion</a>
+        <a class="news-tag" href="https://github.com/hivecommons/quorum-companion/releases/tag/v0.2.0">v0.2.0</a>
+        <time class="news-date" datetime="2026-11-18T20:57:11Z">November 18, 2026</time>
+      </li>
+      <li class="news-item">
+        <a class="news-repo" href="https://github.com/hivecommons/rationguard">rationguard</a>
+        <a class="news-tag" href="https://github.com/hivecommons/rationguard/releases/tag/v0.15.0">v0.15.0</a>
+        <time class="news-date" datetime="2026-11-09T01:36:46Z">November 9, 2026</time>
+      </li>
+</ol>
+<p class="news-note">Generated on <time datetime="2026-12-22T15:58:39.203Z">December 22, 2026</time> by <code>scripts/update-news.mjs</code> from the org's public GitHub releases — the newest release of each repository, newest first. The weekly News refresh workflow re-runs it; hand edits between the markers are overwritten.</p>
+<!-- news-releases:end -->
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="live-title">
+    <div class="wrap community-grid">
+      <div class="community-copy">
+        <p class="kicker">Always live</p>
+        <h2 id="live-title">Follow the live surfaces</h2>
+        <p>The releases list above regenerates on a schedule; the surfaces below are live right now, and nothing here has to be refreshed by hand.</p>
+        <p>The <a class="inline-link" href="/benchmarks/">benchmarks page</a> aggregates the outcome of every agent pull request across the hosted fleet and updates hourly. The <a class="inline-link" href="/tv">YouTube channel</a> carries talks, demos and meeting recordings. The hive itself streams live on <a class="inline-link" href="/twitch">Twitch</a>, and the community meets every other Thursday — bring a question or a project.</p>
+      </div>
+      <div class="community-links">
+        <h3>Live surfaces</h3>
+        <ul>
+          <li><a href="/benchmarks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Live benchmarks</a></li>
+          <li><a href="/tv"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3z"/><path d="M10 10l5 2-5 2z"/></svg>YouTube channel</a></li>
+          <li><a href="/twitch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10l-4 4h-4l-3 3H7v-3H4z"/><path d="M10 9h.01M14 9h.01"/></svg>Twitch stream of the hive</a></li>
+          <li><a href="/meet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 8v5M12 16h.01"/></svg>Biweekly community meeting</a></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <div class="foot-brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2l12 7v14l-12 7L4 23V9z" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M16 9l6 3.5v7L16 23l-6-3.5v-7z" fill="currentColor"/>
+      </svg>
+      <span>Hive Commons</span>
+    </div>
+    <nav class="foot-nav" aria-label="Footer">
+      <a href="/stories/">Contributor Stories</a>
+      <a href="/benchmarks/">Benchmarks</a>
+      <a href="/news/">What's new</a>
+      <a href="https://github.com/hivecommons">GitHub</a>
+      <a href="https://docs.hivecommons.dev">Docs</a>
+      <a href="https://hive.hivecommons.dev">Hive Hub</a>
+      <a href="https://spektacular.dev">Spektacular (Spek)</a>
+      <a href="https://github.com/hivecommons/.github?tab=coc-ov-file">Code of conduct</a>
+    </nav>
+    <p class="foot-legal">&copy; Copyright Hive Commons Series of LF Projects, LLC<br>
+    For website terms of use, trademark policy and other project policies please see <a href="https://lfprojects.org/policies/">lfprojects.org/policies/</a>.</p>
+    <p class="foot-legal">Code is licensed under Apache 2.0. Security contact: security@hivecommons.dev.</p>
+  </div>
+</footer>
+
+</body>
+</html>

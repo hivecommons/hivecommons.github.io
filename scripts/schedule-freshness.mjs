@@ -82,6 +82,14 @@ export function freshnessProblems({ scheduled, apiWorkflows, latestRuns, now }) 
     const maxHours = 2 * Math.min(...intervals);
     const run = latestRuns[path];
     if (!run) {
+      // Cold start: a workflow that just landed on the default branch has not
+      // had a firing of its cron yet (a weekly cron merged on a Tuesday first
+      // runs the following Monday). Tolerate a workflow younger than the same
+      // allowance a late run gets — twice its shortest cadence — before
+      // demanding a scheduled run on record. An unparseable creation date
+      // gets no tolerance.
+      const createdAt = Date.parse(api.created_at ?? "");
+      if (!Number.isNaN(createdAt) && (now - createdAt) / HOUR_MS <= maxHours) continue;
       problems.push(`${path} has no scheduled run on record (expected one at least every ${maxHours / 2} h)`);
       continue;
     }

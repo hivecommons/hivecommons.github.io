@@ -108,6 +108,26 @@ test("fixture: a latest scheduled run that concluded in failure is reported, fre
   assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: legacy, now: NOW }), []);
 });
 
+test("fixture: a workflow too young for its cron to have fired is tolerated without a run", () => {
+  // Cold start (#504's News refresh shape): a weekly cron merged on an off
+  // day has no scheduled run on record until its first firing. A workflow
+  // younger than the same allowance a late run gets — twice its shortest
+  // cadence — is not reported.
+  const latestRuns = { [LINKS]: { created_at: hoursAgo(5), html_url: "u" }, [WEEKLY]: null };
+  const young = [{ path: LINKS, state: "active" }, { path: WEEKLY, state: "active", created_at: hoursAgo(24 * 5) }];
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: young, latestRuns, now: NOW }), []);
+  // Past that allowance the missing run is a problem again, and an
+  // unparseable creation date gets no tolerance at all.
+  const aged = [{ path: LINKS, state: "active" }, { path: WEEKLY, state: "active", created_at: hoursAgo(24 * 15) }];
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: aged, latestRuns, now: NOW }), [
+    `${WEEKLY} has no scheduled run on record (expected one at least every 168 h)`,
+  ]);
+  const undated = [{ path: LINKS, state: "active" }, { path: WEEKLY, state: "active", created_at: "not a date" }];
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: undated, latestRuns, now: NOW }), [
+    `${WEEKLY} has no scheduled run on record (expected one at least every 168 h)`,
+  ]);
+});
+
 test("fixture: unlisted workflows, unreadable crons and an empty tree are reported", () => {
   const scheduled = [{ path: LINKS, crons: ["5 3 1 1 *"] }, { path: WEEKLY, crons: ["23 5 * * 1"] }];
   assert.deepEqual(freshnessProblems({ scheduled, apiWorkflows: [ACTIVE[0]], latestRuns: {}, now: NOW }), [

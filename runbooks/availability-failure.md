@@ -2,7 +2,7 @@
 
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `availability`
 job on a 6-hour schedule and on manual dispatch. It requests the live homepage,
-`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/accessibility/`, `/docs/`,
+`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/accessibility/`, `/news/`, `/docs/`,
 the `/code/`, `/discord/` and `/join/` shortcut redirects,
 `/llms.txt`, `/sitemap.xml`, `/robots.txt`, `/.well-known/security.txt`, `/404.html`,
 the software-factory project site (/software-factory/) and the benchmarks project site
