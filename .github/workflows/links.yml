@@ -98,6 +98,7 @@ jobs:
           probed=0
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
+                     https://hivecommons.dev/projects/ https://hivecommons.dev/integrations/ \
                      https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
                      https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
                      https://hivecommons.dev/llms.txt https://hivecommons.dev/sitemap.xml \

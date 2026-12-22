@@ -14,10 +14,12 @@ Hive Commons also maintains Spektacular (Spek), a spec-driven workflow tool; the
 
 Agent autonomy in Hive is scoped by ACMM, the AI-native Capability Maturity Model: six levels dial trust from advisory only up to auto-merging pull requests when checks pass. Level-by-level rules: https://docs.hivecommons.dev/docs/hive/acmm-policy-matrix
 
+The project family catalog is at https://hivecommons.dev/projects/ and the integration catalog at https://hivecommons.dev/integrations/.
+
 ## Projects
 
 - [Hive](https://github.com/hivecommons/hive): control layer for governed, audited fleets of AI coding agents. Docs: https://docs.hivecommons.dev
-- [Crux](https://github.com/hivecommons/crux): starts AI coding agent CLIs in tmux from a YAML definition, sends them work, and restarts or pauses agents that stall. Latest release v0.4.0 (early software). Docs: https://docs.hivecommons.dev/docs/crux/overview/introduction
+- [Crux](https://github.com/hivecommons/crux): starts AI coding agent CLIs in tmux from a YAML definition, sends them work, and restarts or pauses agents that stall. Early software; current release: https://github.com/hivecommons/crux/releases. Docs: https://docs.hivecommons.dev/docs/crux/overview/introduction
 - [Spektacular (Spek)](https://spektacular.dev): spec-driven development for AI coding agents; a markdown spek becomes a reviewed plan and an agent-driven implementation.
 - [hotshot](https://github.com/hivecommons/hotshot): watches for new screenshots and injects them into the terminal session you last used, for AI coding assistants that accept image paths.
 - [pluk](https://github.com/hivecommons/pluk): lightweight pub-sub event streaming for tmux sessions running AI coding agents; classifies, subscribes to, and reacts to their JSONL event streams.
@@ -26,7 +28,7 @@ Agent autonomy in Hive is scoped by ACMM, the AI-native Capability Maturity Mode
 - [dibs](https://dibs.hivecommons.dev): contributor attribution layer for the AI-agent era, connecting ideators with hive-managed repositories.
 - [quorum](https://github.com/hivecommons/quorum): lets AI agents take part in live Microsoft Teams, Google Meet, Zoom and Discord meetings; streams a per-speaker transcript and exposes the meeting as Model Context Protocol (MCP) tools.
 - [Quorum Companion](https://github.com/hivecommons/quorum-companion): desktop app that lets hive's meeting assistant Betty take part in a live call through the person's own meeting app — Zoom, Teams, Google Meet in a browser, Webex and Slack huddles — after they confirm the participants were told; the path quorum's meeting coverage takes on Zoom, which allows no automated web-client bots. Installs with Homebrew (brew install --cask hivecommons/hive/quorum-companion). macOS v1 prototype; Windows and Linux are experimental. Docs: https://docs.hivecommons.dev/docs/hive/meetings
-- [buzzsaw](https://github.com/hivecommons/buzzsaw): open-source CI maximizer for GitHub Actions and Tekton; measures what your CI really costs, diagnoses where the minutes go, and sizes the runners and merge queue needed to hit a target merge rate. Latest release v0.4.0.
+- [buzzsaw](https://github.com/hivecommons/buzzsaw): open-source CI maximizer for GitHub Actions and Tekton; measures what your CI really costs, diagnoses where the minutes go, and sizes the runners and merge queue needed to hit a target merge rate. Releases: https://github.com/hivecommons/buzzsaw/releases.
 - [forager](https://github.com/hivecommons/forager): Linux desktop app for Hive contributors; sign in with GitHub and run a contributor relay that works hive tasks in a container, within your AI quota reserve.
 
 ## Supported agents and inference engines
@@ -35,6 +37,7 @@ Hive supports agent CLIs including Claude Code, GitHub Copilot CLI, Goose, OpenA
 
 Hive supports inference engines and gateways including vLLM, llm-d, LiteLLM, IBM watsonx.ai, Apple MLX, OpenRouter, Anthropic, OpenAI and DeepSeek.
 
+Integration catalog: https://hivecommons.dev/integrations/
 See all integrations: https://docs.hivecommons.dev/docs/hive/integrations
 
 ## Canonical surfaces

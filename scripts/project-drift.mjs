@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Scheduled drift check for the project listing (#494). The homepage project
+// Scheduled drift check for the project listing (#494). The project
 // cards and llms.txt are the site's declared discovery surface — for people
 // and for LLM crawlers — and scripts/llms-txt.test.mjs and
 // scripts/jsonld-contract.test.mjs keep the cards, the llms.txt bullets and
@@ -63,25 +63,28 @@ function normalizeUrl(u) {
   return decode(u).replace(/\/+$/, "");
 }
 
-// Project names from the homepage's #projects carousel: each slide's <h3>
-// text without its badge <span>, in carousel order; slides without an <h3>
-// are not projects. Kept local rather than imported from llms-txt.test.mjs,
-// which would register that file's tests a second time — the same tradeoff
-// workflow-run-blocks.test.mjs documents. An absent or unparseable #projects
-// section yields []: every shipping repository would then be reported, which
-// is loud rather than silently passing.
+// Project names from the #projects carousel (projects/index.html; the
+// homepage's #projects band is only a funnel with no slides): each slide's
+// <h3> text without its badge <span>, in carousel order; slides without an
+// <h3> are not projects. Every id="projects" section in the given HTML is
+// read, so the concatenation of the content pages works. Kept local rather
+// than imported from llms-txt.test.mjs, which would register that file's
+// tests a second time — the same tradeoff workflow-run-blocks.test.mjs
+// documents. An absent or unparseable #projects section yields []: main()
+// fails loudly when the carousel page yields no cards.
 export function cardNames(html) {
-  const at = html.indexOf('id="projects"');
-  if (at < 0) return [];
-  const start = html.lastIndexOf("<section", at);
-  const end = html.indexOf("</section>", at);
-  if (start < 0 || end < 0) return [];
-  const section = html.slice(start, end);
   const names = [];
-  for (const li of section.matchAll(/<li class="slide" data-slide>([\s\S]*?)<\/li>/g)) {
-    const h3 = li[1].match(/<h3>([\s\S]*?)<\/h3>/);
-    if (!h3) continue;
-    names.push(decode(h3[1].replace(/<span\b[^>]*>[\s\S]*?<\/span>/g, "")));
+  for (const m of html.matchAll(/id="projects"/g)) {
+    const at = m.index;
+    const start = html.lastIndexOf("<section", at);
+    const end = html.indexOf("</section>", at);
+    if (start < 0 || end < 0) continue;
+    const section = html.slice(start, end);
+    for (const li of section.matchAll(/<li class="slide" data-slide>([\s\S]*?)<\/li>/g)) {
+      const h3 = li[1].match(/<h3>([\s\S]*?)<\/h3>/);
+      if (!h3) continue;
+      names.push(decode(h3[1].replace(/<span\b[^>]*>[\s\S]*?<\/span>/g, "")));
+    }
   }
   return names;
 }
@@ -207,11 +210,11 @@ function driftList(drift) {
     .join("\n");
 }
 
-const RESOLUTION = `To resolve, either list the project — add a card to the \`#projects\` carousel in \`index.html\` and a bullet to the \`## Projects\` section of \`llms.txt\`, in the same order (\`scripts/llms-txt.test.mjs\` and \`scripts/jsonld-contract.test.mjs\` keep the two surfaces and the JSON-LD in step) — or, if it is deliberately unlisted, add its repository name to \`${ALLOWLIST_PATH}\` with a comment saying why.`;
+const RESOLUTION = `To resolve, either list the project — add a card to the \`#projects\` carousel in \`projects/index.html\` and a bullet to the \`## Projects\` section of \`llms.txt\`, in the same order (\`scripts/llms-txt.test.mjs\` and \`scripts/jsonld-contract.test.mjs\` keep the two surfaces and the JSON-LD in step) — or, if it is deliberately unlisted, add its repository name to \`${ALLOWLIST_PATH}\` with a comment saying why.`;
 
 export function issueBody(drift, runUrl) {
   return [
-    "The scheduled project-listing drift check found shipping repositories in the hivecommons org that appear nowhere in the homepage project cards or llms.txt:",
+    "The scheduled project-listing drift check found shipping repositories in the hivecommons org that appear nowhere in the project cards or llms.txt:",
     "",
     driftList(drift),
     "",
@@ -251,12 +254,20 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }
   };
 
-  const html = readFileSync(join(ROOT, "index.html"), "utf8");
+  // The content pages that carry listing links: the carousel lives on
+  // projects/index.html, the integration chips on integrations/index.html.
+  const pages = ["index.html", "projects/index.html", "integrations/index.html"];
+  const html = pages.map((p) => readFileSync(join(ROOT, p), "utf8")).join("\n");
+  const cards = cardNames(readFileSync(join(ROOT, "projects/index.html"), "utf8"));
+  if (!cards.length) {
+    console.error("::error::projects/index.html's #projects carousel parsed to zero cards; the card surface is dead");
+    process.exit(1);
+  }
   const llms = readFileSync(join(ROOT, "llms.txt"), "utf8");
   const allowlist = new Set(parseAllowlist(readFileSync(join(ROOT, ALLOWLIST_PATH), "utf8")));
   const surfaces = listingSurfaces(html, llms);
   if (!surfaces.names.size || !surfaces.repos.size) {
-    console.error(`::error::the listing surfaces parsed empty (${surfaces.names.size} project names, ${surfaces.repos.size} repository links): index.html's #projects section or llms.txt's ## Projects no longer parses`);
+    console.error(`::error::the listing surfaces parsed empty (${surfaces.names.size} project names, ${surfaces.repos.size} repository links): projects/index.html's #projects section or llms.txt's ## Projects no longer parses`);
     process.exit(1);
   }
 
@@ -293,7 +304,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(`No listing drift: all ${shipping} shipping repositories of ${ORG} are listed on the site or deliberately unlisted.`);
   } else {
     for (const repo of drift) {
-      console.log(`::warning::${repo.name} ships (${shippingWhy(repo)}) but appears nowhere in the homepage project cards or llms.txt`);
+      console.log(`::warning::${repo.name} ships (${shippingWhy(repo)}) but appears nowhere in the project cards or llms.txt`);
     }
     console.log(`${drift.length} of ${shipping} shipping repositories are unlisted; the tracking issue carries the details.`);
   }

@@ -2,12 +2,13 @@ Source for hivecommons.dev (GitHub Pages). Static site: `index.html`, `style.css
 `assets/` — no build step.
 
 Custom domain is pinned via `CNAME`. `llms.txt` carries a short machine-readable summary
-for LLM crawlers (its integration, sponsor, community and adopter lists are gated against
-`index.html` by `scripts/llms-txt.test.mjs`, which also enforces a completeness contract of
-positioning facts the summary must always carry: the CNCF Sandbox status, ACMM, the hosted
-offering and the canonical surfaces), and `sitemap.xml` lists the canonical top-level pages (not every
-shortcut redirect) for `robots.txt`'s `Sitemap:` entry — when adding a new top-level
-page, add it to `sitemap.xml` too.
+for LLM crawlers (its project and integration lists are gated against the catalog pages
+`projects/index.html` and `integrations/index.html`, its sponsor, community and adopter
+lists against `index.html`, by `scripts/llms-txt.test.mjs`, which also enforces a
+completeness contract of positioning facts the summary must always carry: the CNCF Sandbox
+status, ACMM, the hosted offering and the canonical surfaces), and `sitemap.xml` lists the
+canonical top-level pages (not every shortcut redirect) for `robots.txt`'s `Sitemap:`
+entry — when adding a new top-level page, add it to `sitemap.xml` too.
 
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
@@ -25,6 +26,37 @@ them, since a future run of the script will silently overwrite any hand edit.
 `scripts/check-redirects.sh` enforces this: it regenerates the pages into a scratch
 directory and fails if any committed redirect page is missing from `MAP`, any `MAP`
 entry has no committed page, or a committed page differs from what the script emits.
+
+## Content architecture
+
+The front door is a funnel, not a catalog (#517). `index.html` carries one section per
+narrative beat — the pitch, what Hive does, the proof, the family, how the pieces fit,
+the community — and each section that enumerates content links to the page that owns
+that content instead of extending the scroll:
+
+- `/projects/` — the project family catalog. The carousel moved there whole, and every
+  card links the project's canonical sources (repository, documentation, releases)
+  rather than copying their facts: a version pin or support status pasted onto a
+  marketing page is a copy that drifts (issue #495's shape), a link cannot.
+- `/integrations/` — the integration catalog (work sources and sign-in, source control,
+  agent CLIs, external execution, inference engines, gateways). Same rule: every chip
+  links its canonical page (issue #498's shape).
+- `/stories/` — contributor stories; /benchmarks/ and /software-factory/ are served
+  by their own sibling repositories.
+
+**Graduation rule.** A homepage section moves to its own page when either (a) it
+enumerates a list whose canonical source lives elsewhere — a catalog — or (b) it
+accumulates entries over time, like a talks archive or the ACMM detail if #508 lands as
+its own page. On the homepage, new content displaces an existing section rather than
+extending the scroll; a catalog belongs on its own page, where a card lists links rather
+than facts. The homepage keeps only each section's narrative and a link.
+
+A new top-level page is not free, but its whole cost is enumerated: add it to
+`sitemap.xml`, the viewport gate's `PAGES` list (and `SCHEME_MARKER` pages) in
+`scripts/viewport-layout.mjs`, `llms.txt`, the availability probe's URL list in
+`.github/workflows/links.yml`, the probed-paths sentence in
+`runbooks/availability-failure.md`, and `ROOT_ARTIFACTS` in
+`scripts/check-build-output.sh` — the gates fail until each is done.
 
 ## Checks
 
@@ -100,8 +132,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `index.html` against a stub DOM with deterministic timers and checks tab activation,
   roving tabindex, arrow/Home/End keys, auto-rotation, and every pause condition
   (hover, focus, hidden tab, reduced motion, out of view). Zero dependencies.
-- `node --test scripts/carousels.test.mjs` — runs the hero carousel and projects carousel
-  scripts from `index.html` against a stub DOM with deterministic timers and checks dot
+- `node --test scripts/carousels.test.mjs` — runs the hero carousel script from
+  `index.html` and the projects carousel script from `projects/index.html` against a
+  stub DOM with deterministic timers and checks dot
   generation, slide/`aria-current` state, live-region announcements, keyboard/swipe/hash
   navigation, auto-rotate and every pause condition, hero height measurement (clones,
   resize debounce), and projects scroll-sync (debounced scroll, `scrollend`,
@@ -112,7 +145,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -479,8 +512,10 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   the same lower-only/delete-at-zero rule `TEST_HELPER_BASELINE` applies. Each rule has a
   fixture self-test. Offline; needs only bash.
 - `node --test scripts/llms-txt.test.mjs` — static gate keeping `llms.txt` in step with
-  `index.html`: the agent CLIs it names must equal the Agent CLIs chips, the inference
-  engines/gateways it names must equal the engine and gateway chips (classifier chips
+  the content pages (`index.html`, `projects/index.html`, `integrations/index.html`): the
+  agent CLIs it names must equal the Agent CLIs chips and the inference
+  engines/gateways it names must equal the engine and gateway chips (both on
+  `integrations/index.html`; classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
   fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`,
@@ -491,7 +526,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   URL tied to the anchor that carries it on `index.html`.
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/jsonld-contract.test.mjs` — static gate keeping the schema.org
-  JSON-LD on `index.html` in step with the page it describes (`page-scripts.test.mjs` only
+  JSON-LD on `index.html` in step with the content pages it describes (`page-scripts.test.mjs` only
   checks that it parses): exactly one `application/ld+json` graph with `@context`
   `https://schema.org`; the `Organization`'s `sponsor` and `funder` lists are identical and
   name exactly the infra-thanks logos (label minus its parenthetical, e.g. `Akamai (Linode)`
@@ -500,8 +535,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   integration chip (classifier chips included), every keyword is a chip or visible page text
   (case-insensitive, plural allowed), none repeats, and every name an `including …` list in
   `featureList` enumerates is a chip; every `url`, `codeRepository`, `sameAs` and
-  sponsor `url` is `https` and linked by an `href` somewhere on the page (trailing-slash
-  differences ignored); and the Projects carousel and the `SoftwareApplication` nodes
+  sponsor `url` is `https` and linked by an `href` somewhere on those pages (trailing-slash
+  differences ignored); and the Projects carousel (on `projects/index.html`) and the `SoftwareApplication` nodes
   describe the same set of projects — every card (its `<h3>` minus the `tag` badge) has a
   node of that name whose `codeRepository` is the card's GitHub link, and every node has a
   card. Each rule has a fixture self-test. Zero dependencies.
@@ -594,7 +629,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `scripts/project-drift.mjs`, the project-listing drift check behind the
   `listing-drift` job (see [Project listing drift](#project-listing-drift)):
   fixtures for every rule that decides a repository is already listed (project
-  name from the `#projects` carousel or `llms.txt`'s `## Projects` bullets,
+  name from the `#projects` carousel (`projects/index.html`) or `llms.txt`'s `## Projects` bullets,
   repository link, homepage link, served site path), for the shipping filter
   (a release, a homepage or GitHub Pages, never a fork or an archived
   repository), for the allowlist parser and the tracking-issue bodies, and for
@@ -636,7 +671,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
@@ -872,8 +907,9 @@ they do on the live site. Each gate is described under [Checks](#checks).
 The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
-requests the live homepage, `/stories/`, a sample of the shortcut redirects,
-`/404.html` and the /software-factory/ and /benchmarks/ project sites (served from the sibling
+requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
+pages, a sample of the shortcut redirects, `/404.html` and the /software-factory/ and
+/benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern
@@ -983,8 +1019,8 @@ requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.g
 
 ## Project listing drift
 
-The site is the declared discovery surface for Hive Commons projects — the homepage project
-cards for people, `llms.txt` for LLM crawlers — but until #494 nothing compared either
+The site is the declared discovery surface for Hive Commons projects — the project
+cards on `projects/index.html` for people, `llms.txt` for LLM crawlers — but until #494 nothing compared either
 surface with the org's actual repositories: `scripts/llms-txt.test.mjs` and
 `scripts/jsonld-contract.test.mjs` keep the cards, the bullets and the JSON-LD nodes equal
 to each other, so a project that shipped unlisted (quorum in #390, Quorum Companion in

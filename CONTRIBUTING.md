@@ -52,7 +52,8 @@ repository's own rules:
   `make-redirects.sh`, then run `./make-redirects.sh`. Do not hand-edit the redirect pages.
 - After you edit an inline `<script>`, run `node scripts/update-csp-hashes.mjs`.
 - A new top-level page goes in `sitemap.xml`.
-- A change to the integration, sponsor, community-link or adopter lists in `index.html`
+- A change to the integration lists in `integrations/index.html`, the project family in
+  `projects/index.html`, or the sponsor, community-link or adopter lists in `index.html`
   must be mirrored in `llms.txt`.
 - `llms.txt` has a completeness contract (`REQUIRED_FACTS` and `SURFACE_ANCHORS` in
   `scripts/llms-txt.test.mjs`): it must always carry the CNCF Sandbox status, ACMM, the

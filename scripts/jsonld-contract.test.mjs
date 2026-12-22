@@ -27,6 +27,16 @@ const ROOT = join(HERE, "..");
 const SITE_ORIGIN = "https://hivecommons.dev";
 
 const INDEX_HTML = readFileSync(join(ROOT, "index.html"), "utf8");
+// #517 graduated the catalogs off the front door: the project cards now live on
+// projects/index.html and the integration chips on integrations/index.html,
+// while the JSON-LD graph itself stays on index.html (it is the front door's
+// crawler metadata). The gate therefore reads the graph from index.html and the
+// markup it is held against from the page that carries each list.
+const PROJECTS_HTML = readFileSync(join(ROOT, "projects", "index.html"), "utf8");
+const INTEGRATIONS_HTML = readFileSync(join(ROOT, "integrations", "index.html"), "utf8");
+// The markup the graph's names, keywords and links are held against: the front
+// door plus the two catalog pages it funnels to.
+const SITE_HTML = INDEX_HTML + PROJECTS_HTML + INTEGRATIONS_HTML;
 
 // --- index.html chip parsing (same shape as llms-txt.test.mjs, kept local so
 // each gate stands alone) -----------------------------------------------------
@@ -313,7 +323,7 @@ export function checkLinks(nodes, html) {
       problems.push(`${where} = ${JSON.stringify(url)} is not an https URL`);
       continue;
     }
-    if (!hrefs.has(normalizeUrl(url))) problems.push(`${where} = ${url} is not linked (href) anywhere on index.html — crawlers are sent somewhere the page itself never points`);
+    if (!hrefs.has(normalizeUrl(url))) problems.push(`${where} = ${url} is not linked (href) anywhere on the site's content pages — crawlers are sent somewhere the site itself never points`);
   }
   return problems;
 }
@@ -681,7 +691,7 @@ const NODES = jsonLdNodes(INDEX_HTML);
 test("index.html carries one schema.org JSON-LD graph with an Organization and at least one SoftwareApplication", () => {
   assert.equal(nodesOfType(NODES, "Organization").length, 1);
   assert.ok(nodesOfType(NODES, "SoftwareApplication").length >= 1);
-  assert.ok(allChipNames(INDEX_HTML).length > 0, "no integration chips found — the gate's selectors no longer match index.html");
+  assert.ok(allChipNames(SITE_HTML).length > 0, "no integration chips found — the gate's selectors no longer match the site's pages");
   assert.ok(infraSponsors(INDEX_HTML).length > 0, "no infra logo chips found — the gate's selectors no longer match index.html");
 });
 
@@ -689,15 +699,15 @@ test("JSON-LD Organization sponsor/funder match the infra-thanks logo row (names
   assert.deepEqual(checkOrganization(NODES, INDEX_HTML), []);
 });
 
-test("JSON-LD SoftwareApplication keywords and featureList match the integration chips on index.html", () => {
-  assert.deepEqual(checkSoftwareApplications(NODES, INDEX_HTML), []);
+test("JSON-LD SoftwareApplication keywords and featureList match the integration chips across the site's pages", () => {
+  assert.deepEqual(checkSoftwareApplications(NODES, SITE_HTML), []);
 });
 
-test("every URL in the JSON-LD is https and linked somewhere on index.html", () => {
-  assert.deepEqual(checkLinks(NODES, INDEX_HTML), []);
+test("every URL in the JSON-LD is https and linked somewhere on the site's content pages", () => {
+  assert.deepEqual(checkLinks(NODES, SITE_HTML), []);
 });
 
 test("every project card in the Projects carousel has a matching SoftwareApplication (name and codeRepository), and no SoftwareApplication lacks a card", () => {
-  assert.ok((projectCards(INDEX_HTML) ?? []).length >= 2, "fewer than two project cards found — the gate's selectors no longer match index.html");
-  assert.deepEqual(checkProjectCards(NODES, INDEX_HTML), []);
+  assert.ok((projectCards(PROJECTS_HTML) ?? []).length >= 2, "fewer than two project cards found — the gate's selectors no longer match projects/index.html");
+  assert.deepEqual(checkProjectCards(NODES, PROJECTS_HTML), []);
 });

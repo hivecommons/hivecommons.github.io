@@ -13,11 +13,11 @@ section](../README.md#project-listing-drift) for the background.
 
 ## The tracking issue is open
 
-A repository named there ships but appears nowhere in the homepage project cards or
+A repository named there ships but appears nowhere in the project cards or
 `llms.txt`. Decide which of the two it is:
 
 1. **It is a project people should discover.** List it: add a card to the `#projects`
-   carousel in `index.html` and a bullet to the `## Projects` section of `llms.txt`, in
+   carousel in `projects/index.html` and a bullet to the `## Projects` section of `llms.txt`, in
    the same order (`scripts/llms-txt.test.mjs` fails otherwise), and keep the JSON-LD
    `SoftwareApplication` nodes in step (`scripts/jsonld-contract.test.mjs`). Merging that
    change clears the drift; the next weekly run comments the recovery on the tracking
@@ -34,8 +34,8 @@ hides the next genuinely missing project too.
 ## The job is red
 
 The job fails only when it could not determine the answer: the GitHub API request for the
-org's repositories (or a release probe) failed, or `index.html` / `llms.txt` no longer
-parse — a missing `#projects` section or `## Projects` heading leaves the listing empty,
+org's repositories (or a release probe) failed, or `projects/index.html` / `llms.txt` no longer
+parse — an empty or missing `#projects` carousel or `## Projects` heading leaves the listing empty,
 and every shipping repository would be reported, which the script treats as a broken
 surface rather than a verdict. Read the failing step's log, fix the cause and re-run the
 job from the Actions tab. Drift itself never fails the job; it opens the tracking issue
