@@ -34,7 +34,9 @@ install chromium webkit firefox`, then `node scripts/viewport-layout.mjs` (the P
 pinned in `package.json` / `package-lock.json` and rotated by Dependabot).
 
 CI also runs the real Jekyll build GitHub Pages performs at deploy time (its `build`
-job installs the `github-pages` gem set and runs `jekyll build` with the repository's
+job installs the `github-pages` gem set, version-pinned to the release GitHub's Pages
+builder reports and watched for drift by the weekly `gem-drift` job (#520), and runs
+`jekyll build` with the repository's
 `_config.yml`, then asserts every published artifact came out of the build present,
 non-empty and byte-identical to the committed file), so a
 change that errors the build — or one the build silently complies with by dropping

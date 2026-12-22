@@ -356,12 +356,46 @@ jobs:
         # transformation is a deliberate TRANSFORMED_ALLOWLIST edit in the
         # gate, not silent drift.
         run: |
-          gem install github-pages --no-document
+          # The github-pages metagem carries the exact Jekyll and plugin
+          # versions GitHub's Pages builder runs (its runtime deps are `=`
+          # pins), so pinning the metagem's version fixes the toolchain this
+          # job builds with. Without the pin the install re-resolves to
+          # whatever rubygems.org serves at run time (#520). 232 is the
+          # release the Pages builder currently reports; the gem-drift job
+          # below compares the pin with what Pages reports and fails on
+          # drift, so it is bumped deliberately when GitHub moves the
+          # toolchain (workflow-hardening.test.mjs holds the pin in place).
+          gem install github-pages --version 232 --no-document
           jekyll build
           test -f _site/index.html
           test -f _site/.well-known/security.txt
           scripts/check-build-output.sh _site
           scripts/check-build-output.sh --compare _site
+
+  gem-drift:
+    # The build job above pins its github-pages gem install (#520) so the CI
+    # build runs fixed toolchain versions instead of whatever rubygems.org
+    # serves at run time. A pin nothing watches also fails silently in the
+    # other direction: GitHub upgrades the Pages toolchain on their side, the
+    # pin stays put, and the "build the site the way Pages does" job quietly
+    # stops matching production — the mismatch it exists to catch. This job
+    # compares the pinned version with the one GitHub publishes for the Pages
+    # builder and fails naming both, so the pin rotates deliberately. Weekly
+    # and manual dispatch only, never on a PR or push: a GitHub-side
+    # toolchain move is not a contributor's regression, and a drift failure
+    # flows into the weekly-alert tracking issue like any weekly failure.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the pinned github-pages gem matches the Pages toolchain
+        # The pin is read from the checked-out links.yml, so the comparison
+        # cannot rot when the workflow is edited; pages-gem-drift.test.mjs
+        # pins this job's wiring.
+        run: node scripts/pages-gem-drift.mjs
 
   viewport:
     # The rendered-viewport layout gate (#431): the only job that loads the
@@ -424,7 +458,7 @@ jobs:
     # a red scheduled run is emailed only to whoever last edited the cron; open one
     # tracking issue so the failure is seen, as availability-alert does for outages.
     if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [build, links, test, viewport, redirects]
+    needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -443,7 +477,7 @@ jobs:
             gh issue comment "$number" --body "Still failing: $RUN_URL"
           else
             gh issue create --title "$title" \
-              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
+              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, build shows the Jekyll error, and gem-drift names the pinned and live github-pages versions when the CI build's gem pin has drifted from the Pages toolchain."
           fi
 
   weekly-recovered:
@@ -452,7 +486,7 @@ jobs:
     # exactly the jobs weekly-alert reports on. A no-op when no such issue is
     # open.
     if: success() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [build, links, test, viewport, redirects]
+    needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

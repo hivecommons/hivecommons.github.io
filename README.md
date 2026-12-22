@@ -32,9 +32,12 @@ The **Link check** workflow (`.github/workflows/links.yml`) runs its `build`, `l
 `test`, `viewport` and `redirects` jobs on every pull request and on every push to
 `main`, so commits pushed straight to `main` are checked too and `main` carries a
 same-named baseline to compare a red PR job against. The `build` job runs the real
-Jekyll build GitHub Pages performs at deploy time: it installs the `github-pages` gem
-set (the same Jekyll and plugin versions Pages pins, so config and plugin behavior
-match production) and runs `jekyll build` with the repository's `_config.yml`, then
+Jekyll build GitHub Pages performs at deploy time: it installs a version-pinned
+`github-pages` gem (`--version 232`, the release GitHub's Pages builder currently
+reports — the metagem carries the same Jekyll and plugin versions Pages pins, so
+config and plugin behavior match production, and the install resolves fixed versions
+instead of whatever rubygems.org serves at run time, #520) and runs `jekyll build`
+with the repository's `_config.yml`, then
 asserts the homepage and the `include:`-listed `.well-known/security.txt` were
 actually published, and hands `_site/` to `scripts/check-build-output.sh`, which
 requires every artifact the site publishes — each content page, every
@@ -52,6 +55,17 @@ fails the check instead of the deployment, where GitHub keeps serving the
 last successful build with every check green (#428). It is CI-only validation:
 contributors still need no local build step, and the static gates remain the fast
 local model of what Pages publishes.
+
+The pinned gem must not rot behind a Pages toolchain upgrade either, or the build
+stops matching what Pages deploys — the mismatch it exists to catch. So the
+workflow's `gem-drift` job runs `node scripts/pages-gem-drift.mjs` weekly (and on
+manual dispatch; never on a PR or push, where a GitHub-side toolchain move would
+fail a contributor's run): it reads the pin from the checked-out `links.yml`,
+fetches the toolchain versions GitHub publishes for the Pages builder, and fails
+naming both versions when they differ, so a Pages toolchain upgrade turns into a
+deliberate pin bump — and the bumped build then re-runs the byte-compare gate over
+the new toolchain — instead of a silent divergence. A drift failure lands in the
+same `weekly-alert` tracking issue as any other weekly failure (#520).
 
 - `scripts/check-links.sh [--external-warn]` — resolves every internal link/anchor and
   probes external URLs (CI runs it with `--external-warn` on PRs and pushes; the weekly
@@ -476,6 +490,18 @@ local model of what Pages publishes.
   scheduled run older than twice the shortest cadence or missing, and for a workflow the
   Actions API does not list; every committed scheduled workflow must stay readable by the
   check; and the CLI is run end to end against a fake `gh`. Zero dependencies.
+- `node --test scripts/pages-gem-drift.test.mjs` — self-test of
+  `scripts/pages-gem-drift.mjs`, the gem-pin drift gate behind the weekly `gem-drift`
+  job that keeps the pinned `github-pages` install of the build job in step with the
+  toolchain GitHub's Pages builder reports (#520): fixtures for reading the `--version`
+  pin out of the build job's install line (pinned, quoted, flags reordered, another gem
+  on the line, unpinned, absent), for each drift verdict (pin matches the Pages
+  toolchain, pin behind or ahead of it, no pin left to read, a Pages versions payload
+  that stopped carrying the `github-pages` entry), for the wiring of the job into
+  `links.yml` (the job, its schedule/dispatch-only `if:`, its run of the script, the
+  pinned install it reads), and the CLI end to end against a local server standing in
+  for GitHub's published Pages versions, including a payload that cannot be fetched.
+  Zero dependencies.
 - `node --test scripts/site-origin.test.mjs` — static gate tying the site origin to `CNAME`,
   the one file GitHub Pages actually reads for the host: `CNAME` must be a single bare
   lowercase DNS host (no scheme, path, port, trailing dot, second line or CRLF); every
@@ -619,7 +645,10 @@ local model of what Pages publishes.
 - `node --test scripts/workflow-hardening.test.mjs` — static gate over the supply-chain
   hardening of every workflow under `.github/workflows/`: every `uses:` is pinned to a
   40-hex commit SHA with a trailing `# <version>` comment (`./` local actions exempt,
-  `docker://` images by `@sha256:` digest), including the reusable-workflow `uses:`; the
+  `docker://` images by `@sha256:` digest), including the reusable-workflow `uses:`; every
+  `gem install` line in a run block carries an exact `--version` literal (the `build`
+  job's `github-pages` install, #520 — a missing flag or a range still resolves to
+  whatever rubygems.org serves at run time); the
   workflow declares a top-level `permissions:` block and nothing grants `write-all`; every
   `actions/checkout` step sets `persist-credentials: false`; and every job with `runs-on`
   sets `timeout-minutes`. OpenSSF Scorecard reads the same files but runs only on `main`
