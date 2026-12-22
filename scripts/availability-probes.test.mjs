@@ -27,6 +27,18 @@
 // same-origin url() those stylesheets reference (the self-hosted fonts) —
 // derived from the checkout so the asset list cannot rot, and the runbook
 // must say the job probes assets and cover the asset-failure symptom.
+// Those checks still cannot see a removed featured talk (#510): the talks
+// are youtube-nocookie.com embeds, and that embed endpoint answers HTTP 200
+// with an error player for a video that was deleted or made private, so a
+// page probe, a body check and an asset fetch all pass while the section
+// that carries the org's external proof points shows YouTube's "Video
+// unavailable" frame. The probe must therefore also ask YouTube's oEmbed
+// endpoint — the one keyless endpoint that distinguishes playability (200
+// for an available video, 400 for a nonexistent id) — about every embedded
+// video, with the ids derived from the committed tree so the list cannot
+// rot when a talk is added, moved or replaced, an unavailable video
+// counting into the job's failure summary, and the runbook saying the job
+// probes the talks and covering the unavailable-talk symptom.
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/availability-probes.test.mjs
 import { test } from "node:test";
@@ -347,6 +359,77 @@ export function runbookAssetProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   if (!rows.some((l) => /asset/i.test(l) && /404|empty|wrong/i.test(l))) {
     problems.push("runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)");
+  }
+  return problems;
+}
+
+// --- featured talks (#510) ---------------------------------------------------
+
+// The YouTube video ids a page embeds: the id half of every
+// youtube-nocookie.com/embed/<id> reference, deduplicated, in order of
+// first mention.
+export function embeddedVideoIds(html) {
+  const ids = [];
+  for (const m of html.matchAll(/youtube-nocookie\.com\/embed\/([A-Za-z0-9_-]+)/g)) {
+    if (!ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids;
+}
+
+// A YouTube embed answers HTTP 200 with an error player for a video that was
+// deleted or made private (#510), so no page, body or asset check can see a
+// removed talk. The probe must also ask YouTube's oEmbed endpoint — the one
+// keyless endpoint that distinguishes playability (200 for an available
+// video, 400 for a nonexistent id) — about every embedded video, with the
+// ids derived from the committed tree the way the body markers and the
+// rendering-asset list are (a hardcoded id list rots when a talk is added,
+// moved or replaced), an unavailable video reported as an error, and the
+// probed talks counted into the job's failure summary. With htmlFiles set,
+// every embed reference in those pages must carry an id the derivation's
+// grep pattern can extract, so an embed src that drifts out of that shape
+// cannot silently leave the probe with nothing to check.
+export function videoProbeProblems(yaml, { htmlFiles = {} } = {}) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  const lines = script.split("\n");
+  if (!lines.some((l) => l.includes("grep") && /youtube-nocookie(\\)?\.com\/embed/.test(l))) {
+    problems.push("the probe does not derive the embedded YouTube video ids from the committed tree (a hardcoded id list rots when a talk is added, moved or replaced)");
+  }
+  if (!lines.some((l) => l.includes("youtube.com/oembed"))) {
+    problems.push("the probe does not ask YouTube's oEmbed endpoint: the embed URL itself answers HTTP 200 with an error player for a removed video, so only oEmbed (200 available, 400 nonexistent) can see playability");
+  }
+  if (!lines.some((l) => l.includes("::error::Featured talk"))) {
+    problems.push("the probe reports no Featured talk errors: a deleted or private video would pass silently");
+  }
+  if (!/asset_probed \+ video_probed/.test(script)) {
+    problems.push("the final failure summary does not count the probed featured talks alongside the pages and rendering assets");
+  }
+  for (const [path, html] of Object.entries(htmlFiles)) {
+    const refs = [...html.matchAll(/youtube-nocookie\.com\/embed\/([^"'\s?>]*)/g)].map((m) => m[1]);
+    for (const ref of refs) {
+      if (!/^[A-Za-z0-9_-]+$/.test(ref)) {
+        problems.push(`${path} embeds a youtube-nocookie.com video whose id "${ref}" the probe's derivation cannot extract (ids are [A-Za-z0-9_-]+)`);
+      }
+    }
+  }
+  return problems;
+}
+
+// The probe can now fail on an unavailable featured talk; the runbook intro
+// must say the job probes the talks (not only pages and assets) and its
+// triage table must cover the symptom, pointing at the video's owner rather
+// than the Pages deploy.
+export function runbookVideoProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/featured talk|YouTube/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also probes the homepage's featured YouTube talks");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /talk/i.test(l) && /unavailable|removed|private/i.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for an unavailable featured talk (the probe now fails on it)");
   }
   return problems;
 }
@@ -834,6 +917,126 @@ test("fixture: a runbook that mentions asset probing in the intro and covers the
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)"], noRow.join("\n"));
 });
 
+const VIDEO_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          video_probed=0
+          while IFS= read -r video_id; do
+            [[ -n "$video_id" ]] || continue
+            oembed_url="https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D\${video_id}&format=json"
+            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$oembed_url" || true)
+            video_probed=$((video_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              failed=$((failed + 1))
+              continue
+            fi
+          done < <(grep -rhoE 'youtube-nocookie\\.com/embed/[A-Za-z0-9_-]+' \\
+            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          echo "$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+const VIDEO_INDEX = `<!doctype html>
+<html>
+<head>
+  <title>Hive Commons</title>
+</head>
+<body>
+  <iframe src="https://www.youtube-nocookie.com/embed/bUhCBYi4dys?start=369"></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/TidpxLvNwFU"></iframe>
+</body>
+</html>
+`;
+
+test("fixture: embeddedVideoIds keeps every embed's id, query-stripped and deduplicated, in order", () => {
+  assert.deepEqual(embeddedVideoIds(VIDEO_INDEX), ["bUhCBYi4dys", "TidpxLvNwFU"]);
+  assert.deepEqual(embeddedVideoIds('<iframe src="https://www.youtube-nocookie.com/embed/x2?start=1"></iframe><a href="https://www.youtube-nocookie.com/embed/x2">also the talk</a>'), ["x2"]);
+  assert.deepEqual(embeddedVideoIds("<p>no talks here</p>\n"), []);
+});
+
+test("fixture: a probe that derives the ids from the tree and asks oEmbed passes", () => {
+  assert.deepEqual(videoProbeProblems(VIDEO_CHECK_YAML, { htmlFiles: { "index.html": VIDEO_INDEX } }), []);
+});
+
+test("fixture: a hardcoded id list or a dropped derivation is reported", () => {
+  const hardcoded = VIDEO_CHECK_YAML.replace(/done < <\(grep[^)]*\)/, "done < <(printf '%s\\n' bUhCBYi4dys)");
+  const pHard = videoProbeProblems(hardcoded, { htmlFiles: { "index.html": VIDEO_INDEX } });
+  assert.deepEqual(pHard, ["the probe does not derive the embedded YouTube video ids from the committed tree (a hardcoded id list rots when a talk is added, moved or replaced)"], pHard.join("\n"));
+});
+
+test("fixture: a probe that asks the embed URL instead of oEmbed is reported", () => {
+  const embedInstead = videoProbeProblems(
+    VIDEO_CHECK_YAML.replace("https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D", "https://www.youtube-nocookie.com/embed/"),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(embedInstead, ["the probe does not ask YouTube's oEmbed endpoint: the embed URL itself answers HTTP 200 with an error player for a removed video, so only oEmbed (200 available, 400 nonexistent) can see playability"], embedInstead.join("\n"));
+});
+
+test("fixture: a silent probe or a failure summary that drops the talks is reported", () => {
+  const silent = videoProbeProblems(
+    VIDEO_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Featured talk")).join("\n"),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(silent, ["the probe reports no Featured talk errors: a deleted or private video would pass silently"], silent.join("\n"));
+  const noSummary = videoProbeProblems(
+    VIDEO_CHECK_YAML.replace("asset_probed + video_probed", "asset_probed"),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(noSummary, ["the final failure summary does not count the probed featured talks alongside the pages and rendering assets"], noSummary.join("\n"));
+});
+
+test("fixture: an embed whose id the derivation cannot extract is reported", () => {
+  const badId = videoProbeProblems(VIDEO_CHECK_YAML, {
+    htmlFiles: { "index.html": '<iframe src="https://www.youtube-nocookie.com/embed/"></iframe>\n' },
+  });
+  assert.deepEqual(badId, ['index.html embeds a youtube-nocookie.com video whose id "" the probe\'s derivation cannot extract (ids are [A-Za-z0-9_-]+)'], badId.join("\n"));
+  const oddId = videoProbeProblems(VIDEO_CHECK_YAML, {
+    htmlFiles: { "index.html": '<iframe src="https://www.youtube-nocookie.com/embed/not%20an%20id"></iframe>\n' },
+  });
+  assert.deepEqual(oddId, ['index.html embeds a youtube-nocookie.com video whose id "not%20an%20id" the probe\'s derivation cannot extract (ids are [A-Za-z0-9_-]+)'], oddId.join("\n"));
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(videoProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n", { htmlFiles: {} }), ["links.yml has no availability job"]);
+  const noRun = VIDEO_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(videoProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+const VIDEO_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and fails unless it returns
+HTTP 200 with the site's bytes. It also asks YouTube's oEmbed endpoint about
+every featured talk the committed pages embed, because the embed endpoint
+answers HTTP 200 with an error player for a removed video.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| A featured talk is unavailable (oEmbed non-200) | the video was removed or made private on YouTube | contact the video's owner, not the Pages deploy |
+`;
+
+test("fixture: a runbook that mentions the talk probe in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookVideoProblems(VIDEO_RUNBOOK), []);
+  const noIntro = runbookVideoProblems(VIDEO_RUNBOOK.replace(/ It also asks[\s\S]*?removed video\./, ""));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the homepage's featured YouTube talks"], noIntro.join("\n"));
+  const noRow = runbookVideoProblems(VIDEO_RUNBOOK.replace("| A featured talk is unavailable (oEmbed non-200) | the video was removed or made private on YouTube | contact the video's owner, not the Pages deploy |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for an unavailable featured talk (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow -----------------------------------------------------
 
 test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-delimited directory path", () => {
@@ -908,4 +1111,26 @@ test("links.yml availability probe fetches the homepage's rendering assets, deri
 
 test("runbooks/availability-failure.md says the job probes rendering assets and covers the asset-failure symptom", () => {
   assert.deepEqual(runbookAssetProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe asks YouTube's oEmbed endpoint about every embedded video, derived from the checkout", () => {
+  assert.deepEqual(
+    videoProbeProblems(readFileSync(WORKFLOW, "utf8"), {
+      htmlFiles: { "index.html": readFileSync(join(ROOT, "index.html"), "utf8") },
+    }),
+    [],
+    "the availability probe in .github/workflows/links.yml no longer checks the featured talks' playability: the embed endpoint answers HTTP 200 with an error player for a deleted or private video, so a removed talk keeps every scheduled check green while visitors see the error player (#510)",
+  );
+});
+
+test("the homepage's embedded video ids are exactly the two talks featured-video.test.mjs pins", () => {
+  // While the talks exist, the derivation must find them: featured-video.test.mjs
+  // pins the section's iframes to youtube-nocookie.com, and this pins the
+  // extraction to those iframes, so neither can drift to a shape the probe's
+  // grep silently misses (a probe with nothing to check passes vacuously).
+  assert.deepEqual(embeddedVideoIds(readFileSync(join(ROOT, "index.html"), "utf8")), ["bUhCBYi4dys", "TidpxLvNwFU"]);
+});
+
+test("runbooks/availability-failure.md says the job probes the featured talks and covers the unavailable-talk symptom", () => {
+  assert.deepEqual(runbookVideoProblems(readFileSync(RUNBOOK, "utf8")), []);
 });
