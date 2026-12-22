@@ -944,12 +944,12 @@ test("runGate: a scheme-only regression is reported under its scheme, and the cl
 test("runGate: scripted regressions are reported per page, viewport and scheme, in matrix order", async () => {
   const driver = fakeDriver({
     "chromium:stories/index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
-    "chromium:index.html@desktop:dark": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
+    "chromium:projects/index.html@desktop:dark": { carousel: { scrollable: true, slideCount: 9, current: 6, scrollLeft: 1920, maxScrollLeft: 2208 } },
   });
   const problems = await runGate(driver);
   assert.equal(problems.length, 3);
-  assert.match(problems[0], /^\[chromium\] index\.html at a 1280px viewport: .* never the last/);
-  assert.match(problems[1], /^\[chromium\] index\.html at a 1280px viewport: .* maximum scroll/);
+  assert.match(problems[0], /^\[chromium\] projects\/index\.html at a 1280px viewport: .* never the last/);
+  assert.match(problems[1], /^\[chromium\] projects\/index\.html at a 1280px viewport: .* maximum scroll/);
   assert.match(problems[2], /^\[chromium\] stories\/index\.html at a 320px viewport: the document is 400px wide/);
 });
 
@@ -1059,10 +1059,10 @@ test("runGate: the engine, page, viewport, scheme and carousel matrices are conf
   assert.deepEqual(darkOnly.opened, ["chromium:a.html@tiny:dark"], "a single-scheme list renders that scheme alone");
   const narrowed = fakeDriver();
   assert.deepEqual(
-    await runGate(narrowed, { engines: [ENGINES[0]], pages: ["index.html"], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
+    await runGate(narrowed, { engines: [ENGINES[0]], pages: [CAROUSEL.page], viewports: [{ name: "tablet", width: 768 }], carousel: { ...CAROUSEL, viewportNames: ["tablet"] } }),
     [],
   );
-  assert.deepEqual(narrowed.carouselAsked, ["chromium:index.html@tablet:dark", "chromium:index.html@tablet:light"]);
+  assert.deepEqual(narrowed.carouselAsked, [`chromium:${CAROUSEL.page}@tablet:dark`, `chromium:${CAROUSEL.page}@tablet:light`]);
   const dialogOnly = fakeDriver();
   assert.deepEqual(
     await runGate(dialogOnly, { engines: [ENGINES[0]], pages: ["stories/index.html"], viewports: [{ name: "mobile", width: 320 }], storyDialog: { ...STORY_DIALOG, viewportNames: ["mobile"] } }),
@@ -1152,11 +1152,11 @@ test("live tree: the gate renders committed pages and queries the carousel selec
   // it for every unknown path, so only this gate can see a layout regression
   // there (#444).
   assert.ok(PAGES.includes("404.html"), "404.html is the site's third self-styled content page — the gate must render it");
-  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const carouselPage = readFileSync(join(ROOT, CAROUSEL.page), "utf8");
   for (const selector of [CAROUSEL.root, CAROUSEL.track, CAROUSEL.slide, CAROUSEL.next]) {
-    assert.ok(index.includes(selector.slice(1, -1)), `index.html no longer carries ${selector}`);
+    assert.ok(carouselPage.includes(selector.slice(1, -1)), `${CAROUSEL.page} no longer carries ${selector}`);
   }
-  assert.ok(index.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
+  assert.ok(carouselPage.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
   assert.ok(PAGES.includes(CAROUSEL.page), "the carousel page must be one the gate renders");
 });
 

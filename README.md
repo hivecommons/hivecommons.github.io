@@ -2,12 +2,13 @@ Source for hivecommons.dev (GitHub Pages). Static site: `index.html`, `style.css
 `assets/` — no build step.
 
 Custom domain is pinned via `CNAME`. `llms.txt` carries a short machine-readable summary
-for LLM crawlers (its integration, sponsor, community and adopter lists are gated against
-`index.html` by `scripts/llms-txt.test.mjs`, which also enforces a completeness contract of
-positioning facts the summary must always carry: the CNCF Sandbox status, ACMM, the hosted
-offering and the canonical surfaces), and `sitemap.xml` lists the canonical top-level pages (not every
-shortcut redirect) for `robots.txt`'s `Sitemap:` entry — when adding a new top-level
-page, add it to `sitemap.xml` too.
+for LLM crawlers (its project and integration lists are gated against the catalog pages
+`projects/index.html` and `integrations/index.html`, its sponsor, community and adopter
+lists against `index.html`, by `scripts/llms-txt.test.mjs`, which also enforces a
+completeness contract of positioning facts the summary must always carry: the CNCF Sandbox
+status, ACMM, the hosted offering and the canonical surfaces), and `sitemap.xml` lists the
+canonical top-level pages (not every shortcut redirect) for `robots.txt`'s `Sitemap:`
+entry — when adding a new top-level page, add it to `sitemap.xml` too.
 
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
@@ -25,6 +26,37 @@ them, since a future run of the script will silently overwrite any hand edit.
 `scripts/check-redirects.sh` enforces this: it regenerates the pages into a scratch
 directory and fails if any committed redirect page is missing from `MAP`, any `MAP`
 entry has no committed page, or a committed page differs from what the script emits.
+
+## Content architecture
+
+The front door is a funnel, not a catalog (#517). `index.html` carries one section per
+narrative beat — the pitch, what Hive does, the proof, the family, how the pieces fit,
+the community — and each section that enumerates content links to the page that owns
+that content instead of extending the scroll:
+
+- `/projects/` — the project family catalog. The carousel moved there whole, and every
+  card links the project's canonical sources (repository, documentation, releases)
+  rather than copying their facts: a version pin or support status pasted onto a
+  marketing page is a copy that drifts (issue #495's shape), a link cannot.
+- `/integrations/` — the integration catalog (work sources and sign-in, source control,
+  agent CLIs, external execution, inference engines, gateways). Same rule: every chip
+  links its canonical page (issue #498's shape).
+- `/stories/` — contributor stories; /benchmarks/ and /software-factory/ are served
+  by their own sibling repositories.
+
+**Graduation rule.** A homepage section moves to its own page when either (a) it
+enumerates a list whose canonical source lives elsewhere — a catalog — or (b) it
+accumulates entries over time, like a talks archive or the ACMM detail if #508 lands as
+its own page. On the homepage, new content displaces an existing section rather than
+extending the scroll; a catalog belongs on its own page, where a card lists links rather
+than facts. The homepage keeps only each section's narrative and a link.
+
+A new top-level page is not free, but its whole cost is enumerated: add it to
+`sitemap.xml`, the viewport gate's `PAGES` list (and `SCHEME_MARKER` pages) in
+`scripts/viewport-layout.mjs`, `llms.txt`, the availability probe's URL list in
+`.github/workflows/links.yml`, the probed-paths sentence in
+`runbooks/availability-failure.md`, and `ROOT_ARTIFACTS` in
+`scripts/check-build-output.sh` — the gates fail until each is done.
 
 ## Checks
 
@@ -100,8 +132,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `index.html` against a stub DOM with deterministic timers and checks tab activation,
   roving tabindex, arrow/Home/End keys, auto-rotation, and every pause condition
   (hover, focus, hidden tab, reduced motion, out of view). Zero dependencies.
-- `node --test scripts/carousels.test.mjs` — runs the hero carousel and projects carousel
-  scripts from `index.html` against a stub DOM with deterministic timers and checks dot
+- `node --test scripts/carousels.test.mjs` — runs the hero carousel script from
+  `index.html` and the projects carousel script from `projects/index.html` against a
+  stub DOM with deterministic timers and checks dot
   generation, slide/`aria-current` state, live-region announcements, keyboard/swipe/hash
   navigation, auto-rotate and every pause condition, hero height measurement (clones,
   resize debounce), and projects scroll-sync (debounced scroll, `scrollend`,
@@ -112,7 +145,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -843,8 +876,9 @@ they do on the live site. Each gate is described under [Checks](#checks).
 The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
-requests the live homepage, `/stories/`, a sample of the shortcut redirects,
-`/404.html` and the /software-factory/ and /benchmarks/ project sites (served from the sibling
+requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
+pages, a sample of the shortcut redirects, `/404.html` and the /software-factory/ and
+/benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern

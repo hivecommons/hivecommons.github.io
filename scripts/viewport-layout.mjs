@@ -109,8 +109,9 @@ export function pinnedPlaywrightVersion(packageJsonText) {
   }
 }
 
-// The content pages the gate renders: the site's self-styled pages. index.html
-// and stories/index.html carry the site stylesheet and nav; 404.html carries
+// The content pages the gate renders: the site's self-styled pages. index.html,
+// the projects/ and integrations/ catalog pages (#517) and stories/index.html
+// carry the site stylesheet and nav; 404.html carries
 // its own inline <style> (page-404.test.mjs pins it as neither a redirect
 // shortcut nor a stylesheet-sharer), and GitHub Pages serves it for every
 // unknown path — the availability probe watches it on the live site too — so
@@ -119,7 +120,7 @@ export function pinnedPlaywrightVersion(packageJsonText) {
 // pages' stylesheet and nav — an invariant viewport-layout.test.mjs enforces
 // against the tree (#459): every committed non-redirect page must be listed
 // here, so a new content page fails the fast suite until it joins this list.
-export const PAGES = ["index.html", "stories/index.html", "404.html"];
+export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "404.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px
 // the tablet width #408 was reported at, 1280px a common desktop width.
@@ -157,7 +158,7 @@ export const SCHEMES = ["dark", "light"];
 // `:root` block in style.css; `body` is the element the browser's computed
 // style is read from.
 export const SCHEME_MARKER = {
-  pages: ["index.html", "stories/index.html"],
+  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
   token: "--bg",
   body: "body",
 };
@@ -205,11 +206,13 @@ export const ENGINES = [
 export const PROJECT_SITE_PREFIXES = ["/software-factory/", "/benchmarks/"];
 
 // The projects carousel is asserted only on the page and at the widths where
-// #408 shipped: the widths at which its track actually scrolls. The selectors
-// are the ones the inline script queries (page-markup.test.mjs pins them to the
+// #408 shipped: the widths at which its track actually scrolls. #517 graduated
+// the family catalog to projects/index.html and the carousel moved with it, so
+// the reach assertions follow the page it renders on. The selectors are the
+// ones the inline script queries (page-markup.test.mjs pins them to the
 // markup, so a renamed attribute fails the fast suite before this gate runs).
 export const CAROUSEL = {
-  page: "index.html",
+  page: "projects/index.html",
   viewportNames: ["tablet", "desktop"],
   root: "[data-carousel]",
   track: "[data-car-track]",

@@ -1248,11 +1248,20 @@ for (const p of pages) {
   }
 }
 
-test("index.html: the carousel and ACMM state classes are the ones the stub-DOM tests exercise", () => {
+test("index.html: the hero and ACMM state classes are the ones the stub-DOM tests exercise", () => {
   const index = contentPages.find((p) => p.rel === "index.html");
   const toggled = scriptToggledClasses(index.html);
-  for (const expected of ["is-active", "is-current", "is-rotating", "js", "no-js"]) {
+  for (const expected of ["is-active", "is-rotating", "js", "no-js"]) {
     assert.ok(toggled.includes(expected), `expected index.html scripts to toggle "${expected}"; got ${toggled.join(", ")}`);
   }
   assert.deepEqual(scriptSetProperties(index.html), ["--hero-h", "--hero-stage-h"]);
+});
+
+test("projects/index.html: the projects carousel state classes are the ones the stub-DOM tests exercise", () => {
+  const projects = contentPages.find((p) => p.rel === "projects/index.html");
+  assert.ok(projects, "projects/index.html is not a content page");
+  const toggled = scriptToggledClasses(projects.html);
+  for (const expected of ["is-current", "js", "no-js"]) {
+    assert.ok(toggled.includes(expected), `expected projects/index.html scripts to toggle "${expected}"; got ${toggled.join(", ")}`);
+  }
 });
