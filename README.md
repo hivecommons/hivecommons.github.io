@@ -435,11 +435,16 @@ local model of what Pages publishes.
   rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
-  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); and
+  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); the
+  probe also asks YouTube's oEmbed endpoint about every `youtube-nocookie.com` video the
+  committed pages embed (the homepage's featured talks), because the embed endpoint itself
+  answers HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
+  for an available video and 400 for a nonexistent id, sees playability — with the video
+  ids derived from the checkout so the list cannot rot (#510); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
-  every other probe verbatim) and its triage table covers the wrong-content and
-  rendering-asset symptoms, so
+  every other probe verbatim) and its triage table covers the wrong-content,
+  rendering-asset and unavailable-talk symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -742,6 +747,13 @@ body, so a 404'd or replaced rendering asset on the deployed origin turns the jo
 instead of passing every scheduled check while the site renders unstyled (issue #484; the
 rendered-viewport gate cannot catch it, because it renders the committed tree from a local
 server, pre-deploy).
+The same job also asks YouTube's oEmbed endpoint about every `youtube-nocookie.com` video
+the committed pages embed — the homepage's two featured talks — and fails unless each
+answers 200, because the embed endpoint itself answers HTTP 200 with an error player for a
+video that was deleted or made private, so a removed talk would otherwise keep every
+scheduled check green while visitors see YouTube's "Video unavailable" frame in the
+section that carries the org's external proof points (issue #510; oEmbed answers 200 for
+an available video and 400 for a nonexistent one).
 Connection/TLS errors and timeouts also fail the job. Requests
 have bounded retries for transient failures. PR and push-to-`main` runs only check
 the checkout; they do not probe the production site.

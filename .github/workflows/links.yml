@@ -30,8 +30,9 @@ jobs:
     steps:
       # The probe's body checks read the committed tree: the soft-404 pattern
       # from scripts/check-links.sh, the homepage's expected <title> from
-      # index.html and the rendering assets to probe (below). Without a
-      # checkout those markers and that asset list cannot be derived.
+      # index.html, the rendering assets to probe and the featured talks'
+      # YouTube video ids to check (below). Without a checkout those markers
+      # and those lists cannot be derived.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -138,8 +139,35 @@ jobs:
             fi
             echo "$url returned HTTP $status"
           done
+          # Featured talks (#510): the homepage's flagship talks are
+          # youtube-nocookie.com embeds, and that embed endpoint answers
+          # HTTP 200 with an error player for a video that was deleted or
+          # made private — every check above passes while each visitor sees
+          # YouTube's "Video unavailable" frame in the section that carries
+          # the org's external proof points. YouTube's oEmbed endpoint is
+          # the one keyless probe that distinguishes playability: 200 for
+          # an available video, 400 for a nonexistent id. Derive every
+          # embed id from the checkout (any page's, not only the
+          # homepage's, so adding or moving a talk cannot rot the list)
+          # and require each to answer 200.
+          video_probed=0
+          while IFS= read -r video_id; do
+            [[ -n "$video_id" ]] || continue
+            oembed_url="https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D${video_id}&format=json"
+            status=$(curl --silent --show-error --output "$body" \
+              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$oembed_url" || true)
+            video_probed=$((video_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              failed=$((failed + 1))
+              continue
+            fi
+            echo "YouTube video $video_id is available (oEmbed 200)"
+          done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
+            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
+            echo "::error::$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks did not return HTTP 200 or the right content"
             exit 1
           fi
       - name: Check the Pages deployment is current
