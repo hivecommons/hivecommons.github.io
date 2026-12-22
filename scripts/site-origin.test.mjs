@@ -62,6 +62,32 @@ export function robotsSitemaps(text) {
   return [...text.matchAll(/^\s*Sitemap:\s*(\S+)\s*$/gim)].map((m) => m[1]);
 }
 
+// Crawl-rule problems in a robots.txt: the site wants every crawler to reach
+// every page, so a `User-agent: *` group must exist, no `Disallow` may carry a
+// path, and only the four directives crawlers understand may appear (a typo
+// such as `Dissalow` is silently ignored by crawlers, so it is reported here).
+export function robotsRuleProblems(text) {
+  const problems = [];
+  const known = new Set(["user-agent", "allow", "disallow", "sitemap"]);
+  let star = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (line === "") continue;
+    const m = /^([^:\s]+)\s*:\s*(.*)$/.exec(line);
+    if (!m) {
+      problems.push(`robots.txt: unparseable line "${line}"`);
+      continue;
+    }
+    const name = m[1].toLowerCase();
+    const value = m[2];
+    if (!known.has(name)) problems.push(`robots.txt: unknown directive "${m[1]}"`);
+    if (name === "user-agent" && value === "*") star = true;
+    if (name === "disallow" && value !== "") problems.push(`robots.txt: "Disallow: ${value}" blocks crawlers from the site`);
+  }
+  if (!star) problems.push("robots.txt: no `User-agent: *` group");
+  return problems;
+}
+
 // Every absolute http(s) URL in a document.
 export function absoluteUrls(text) {
   return [...text.matchAll(/https?:\/\/[^\s"'<>()]+/g)].map((m) => m[0]);
@@ -160,6 +186,16 @@ test("fixture: sitemap <loc>, robots Sitemap: and absolute URLs are extracted an
   assert.equal(originOf("not a url"), null);
 });
 
+test("fixture: a permissive robots.txt passes, blocking or malformed ones are reported", () => {
+  assert.deepEqual(robotsRuleProblems("User-agent: *\nAllow: /\n\nSitemap: https://a.dev/sitemap.xml\n"), []);
+  assert.deepEqual(robotsRuleProblems("User-agent: *\nDisallow:\n"), []);
+  assert.ok(robotsRuleProblems("User-agent: *\nDisallow: /\n").some((p) => p.includes("Disallow: /")));
+  assert.ok(robotsRuleProblems("User-agent: *\nDisallow: /stories\n").some((p) => p.includes("/stories")));
+  assert.ok(robotsRuleProblems("User-agent: *\nDissalow: /\n").some((p) => p.includes("unknown directive")));
+  assert.ok(robotsRuleProblems("User-agent: Googlebot\nAllow: /\n").some((p) => p.includes("User-agent: *")));
+  assert.ok(robotsRuleProblems("User-agent: *\nnonsense\n").some((p) => p.includes("unparseable")));
+});
+
 test("fixture: origin disagreement and an empty origin list are reported", () => {
   assert.deepEqual(originAgreementProblems("https://a.dev", [{ label: "x", origins: ["https://a.dev", "https://a.dev"] }]), []);
   const bad = originAgreementProblems("https://a.dev", [
@@ -226,4 +262,8 @@ test("no committed page, stylesheet or text asset links the *.github.io fallback
   for (const file of walk(ROOT)) files.push({ label: relative(ROOT, file), text: readFileSync(file, "utf8") });
   assert.ok(files.some((f) => f.label === "llms.txt") && files.some((f) => f.label === "sitemap.xml"), "walk must include root text assets");
   assert.deepEqual(fallbackHostProblems(files), []);
+});
+
+test("robots.txt: lets every crawler reach every page", () => {
+  assert.deepEqual(robotsRuleProblems(read("robots.txt")), []);
 });
