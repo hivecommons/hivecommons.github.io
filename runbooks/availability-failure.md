@@ -13,7 +13,11 @@ applies to external links. The job also fetches the homepage's rendering assets 
 stylesheet the committed `index.html` links and the self-hosted fonts that stylesheet
 references, both derived from the checkout — and fails unless each returns HTTP 200 with
 a non-empty body that is not an error page, so a 404'd or replaced asset on the deployed
-origin cannot pass every scheduled check while the site renders unstyled (#484). The job
+origin cannot pass every scheduled check while the site renders unstyled (#484). It also
+probes the non-apex `www` origin — `https://www.hivecommons.dev/`, which resolves to the
+Pages servers and must answer over valid TLS with Pages' redirect to the apex — and fails
+when it does not, so a DNS or certificate change on that origin cannot ship with every
+scheduled check green while every `www` visitor gets a browser security error (#496). The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
@@ -70,6 +74,7 @@ incident, not two.
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
 | 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
+| Only the www origin fails: `https://www.hivecommons.dev/` returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex, while every apex path stays 200 | The `www` record resolves to the Pages servers but the certificate for that hostname is not provisioned — the handshake presents the `*.github.io` certificate, a browser security error before any HTTP response — or the custom-domain redirect is gone (#496) | Confirm the `www` record still CNAMEs to `hivecommons.github.io` and `CNAME` still pins the apex; review Settings → Pages for the custom domain and its HTTPS state, and re-save the custom domain to re-trigger certificate provisioning; if the `www` record is instead meant to be removed, remove it at the DNS provider and drop the www probe from the `availability` job in the same change |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red

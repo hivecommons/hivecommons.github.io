@@ -27,6 +27,14 @@
 // same-origin url() those stylesheets reference (the self-hosted fonts) —
 // derived from the checkout so the asset list cannot rot, and the runbook
 // must say the job probes assets and cover the asset-failure symptom.
+// Every URL the loop probes is on the apex origin, and check-links.sh
+// normalizes www URLs to the apex, so nothing watched the non-apex origin
+// visitors actually type (#496): www.hivecommons.dev resolved to the Pages
+// servers while the edge presented the *.github.io certificate — a browser
+// security error for every www visitor with every scheduled check green.
+// The job must also probe the www origin and fail unless it answers over
+// valid TLS with Pages' redirect to the apex, and the runbook must name
+// that probe and cover the symptom.
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/availability-probes.test.mjs
 import { test } from "node:test";
@@ -347,6 +355,64 @@ export function runbookAssetProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   if (!rows.some((l) => /asset/i.test(l) && /404|empty|wrong/i.test(l))) {
     problems.push("runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)");
+  }
+  return problems;
+}
+
+// --- non-apex origin (#496) ---------------------------------------------------
+
+// Every URL the probe list covers is on the apex origin, and check-links.sh
+// normalizes www URLs to the apex, so nothing verified the non-apex origin
+// visitors actually type (#496): www.hivecommons.dev resolved to the Pages
+// servers while the edge presented the *.github.io certificate, so every www
+// visitor got a browser security error before any HTTP response with every
+// scheduled check green. The job must therefore also probe the www origin
+// directly — outside the `for url in` loop, whose URLs must be apex-origin
+// 200 pages — and fail unless it answers over valid TLS with Pages' redirect
+// to the apex: curl reports a failed handshake as HTTP 000 with an empty
+// redirect, which fails the check. The failure must be reported with its own
+// ::error:: line and counted into the job's failure summary like any other
+// probe, and the runbook must name the www probe and cover the symptom.
+export function wwwProbeProblems(yaml) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  const lines = script.split("\n");
+  const wwwCurl = lines.filter((l) => l.includes("curl") && l.includes("https://www.hivecommons.dev/"));
+  if (!wwwCurl.length) {
+    problems.push("the probe does not fetch the www origin https://www.hivecommons.dev/ (the non-apex origin visitors type; no other gate covers it, #496)");
+  }
+  for (const line of wwwCurl) {
+    if (!/--write-out.*%\{http_code\}.*%\{redirect_url\}/.test(line)) {
+      problems.push("the www probe must capture the status and the redirect target together (--write-out '%{http_code} %{redirect_url}'): a failed TLS handshake is HTTP 000 with an empty redirect");
+    }
+  }
+  if (!lines.some((l) => /www_(code|redirect)/.test(l) && /!=/.test(l) && /https:\/\/hivecommons\.dev\//.test(l))) {
+    problems.push("the www probe does not assert the redirect lands on the apex origin https://hivecommons.dev/");
+  }
+  if (!lines.some((l) => l.includes("::error::") && /www/i.test(l))) {
+    problems.push("the www probe reports no error of its own: a TLS-failing or non-redirecting www origin would pass silently");
+  }
+  if (!lines.some((l) => l.includes("failed=$((failed + 1))") && /www/i.test(l))) {
+    problems.push("the www probe failure does not count into the job's failure summary (failed=$((failed + 1)))");
+  }
+  return problems;
+}
+
+// The runbook intro must say the job probes the www origin, and the triage
+// table must cover the symptom the www probe reports: a failed TLS handshake
+// (HTTP 000, the unprovisioned *.github.io certificate) or a lost redirect on
+// the non-apex origin (#496).
+export function runbookWwwProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/www\.hivecommons\.dev/.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also probes the www origin https://www.hivecommons.dev/ (#496)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /www/i.test(l) && /TLS|certificate|000|redirect/i.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for the www origin failing TLS or losing its redirect (the probe now fails on it, #496)");
   }
   return problems;
 }
@@ -834,6 +900,82 @@ test("fixture: a runbook that mentions asset probing in the intro and covers the
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)"], noRow.join("\n"));
 });
 
+// --- non-apex origin (#496) ---------------------------------------------------
+
+const WWW_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          body="$(mktemp)"
+          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
+            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$url" || true)
+          done
+          www_probe="$(curl --silent --show-error --output "$body" --write-out '%{http_code} %{redirect_url}' --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 5 https://www.hivecommons.dev/ || true)"
+          www_code="\${www_probe%% *}"
+          www_redirect="\${www_probe#* }"
+          if [[ "$www_code" != 301 && "$www_code" != 308 ]] || [[ "$www_redirect" != "https://hivecommons.dev/" ]]; then
+            echo "::error::Live www origin https://www.hivecommons.dev/ returned HTTP $www_code redirecting to \\"$www_redirect\\" (expected the 301 to https://hivecommons.dev/ Pages serves)"
+            failed=$((failed + 1)) # www: counted with the probed pages
+          fi
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+test("fixture: a www-origin probe capturing status, redirect, error line and failure count passes", () => {
+  assert.deepEqual(wwwProbeProblems(WWW_CHECK_YAML), []);
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(wwwProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = WWW_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(wwwProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+test("fixture: a missing www curl, a status-only capture, a missing apex assertion, a silent probe and an uncounted failure are each reported", () => {
+  const noCurl = wwwProbeProblems(WWW_CHECK_YAML.replace(/ +www_probe=".*\n/, ""));
+  assert.deepEqual(noCurl, ["the probe does not fetch the www origin https://www.hivecommons.dev/ (the non-apex origin visitors type; no other gate covers it, #496)"], noCurl.join("\n"));
+  const statusOnly = wwwProbeProblems(WWW_CHECK_YAML.replace(/--write-out '%\{http_code\} %\{redirect_url\}'/, "--write-out '%{http_code}'"));
+  assert.deepEqual(statusOnly, ["the www probe must capture the status and the redirect target together (--write-out '%{http_code} %{redirect_url}'): a failed TLS handshake is HTTP 000 with an empty redirect"], statusOnly.join("\n"));
+  const noApex = wwwProbeProblems(WWW_CHECK_YAML.replace(/ +if \[\[ "\$www_code" != 301 && "\$www_code" != 308 \]\] \|\| \[\[ "\$www_redirect" != "https:\/\/hivecommons\.dev\/" \]\]; then\n/, "          if false; then\n"));
+  assert.deepEqual(noApex, ["the www probe does not assert the redirect lands on the apex origin https://hivecommons.dev/"], noApex.join("\n"));
+  const silent = wwwProbeProblems(WWW_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Live www origin")).join("\n"));
+  assert.deepEqual(silent, ["the www probe reports no error of its own: a TLS-failing or non-redirecting www origin would pass silently"], silent.join("\n"));
+  const uncounted = wwwProbeProblems(WWW_CHECK_YAML.replace(/failed=\$\(\(failed \+ 1\)\) # www: counted with the probed pages/, "true"));
+  assert.deepEqual(uncounted, ["the www probe failure does not count into the job's failure summary (failed=$((failed + 1)))"], uncounted.join("\n"));
+});
+
+const WWW_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and fails unless it returns
+HTTP 200 with the site's bytes. It also probes the non-apex www origin
+(\`https://www.hivecommons.dev/\`), failing unless it answers over valid TLS
+with Pages' redirect to the apex.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| The www origin returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex | the certificate for the www host is not provisioned | re-save the custom domain |
+`;
+
+test("fixture: a runbook naming the www probe in the intro and covering the symptom passes", () => {
+  assert.deepEqual(runbookWwwProblems(WWW_RUNBOOK), []);
+  const noIntro = runbookWwwProblems(WWW_RUNBOOK.replace(/ It also probes the non-apex www origin\n\(\`https:\/\/www\.hivecommons\.dev\/\`\), failing unless it answers over valid TLS\nwith Pages' redirect to the apex\./, ""));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the www origin https://www.hivecommons.dev/ (#496)"], noIntro.join("\n"));
+  const noRow = runbookWwwProblems(WWW_RUNBOOK.replace("| The www origin returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex | the certificate for the www host is not provisioned | re-save the custom domain |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for the www origin failing TLS or losing its redirect (the probe now fails on it, #496)"], noRow.join("\n"));
+});
+
 // --- the real workflow -----------------------------------------------------
 
 test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-delimited directory path", () => {
@@ -908,4 +1050,16 @@ test("links.yml availability probe fetches the homepage's rendering assets, deri
 
 test("runbooks/availability-failure.md says the job probes rendering assets and covers the asset-failure symptom", () => {
   assert.deepEqual(runbookAssetProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe covers the non-apex www origin", () => {
+  assert.deepEqual(
+    wwwProbeProblems(readFileSync(WORKFLOW, "utf8")),
+    [],
+    "the availability probe in .github/workflows/links.yml no longer covers the www origin: a visitor-facing entry origin can fail TLS in production with every scheduled check green (#496)",
+  );
+});
+
+test("runbooks/availability-failure.md names the www probe and covers the www TLS symptom", () => {
+  assert.deepEqual(runbookWwwProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

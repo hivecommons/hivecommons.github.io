@@ -138,6 +138,25 @@ jobs:
             fi
             echo "$url returned HTTP $status"
           done
+          # Non-apex origin (#496): www.hivecommons.dev resolves to the Pages
+          # servers and Pages answers 301 -> https://hivecommons.dev/, but only
+          # over a valid TLS handshake: while the certificate for the www host
+          # is not provisioned the edge presents the *.github.io certificate,
+          # so every www visitor gets a browser security error before any HTTP
+          # response — invisible to every probe above, which all use the apex
+          # origin (check-links.sh normalizes www URLs to the apex, so no other
+          # gate sees this origin either). Probe the www origin directly and
+          # require the redirect, so a DNS or certificate change on that origin
+          # cannot ship with every scheduled check green. A failed handshake
+          # surfaces as HTTP 000 with an empty redirect and fails this check.
+          www_probe="$(curl --silent --show-error --output "$body" --write-out '%{http_code} %{redirect_url}' --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 5 https://www.hivecommons.dev/ || true)"
+          www_code="${www_probe%% *}"
+          www_redirect="${www_probe#* }"
+          probed=$((probed + 1))
+          if [[ "$www_code" != 301 && "$www_code" != 308 ]] || [[ "$www_redirect" != "https://hivecommons.dev/" ]]; then
+            echo "::error::Live www origin https://www.hivecommons.dev/ returned HTTP $www_code redirecting to \"$www_redirect\" (expected the 301 to https://hivecommons.dev/ Pages serves; HTTP 000 is a failed TLS handshake — the unprovisioned-certificate shape, #496)"
+            failed=$((failed + 1)) # www: counted with the probed pages
+          fi
           if (( failed > 0 )); then
             echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
             exit 1
