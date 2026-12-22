@@ -18,7 +18,12 @@ also asks YouTube's oEmbed endpoint about every featured talk the committed page
 (the youtube-nocookie.com iframes in the homepage's Hive in practice section), because the
 embed endpoint itself answers HTTP 200 with an error player for a video that was deleted or
 made private — only oEmbed, 200 for an available video and 400 for a nonexistent one, can
-see a removed talk (#510). The job
+see a removed talk (#510). Every request is also timed: the job records how long each page,
+asset and talk answer took, fails any page or rendering asset that returns 200 slower than
+a 10-second slow-origin threshold — a degraded origin that is slow but alive now shows red
+in the run history instead of waiting to cross the 30-second timeout and become an outage —
+and reports with a warning annotation when a 200 arrived only after curl retried past a
+transient fault, so an intermittent fault leaves a trace even on a green run (#518). The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
@@ -54,6 +59,10 @@ incident, not two.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
+   A slow-origin error means the URL answered 200 but slower than the 10-second
+   threshold; a `::warning::` annotation means the URL answered 200 only after curl
+   retried past a transient fault — treat warnings that recur on the same URL across
+   runs as degradation, not noise (#518).
 2. Re-run the probe to rule out a transient fault:
    `gh workflow run links.yml --repo hivecommons/hivecommons.github.io`
 3. Check the site directly:
@@ -72,6 +81,7 @@ incident, not two.
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
+| Pages answer 200 but the run fails the slow-origin threshold: one or more URLs answered in more than 10 seconds | Pages/CDN degradation — the origin is alive but slow, invisible to a status-only probe until it crosses the 30-second timeout (#518) | Read each URL's recorded duration in the run's log and compare with earlier runs; check <https://www.githubstatus.com/> for a Pages incident; escalate only if it persists across consecutive runs |
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
 | 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |

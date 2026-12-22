@@ -434,6 +434,109 @@ export function runbookVideoProblems(markdown) {
   return problems;
 }
 
+// --- slow origins and masked retries (#518) -----------------------------------
+
+// The probe recorded only each request's final HTTP status (#518): a degraded
+// origin that still answered 200 within --max-time passed every 6-hourly
+// check green, and --retry 2 silently absorbed up to two transient faults
+// per URL, so an intermittent fault left no trace unless it outlasted all
+// three attempts. The probe must therefore make both signals visible in the
+// Actions log, the only record the runbook triages from:
+// - every curl writes out %{time_total} next to the status, and the per-URL
+//   log lines print the duration;
+// - any page or rendering asset — the probes against this site's own origin —
+//   that answers 200 slower than a bounded SLOW_SECONDS threshold fails the
+//   run (the oEmbed probe measures YouTube, not this origin, so it prints
+//   its duration but is exempt from the threshold);
+// - every curl runs with --fail and captures its stderr into $err: a retried
+//   attempt — a transport error, or with --fail a retryable HTTP status —
+//   leaves its error line there (verified against curl: without --fail a 503
+//   that --retry masks prints nothing at all), so a 200 that arrived only
+//   after a retry is reported with a ::warning:: instead of passing as a
+//   clean first-try success.
+export function timingProbeProblems(yaml) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  // Backslash continuations joined so each multi-line curl invocation is one
+  // line and the per-invocation rules below see the whole command. The curl
+  // filter matches `curl --` (an invocation carrying flags): comment lines
+  // and the probe's own log/warning text mention curl by name, and matching
+  // them would report echoes as untimed invocations.
+  const lines = script.replace(/\\\n/g, "").split("\n");
+  const curls = lines.filter((l) => /\bcurl\s+--/.test(l) && !l.trimStart().startsWith("#"));
+  if (!curls.length) return ["the availability job runs no curl probes to time"];
+  let untimed = false, unfail = false, uncaptured = false;
+  for (const c of curls) {
+    if (!c.includes("--write-out '%{http_code} %{time_total}'")) untimed = true;
+    if (!c.includes("--fail")) unfail = true;
+    if (!c.includes('2>"$err"')) uncaptured = true;
+  }
+  if (untimed) {
+    problems.push("a probe curl does not write out '%{http_code} %{time_total}': without the response duration a slow origin passes every scheduled check green (#518)");
+  }
+  if (unfail) {
+    problems.push("a probe curl runs without --fail: a retryable HTTP status is retried by --retry without curl printing an error, so a masked transient leaves no stderr evidence to warn on (#518)");
+  }
+  if (uncaptured) {
+    problems.push('a probe curl does not capture its stderr (2>"$err"): the per-attempt errors of masked retries would be lost with the log they were written to');
+  }
+  if (!lines.some((l) => l.includes("returned HTTP $status in ${duration}s"))) {
+    problems.push("the probe's per-URL log line does not print the response duration (${duration}): the Actions log is the only place the timing signal can live (#518)");
+  }
+  if (!lines.some((l) => l.includes("(oEmbed 200 in ${duration}s)"))) {
+    problems.push("the featured-talk log line does not print the oEmbed response duration (#518)");
+  }
+  // Unanchored: availabilityScript keeps residual indent on stripped lines
+  // (the block capture runs past the run block into the job's later steps),
+  // and the only `SLOW_SECONDS=` in the script is the definition — the uses
+  // interpolate ${SLOW_SECONDS} without an equals sign.
+  const threshold = /SLOW_SECONDS=([0-9]+(?:\.[0-9]+)?)/.exec(script);
+  if (!threshold) {
+    problems.push("the probe defines no numeric SLOW_SECONDS slow-response threshold: slow-but-alive degradation has nothing to fail it (#518)");
+  } else {
+    const seconds = Number(threshold[1]);
+    if (!(seconds >= 1 && seconds < 30)) {
+      problems.push(`SLOW_SECONDS=${threshold[1]} is not a bounded threshold between 1s and the 30s --max-time (#518)`);
+    }
+  }
+  for (const [scope, label] of [["page", "page"], ["asset", "rendering asset"]]) {
+    if (!lines.some((l) => l.includes(`::error::Live ${scope} $url`) && l.includes("${duration}s") && l.includes("${SLOW_SECONDS}s"))) {
+      problems.push(`the probe does not fail a slow ${label} against the SLOW_SECONDS threshold: a 200 answered in 10-25s passes every scheduled check green (#518)`);
+    }
+  }
+  const warns = lines.filter((l) => l.includes("::warning::"));
+  if (!warns.length) {
+    problems.push("the probe emits no warning when a 200 arrived only after curl retried past a transient fault: --retry masks up to two per URL and a masked intermittent fault otherwise leaves no trace (#518)");
+  } else if (!lines.some((l) => l.includes('[[ -s "$err" ]]'))) {
+    problems.push('the retry warning is not guarded by [[ -s "$err" ]]: it must fire exactly when the captured stderr shows curl retried');
+  }
+  if (!/err="\$\(mktemp\)"/.test(script)) {
+    problems.push('the probe does not create the stderr capture file (err="$(mktemp)"): the captured per-attempt errors have nowhere to land');
+  }
+  return problems;
+}
+
+// The probe can now fail on a slow 200 and warn on a retry-masked transient;
+// the runbook intro must say the job times its requests and reports masked
+// retries, and its triage table must cover the slow-origin symptom.
+export function runbookTimingProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/threshold|how long|took to answer|duration/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job records how long each request took and fails slow responses (the slow-origin signal #518 added)");
+  }
+  if (!/retr/i.test(intro)) {
+    problems.push("the runbook intro does not say a 200 that arrived only after a retry is reported with a warning (the masked-transient signal #518 added)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /slow/i.test(l) && /200/.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for a slow-but-200 response (the probe now fails on it)");
+  }
+  return problems;
+}
+
 // --- fixtures --------------------------------------------------------------
 
 const GOOD_YAML = `name: x
@@ -1037,6 +1140,181 @@ test("fixture: a runbook that mentions the talk probe in the intro and covers th
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for an unavailable featured talk (the probe now fails on it)"], noRow.join("\n"));
 });
 
+const TIMING_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          SLOW_SECONDS=10
+          body="$(mktemp)"
+          err="$(mktemp)"
+          trap 'rm -f "$body" "$err"' EXIT
+          probed=0
+          failed=0
+          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
+            status_time=$(curl --silent --show-error --fail --output "$body" \\
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \\
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="\${status_time%% *}"
+            duration="\${status_time#* }"
+            probed=$((probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Live page $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
+              failed=$((failed + 1))
+              continue
+            fi
+            seconds="\${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live page $url answered HTTP $status in \${duration}s, over the \${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault"
+              sed 's/^/  /' "$err"
+            fi
+            echo "$url returned HTTP $status in \${duration}s"
+          done
+          asset_probed=0
+          for path in /style.css; do
+            url="https://hivecommons.dev$path"
+            status_time=$(curl --silent --show-error --fail --output "$body" \\
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \\
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="\${status_time%% *}"
+            duration="\${status_time#* }"
+            asset_probed=$((asset_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Live asset $url returned HTTP $status (expected 200)"
+              failed=$((failed + 1))
+              continue
+            fi
+            seconds="\${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live asset $url answered HTTP $status in \${duration}s, over the \${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            echo "$url returned HTTP $status in \${duration}s"
+          done
+          video_probed=0
+          while IFS= read -r video_id; do
+            [[ -n "$video_id" ]] || continue
+            oembed_url="https://www.youtube.com/oembed?url=x"
+            status_time=$(curl --silent --show-error --fail --output "$body" \\
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \\
+              --retry 2 --retry-delay 5 "$oembed_url" 2>"$err" || true)
+            status="\${status_time%% *}"
+            duration="\${status_time#* }"
+            video_probed=$((video_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              failed=$((failed + 1))
+              continue
+            fi
+            echo "YouTube video $video_id is available (oEmbed 200 in \${duration}s)"
+          done < <(printf '%s\\n' abc)
+          echo "$failed of $((probed + asset_probed + video_probed)) probed"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+test("fixture: a probe that times every request, thresholds slow origins and unmasks retries passes", () => {
+  assert.deepEqual(timingProbeProblems(TIMING_CHECK_YAML), []);
+});
+
+test("fixture: an absent availability job, run block or curl is reported, not crashed on", () => {
+  assert.deepEqual(timingProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = TIMING_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(timingProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+  const noCurl = "name: x\njobs:\n  availability:\n    steps:\n      - name: probe\n        run: |\n          echo hi\n  links:\n    steps:\n      - run: echo hi\n";
+  assert.deepEqual(timingProbeProblems(noCurl), ["the availability job runs no curl probes to time"]);
+});
+
+test("fixture: an untimed, --fail-less or stderr-uncaptured curl is reported", () => {
+  const untimed = timingProbeProblems(TIMING_CHECK_YAML.replace("--write-out '%{http_code} %{time_total}'", "--write-out '%{http_code}'"));
+  assert.deepEqual(untimed, ["a probe curl does not write out '%{http_code} %{time_total}': without the response duration a slow origin passes every scheduled check green (#518)"], untimed.join("\n"));
+  const unfailed = timingProbeProblems(TIMING_CHECK_YAML.replace(" --fail", " "));
+  assert.deepEqual(unfailed, ["a probe curl runs without --fail: a retryable HTTP status is retried by --retry without curl printing an error, so a masked transient leaves no stderr evidence to warn on (#518)"], unfailed.join("\n"));
+  const uncaptured = timingProbeProblems(TIMING_CHECK_YAML.replace('2>"$err"', '2>/dev/null'));
+  assert.deepEqual(uncaptured, ['a probe curl does not capture its stderr (2>"$err"): the per-attempt errors of masked retries would be lost with the log they were written to'], uncaptured.join("\n"));
+});
+
+test("fixture: a log line, an oEmbed log line or the stderr capture file going missing is reported", () => {
+  const unprinted = timingProbeProblems(
+    TIMING_CHECK_YAML.split("\n").filter((l) => !l.includes("returned HTTP $status in ${duration}s")).join("\n"),
+  );
+  assert.deepEqual(unprinted, ["the probe's per-URL log line does not print the response duration (${duration}): the Actions log is the only place the timing signal can live (#518)"], unprinted.join("\n"));
+  const untimedTalk = timingProbeProblems(TIMING_CHECK_YAML.replace("(oEmbed 200 in ${duration}s)", "(oEmbed 200)"));
+  assert.deepEqual(untimedTalk, ["the featured-talk log line does not print the oEmbed response duration (#518)"], untimedTalk.join("\n"));
+  const noCaptureFile = timingProbeProblems(TIMING_CHECK_YAML.replace('err="$(mktemp)"', 'err="/dev/null"'));
+  assert.deepEqual(noCaptureFile, ['the probe does not create the stderr capture file (err="$(mktemp)"): the captured per-attempt errors have nowhere to land'], noCaptureFile.join("\n"));
+});
+
+test("fixture: a missing, unbounded or unapplied SLOW_SECONDS threshold is reported", () => {
+  const none = timingProbeProblems(TIMING_CHECK_YAML.replace("SLOW_SECONDS=10\n", ""));
+  assert.deepEqual(none, ["the probe defines no numeric SLOW_SECONDS slow-response threshold: slow-but-alive degradation has nothing to fail it (#518)"], none.join("\n"));
+  const huge = timingProbeProblems(TIMING_CHECK_YAML.replace("SLOW_SECONDS=10", "SLOW_SECONDS=45"));
+  assert.deepEqual(huge, ["SLOW_SECONDS=45 is not a bounded threshold between 1s and the 30s --max-time (#518)"], huge.join("\n"));
+  const unappliedPage = timingProbeProblems(
+    TIMING_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Live page $url answered")).join("\n"),
+  );
+  assert.deepEqual(unappliedPage, ["the probe does not fail a slow page against the SLOW_SECONDS threshold: a 200 answered in 10-25s passes every scheduled check green (#518)"], unappliedPage.join("\n"));
+  const unappliedAsset = timingProbeProblems(
+    TIMING_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Live asset $url answered")).join("\n"),
+  );
+  assert.deepEqual(unappliedAsset, ["the probe does not fail a slow rendering asset against the SLOW_SECONDS threshold: a 200 answered in 10-25s passes every scheduled check green (#518)"], unappliedAsset.join("\n"));
+});
+
+test("fixture: a probe without the retry warning, or whose warning is unguarded, is reported", () => {
+  const silent = timingProbeProblems(
+    TIMING_CHECK_YAML.split("\n").filter((l) => !l.includes("::warning::")).join("\n"),
+  );
+  assert.deepEqual(silent, ["the probe emits no warning when a 200 arrived only after curl retried past a transient fault: --retry masks up to two per URL and a masked intermittent fault otherwise leaves no trace (#518)"], silent.join("\n"));
+  const unguarded = timingProbeProblems(TIMING_CHECK_YAML.replaceAll('[[ -s "$err" ]]', '[[ -n "$err" ]]'));
+  assert.deepEqual(unguarded, ['the retry warning is not guarded by [[ -s "$err" ]]: it must fire exactly when the captured stderr shows curl retried'], unguarded.join("\n"));
+});
+
+const TIMING_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and fails unless it returns
+HTTP 200 with the site's bytes. It records how long every request took, fails
+any page that answers slower than a 10-second slow-origin threshold, and
+notes with a warning when a 200 arrived only after a retry masked a transient
+fault.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| Pages answer 200 but slower than the threshold | origin degradation | check status |
+`;
+
+test("fixture: a runbook that mentions timing, masked retries and the slow row passes", () => {
+  assert.deepEqual(runbookTimingProblems(TIMING_RUNBOOK), []);
+});
+
+test("fixture: a runbook without the timing intro, the retry note or the slow row is reported", () => {
+  const noTiming = runbookTimingProblems(TIMING_RUNBOOK.replace(" It records how long every request took, fails\nany page that answers slower than a 10-second slow-origin threshold, and", ""));
+  assert.deepEqual(noTiming, ["the runbook intro does not say the availability job records how long each request took and fails slow responses (the slow-origin signal #518 added)"], noTiming.join("\n"));
+  const noRetry = runbookTimingProblems(TIMING_RUNBOOK.replace(", and\nnotes with a warning when a 200 arrived only after a retry masked a transient\nfault.", "."));
+  assert.deepEqual(noRetry, ["the runbook intro does not say a 200 that arrived only after a retry is reported with a warning (the masked-transient signal #518 added)"], noRetry.join("\n"));
+  const noRow = runbookTimingProblems(TIMING_RUNBOOK.replace("| Pages answer 200 but slower than the threshold | origin degradation | check status |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a slow-but-200 response (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow -----------------------------------------------------
 
 test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-delimited directory path", () => {
@@ -1133,4 +1411,16 @@ test("the homepage's embedded video ids are exactly the two talks featured-video
 
 test("runbooks/availability-failure.md says the job probes the featured talks and covers the unavailable-talk symptom", () => {
   assert.deepEqual(runbookVideoProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe times every request, fails slow origins and unmasks retries", () => {
+  assert.deepEqual(
+    timingProbeProblems(readFileSync(WORKFLOW, "utf8")),
+    [],
+    "the availability probe in .github/workflows/links.yml no longer records response durations or retry-masked transients: a slow-but-alive origin passes every scheduled check green and an intermittent fault that --retry absorbs leaves no trace (#518)",
+  );
+});
+
+test("runbooks/availability-failure.md says the job times responses and covers the slow-origin symptom", () => {
+  assert.deepEqual(runbookTimingProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

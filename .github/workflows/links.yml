@@ -74,8 +74,27 @@ jobs:
             refs="$(sed -n 's/.*url(\([^)]*\)).*$/\1/p' "${css#/}" | tr -d "\"'" | grep -E '^/[^/]' || true)"
             asset_paths="$asset_paths $refs"
           done <<< "$stylesheets"
+          # Slow origins and masked retries (#518): recording only the final
+          # HTTP status let a degraded origin that answered 200 in 10-25s pass
+          # every 6-hourly check green until the 30s --max-time cliff turned it
+          # into an outage, while --retry 2 silently absorbed up to two
+          # transient faults per URL. Each curl below therefore writes out
+          # %{time_total} with the status and the per-URL log line prints it;
+          # any page or rendering asset — the requests against this site's own
+          # origin — that answers slower than SLOW_SECONDS fails the probe
+          # (10s is far above the sub-second a healthy Pages origin answers in
+          # and below --max-time, so only real degradation trips it; the oEmbed
+          # probe measures YouTube, not this origin, so it prints its duration
+          # but is exempt from the threshold). Each curl also runs with --fail
+          # and captures its stderr into $err: every retried attempt — a
+          # transport error, or with --fail a retryable HTTP status — leaves
+          # its error line there, so a 200 that only arrived after a retry is
+          # reported with a ::warning:: instead of passing as a clean
+          # first-try success.
+          SLOW_SECONDS=10
           body="$(mktemp)"
-          trap 'rm -f "$body"' EXIT
+          err="$(mktemp)"
+          trap 'rm -f "$body" "$err"' EXIT
           probed=0
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
@@ -89,14 +108,32 @@ jobs:
             # `|| true` keeps a curl transport failure (DNS, TLS, timeout) from
             # tripping `set -e` before the ::error:: line below is printed;
             # --write-out still yields 000 in that case, which fails the != 200 test.
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$url" || true)
+            # --fail makes a retryable HTTP status a curl error too, so --retry
+            # retries it and the attempt's error line lands in $err (#518).
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             probed=$((probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Live page $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
+            fi
+            # Whole seconds are enough at a 10s threshold.
+            seconds="${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live page $url answered HTTP $status in ${duration}s, over the ${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
             fi
             if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then
               echo "::error::Live page $url returned HTTP 200 with an error-page body (soft 404)"
@@ -108,7 +145,7 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-            echo "$url returned HTTP $status"
+            echo "$url returned HTTP $status in ${duration}s"
           done
           # Probe the rendering assets the same way: every one before failing
           # so the log shows how far the break reaches, HTTP 200 plus a
@@ -118,14 +155,30 @@ jobs:
           asset_probed=0
           for path in $asset_paths; do
             url="https://hivecommons.dev$path"
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$url" || true)
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             asset_probed=$((asset_probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Live asset $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
+            fi
+            # Same slow-origin threshold as the pages: same origin, same CDN.
+            seconds="${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live asset $url answered HTTP $status in ${duration}s, over the ${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
             fi
             if [[ ! -s "$body" ]]; then
               echo "::error::Live asset $url returned HTTP 200 with an empty body"
@@ -137,7 +190,7 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-            echo "$url returned HTTP $status"
+            echo "$url returned HTTP $status in ${duration}s"
           done
           # Featured talks (#510): the homepage's flagship talks are
           # youtube-nocookie.com embeds, and that embed endpoint answers
@@ -154,20 +207,31 @@ jobs:
           while IFS= read -r video_id; do
             [[ -n "$video_id" ]] || continue
             oembed_url="https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D${video_id}&format=json"
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$oembed_url" || true)
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$oembed_url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             video_probed=$((video_probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
             fi
-            echo "YouTube video $video_id is available (oEmbed 200)"
+            # No slow-origin threshold here: oEmbed latency measures YouTube,
+            # not this site's origin. A masked retry is still worth a warning.
+            if [[ -s "$err" ]]; then
+              echo "::warning::YouTube's oEmbed endpoint answered 200 for video $video_id only after curl retried past a transient fault (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
           done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
             --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks did not return HTTP 200 or the right content"
+            echo "::error::$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks did not return HTTP 200, the right content or a timely response"
             exit 1
           fi
       - name: Check the Pages deployment is current
