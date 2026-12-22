@@ -6,7 +6,11 @@
 // Share-your-story dialog opening, validating and prefilling, what counts as
 // the ACMM tablist revealing a level's detail panel, what counts as the hero
 // carousel showing exactly one slide, what counts as a browser runtime error
-// and which of those the hermetic harness itself causes, what to report — is
+// and which of those the hermetic harness itself causes, what counts as the
+// no-JavaScript state rendering (the html class the toggle never replaced,
+// the fallback hero showing exactly its first slide, the dead controls the
+// .no-js rules must keep hidden, the level panels stacked in normal flow),
+// what to report — is
 // pure and driven here against a fake driver and a fake tab; driving a real
 // browser for each engine through the same interface is CI's `viewport` job
 // (see README.md, Checks).
@@ -19,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, MOTION, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, motionProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -101,6 +105,29 @@ function cleanMotionFlow(over = {}) {
   };
 }
 
+// A clean no-JavaScript flow: the html element kept its no-js class (the
+// toggle never ran), the fallback hero shows exactly its first slide at a
+// real size, the hero controls and story openers lay out at no size (the
+// .no-js display rules compose), and every ACMM level panel lays out
+// stacked in the grid's normal flow. The decision function is page-scoped,
+// so one shape serves every rendered page.
+function cleanNoJsFlow(over = {}) {
+  return {
+    htmlClasses: "no-js",
+    keptNoJs: true,
+    heroSlideCount: 4,
+    heroVisible: [{ index: 0, width: 1280, height: 420 }],
+    heroControlsCount: 1,
+    heroControlsVisible: 0,
+    storyOpenerCount: 2,
+    storyOpenerVisible: 0,
+    panelCount: 6,
+    panelVisible: 6,
+    panelsOverlap: false,
+    ...over,
+  };
+}
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -128,11 +155,13 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
 }
 
 // A driver whose scripted combinations (keyed "engine:page@viewportName:scheme",
-// or "motion:engine:page@viewportName:scheme" for the default-motion render)
+// "motion:engine:page@viewportName:scheme" for the default-motion render, or
+// "no-js:engine:page@viewportName:scheme" for the no-JavaScript render)
 // report the given geometry; unscripted combinations are clean. It records
 // what it opened, which combinations were asked for the scheme marker,
-// carousel reach, the story dialog flow, the ACMM tablist, the hero carousel
-// and the default-motion flow, and which handles closed.
+// carousel reach, the story dialog flow, the ACMM tablist, the hero carousel,
+// the default-motion flow and the no-JavaScript flow, and which handles
+// closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const schemeAsked = [];
@@ -144,6 +173,9 @@ function fakeDriver(scripted = {}) {
   const motionAsked = [];
   const motionClosed = [];
   const motionConfigs = [];
+  const noJsOpened = [];
+  const noJsAsked = [];
+  const noJsClosed = [];
   const closed = [];
   return {
     opened,
@@ -156,6 +188,9 @@ function fakeDriver(scripted = {}) {
     motionAsked,
     motionClosed,
     motionConfigs,
+    noJsOpened,
+    noJsAsked,
+    noJsClosed,
     closed,
     async openPage(page, viewport, engine, scheme) {
       const key = `${engine.name}:${page}@${viewport.name}:${scheme}`;
@@ -216,6 +251,26 @@ function fakeDriver(scripted = {}) {
         },
         async close() {
           motionClosed.push(key);
+        },
+      };
+    },
+    async openNoJsPage(page, viewport, engine, scheme, noJs) {
+      const key = `${engine.name}:${page}@${viewport.name}:${scheme}`;
+      noJsOpened.push(key);
+      const behaviour = scripted[`no-js:${key}`] ?? {};
+      return {
+        async noJsFlow() {
+          noJsAsked.push(key);
+          return behaviour.noJs ?? cleanNoJsFlow();
+        },
+        async overflowMetrics() {
+          return behaviour.overflow ?? { scrollWidth: viewport.width, clientWidth: viewport.width };
+        },
+        async runtimeErrors() {
+          return behaviour.runtimeErrors ?? [];
+        },
+        async close() {
+          noJsClosed.push(key);
         },
       };
     },
@@ -594,6 +649,77 @@ test("motionProblems: an engine that cannot perform the smooth scroll assesses t
   assert.match(deadHero[0], /the hero carousel did not auto-advance within 12000ms/);
 });
 
+test("noJsProblems: a clean no-JavaScript flow reports nothing on every rendered page", () => {
+  for (const page of PAGES) {
+    assert.deepEqual(noJsProblems(page, VIEWPORTS[0], cleanNoJsFlow()), [], `${page} must be clean`);
+  }
+});
+
+test("noJsProblems: an html element that lost the no-js class is the #489 shape — the class toggle ran, so the render is not the fallback state", () => {
+  const problems = noJsProblems(NO_JS.heroPage, VIEWPORTS[2], cleanNoJsFlow({ keptNoJs: false, htmlClasses: "js" }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /index\.html at a 1280px viewport without JavaScript: documentElement carries "js", not the no-js class — the JavaScript class toggle ran anyway, so this is not the no-JavaScript state/);
+  assert.match(problems[0], /#489/);
+  // A page outside classPages ships no class and no toggle — 404.html carries
+  // no scripts at all, so there is no JavaScript state to fall back from and
+  // no marker to assert.
+  assert.deepEqual(noJsProblems("404.html", VIEWPORTS[0], cleanNoJsFlow({ keptNoJs: false, htmlClasses: "" })), [], "a page outside NO_JS.classPages has no class marker to assert");
+});
+
+test("noJsProblems: a fallback hero that shows no slide, several slides, not its first, or a zero-size one is reported", () => {
+  const viewport = VIEWPORTS[2];
+  const dead = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [] }));
+  assert.equal(dead.length, 1);
+  assert.match(dead[0], /0 of 4 hero slides lay out at a visible size without JavaScript \(slide numbers none\) — the \.no-js \.hero-slide:not\(:first-child\) rule is broken/);
+  const all = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [{ index: 0, width: 1280, height: 420 }, { index: 1, width: 1280, height: 420 }, { index: 2, width: 1280, height: 420 }, { index: 3, width: 1280, height: 420 }] }));
+  assert.equal(all.length, 1);
+  assert.match(all[0], /4 of 4 hero slides lay out at a visible size without JavaScript \(slide numbers 1, 2, 3, 4\)/);
+  const notFirst = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [{ index: 2, width: 1280, height: 420 }] }));
+  assert.equal(notFirst.length, 1);
+  assert.match(notFirst[0], /1 of 4 hero slides lay out at a visible size without JavaScript \(slide numbers 3\)/);
+  const boxed = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroVisible: [{ index: 0, width: 0, height: 0 }] }));
+  assert.equal(boxed.length, 1);
+  assert.match(boxed[0], /the first hero slide renders into a 0x0px box without JavaScript, so the fallback hero is not visible at a real size/);
+});
+
+test("noJsProblems: hero controls or story openers that render without JavaScript are the #216 dead-control shape", () => {
+  const controls = noJsProblems(NO_JS.heroPage, VIEWPORTS[0], cleanNoJsFlow({ heroControlsVisible: 1 }));
+  assert.equal(controls.length, 1);
+  assert.match(controls[0], /1 of 1 hero control cluster\(s\) render without JavaScript — the \.no-js \.hero-controls rule no longer hides the carousel's dead controls/);
+  assert.match(controls[0], /#216/);
+  const openers = noJsProblems(NO_JS.storyPage, VIEWPORTS[0], cleanNoJsFlow({ storyOpenerVisible: 2 }));
+  assert.equal(openers.length, 1);
+  assert.match(openers[0], /stories\/index\.html at a 320px viewport without JavaScript: 2 of 2 story opener\(s\) render without JavaScript — the \.no-js \[data-story-open\] rule no longer hides them/);
+  assert.match(openers[0], /#216/);
+});
+
+test("noJsProblems: level panels that hide or overlap without JavaScript are reported — the fallback ladder must stack them all", () => {
+  const viewport = VIEWPORTS[2];
+  const hidden = noJsProblems(NO_JS.levelsPage, viewport, cleanNoJsFlow({ panelVisible: 1 }));
+  assert.equal(hidden.length, 1);
+  assert.match(hidden[0], /only 1 of 6 ACMM level panels lay out at a visible size without JavaScript — the fallback ladder must show every level's detail stacked/);
+  const overlapping = noJsProblems(NO_JS.levelsPage, viewport, cleanNoJsFlow({ panelsOverlap: true }));
+  assert.equal(overlapping.length, 1);
+  assert.match(overlapping[0], /the ACMM level panels overlap each other without JavaScript — the \.js-scoped stacked-panel composition leaked out of its scope/);
+  assert.match(overlapping[0], /#489/);
+});
+
+test("noJsProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const viewport = VIEWPORTS[0];
+  const hero = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroSlideCount: 0, heroVisible: [] }));
+  assert.equal(hero.length, 1);
+  assert.match(hero[0], /the markup no longer carries \[data-hero-slide\] — the no-JavaScript step cannot run/);
+  const controls = noJsProblems(NO_JS.heroPage, viewport, cleanNoJsFlow({ heroControlsCount: 0 }));
+  assert.equal(controls.length, 1);
+  assert.match(controls[0], /the markup no longer carries \.hero-controls — the no-JavaScript step cannot run/);
+  const openers = noJsProblems(NO_JS.storyPage, viewport, cleanNoJsFlow({ storyOpenerCount: 0 }));
+  assert.equal(openers.length, 1);
+  assert.match(openers[0], /the markup no longer carries \[data-story-open\] — the no-JavaScript step cannot run/);
+  const panels = noJsProblems(NO_JS.levelsPage, viewport, cleanNoJsFlow({ panelCount: 0, panelVisible: 0 }));
+  assert.equal(panels.length, 1);
+  assert.match(panels[0], /the markup no longer carries \[data-acmm-panel\] — the no-JavaScript step cannot run/);
+});
+
 test("pageCoverageProblems: a content page the gate does not render is the #459 shape — it would ship with zero browser-rendered coverage", () => {
   assert.deepEqual(
     pageCoverageProblems(["404.html", "index.html", "new-page.html", "stories/index.html"], ["discord/index.html"], ["index.html", "stories/index.html", "404.html"]),
@@ -732,6 +858,53 @@ test("runGate: browser runtime errors from the default-motion render are reporte
   assert.match(problems[0], /^\[webkit\] index\.html at a 1280px viewport: browser runtime error — uncaught exception: TypeError: Cannot read properties of null/);
 });
 
+test("runGate: the no-JavaScript render opens one context per page, viewport and scheme on its engine, after that engine's matrix, and is skipped when configured away", async () => {
+  const driver = fakeDriver();
+  assert.deepEqual(await runGate(driver), []);
+  assert.deepEqual(
+    driver.noJsOpened,
+    PAGES.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `chromium:${page}@${viewport.name}:${scheme}`))),
+  );
+  assert.deepEqual(driver.noJsAsked, driver.noJsOpened, "every opened no-JavaScript context is asked for its flow");
+  assert.deepEqual(driver.noJsClosed, driver.noJsOpened, "every opened no-JavaScript context is closed");
+  // The render belongs to the engine NO_JS names: an engine list without it
+  // opens none (the #489 pass is Chromium-only because no page script runs,
+  // so engine differences reduce to CSS rendering).
+  const otherEngine = fakeDriver();
+  await runGate(otherEngine, { engines: [ENGINES[1]] });
+  assert.deepEqual(otherEngine.noJsOpened, [], "an engine list without the no-JavaScript engine skips the render");
+  const optedOut = fakeDriver();
+  await runGate(optedOut, { noJs: null });
+  assert.deepEqual(optedOut.noJsOpened, [], "noJs: null opts the no-JavaScript render out entirely");
+  const narrowed = fakeDriver();
+  await runGate(narrowed, { pages: ["a.html"], viewports: [{ name: "tiny", width: 240 }], schemes: ["dark"] });
+  assert.deepEqual(narrowed.noJsOpened, ["chromium:a.html@tiny:dark"], "a narrowed matrix narrows the no-JavaScript render with it");
+});
+
+test("runGate: a scripted no-JavaScript regression is reported under its engine, after that engine's matrix and motion problems", async () => {
+  const driver = fakeDriver({
+    "chromium:index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 } },
+    "no-js:chromium:index.html@mobile:dark": { noJs: cleanNoJsFlow({ keptNoJs: false, htmlClasses: "js" }), overflow: { scrollWidth: 400, clientWidth: 320 } },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: the document is 400px wide/);
+  assert.match(problems[1], /^\[chromium\] index\.html at a 320px viewport without JavaScript: documentElement carries "js", not the no-js class/);
+  assert.match(problems[2], /^\[chromium\] index\.html at a 320px viewport without JavaScript: the document is 400px wide/);
+});
+
+test("runGate: browser runtime errors from the no-JavaScript render are reported under its engine", async () => {
+  // Scripts are disabled in these contexts, so no page error can occur — but
+  // a 404'd same-origin subresource still logs an error-level console
+  // message, and the no-JavaScript state must not ship one.
+  const driver = fakeDriver({
+    "no-js:chromium:stories/index.html@mobile:dark": { runtimeErrors: ["console error from http://127.0.0.1:49152/missing.png: Failed to load resource: the server responded with a status of 404 (Not Found)"] },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^\[chromium\] stories\/index\.html at a 320px viewport: browser runtime error — console error from http:\/\/127\.0\.0\.1:49152\/missing\.png/);
+});
+
 test("runGate: a scripted ACMM or hero regression is reported after that combination's overflow problems, in matrix order", async () => {
   const driver = fakeDriver({
     "chromium:index.html@mobile:dark": { overflow: { scrollWidth: 400, clientWidth: 320 }, acmm: cleanAcmmFlow({ activated: false }) },
@@ -845,6 +1018,20 @@ test("runGate: a synthetic page whose inline script throws and that references a
         async close() {},
       };
     },
+    async openNoJsPage() {
+      return {
+        async noJsFlow() {
+          return cleanNoJsFlow();
+        },
+        async overflowMetrics() {
+          return { scrollWidth: VIEWPORTS[0].width, clientWidth: VIEWPORTS[0].width };
+        },
+        async runtimeErrors() {
+          return [];
+        },
+        async close() {},
+      };
+    },
   };
   const problems = await runGate(driver, { engines: [ENGINES[0]], pages: ["synthetic.html"], viewports: [VIEWPORTS[0]], schemes: [SCHEMES[0]] });
   assert.equal(problems.length, 2);
@@ -925,6 +1112,22 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
     async openMotionPage() {
       return {
         async motionFlow() {
+          throw new Error("not reached");
+        },
+        async runtimeErrors() {
+          throw new Error("not reached");
+        },
+        async close() {
+          closed.push(true);
+        },
+      };
+    },
+    async openNoJsPage() {
+      return {
+        async noJsFlow() {
+          throw new Error("not reached");
+        },
+        async overflowMetrics() {
           throw new Error("not reached");
         },
         async runtimeErrors() {
@@ -1081,6 +1284,60 @@ test("live tree: the engines that assess the projects carousel under default mot
   }
   assert.ok(MOTION.projectsEngines.includes("chromium"), "chromium must assess the projects carousel under default motion — it is the engine both seeded regressions shipped on, and its headless build performs the smooth scrollTo");
   assert.equal(new Set(MOTION.projectsEngines).size, MOTION.projectsEngines.length, "engine names must be unique");
+});
+
+test("live tree: the no-JavaScript step queries the selectors the markup carries, on the engine the gate renders, mirroring the matrix configs", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const stories = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  // The selectors must exist on the pages the config scopes them to.
+  assert.ok(index.includes(NO_JS.heroSlide.slice(1, -1)), `index.html no longer carries ${NO_JS.heroSlide}`);
+  assert.ok(index.includes('class="hero-controls"'), `index.html no longer carries the hero-controls class the .no-js rule hides`);
+  assert.ok(stories.includes(NO_JS.storyOpen.slice(1, -1)), `stories/index.html no longer carries ${NO_JS.storyOpen}`);
+  assert.ok(index.includes(NO_JS.levelPanel.slice(1, -1)), `index.html no longer carries ${NO_JS.levelPanel}`);
+  // The mirrored selectors and pages must not drift from the configs the
+  // script-enabled matrix already pins to the markup.
+  assert.equal(NO_JS.heroSlide, HERO.slide, "NO_JS.heroSlide must mirror HERO.slide");
+  assert.equal(NO_JS.heroPage, HERO.page, "NO_JS.heroPage must mirror HERO.page");
+  assert.equal(NO_JS.storyOpen, STORY_DIALOG.open, "NO_JS.storyOpen must mirror STORY_DIALOG.open");
+  assert.equal(NO_JS.storyPage, STORY_DIALOG.page, "NO_JS.storyPage must mirror STORY_DIALOG.page");
+  assert.equal(NO_JS.levelPanel, ACMM.panel, "NO_JS.levelPanel must mirror ACMM.panel");
+  assert.equal(NO_JS.levelsPage, ACMM.page, "NO_JS.levelsPage must mirror ACMM.page");
+  // The engine must be one the gate renders — Chromium alone is enough, since
+  // no page script runs and engine differences reduce to CSS rendering.
+  assert.ok(ENGINES.some((engine) => engine.name === NO_JS.engine), `NO_JS names engine "${NO_JS.engine}" but ENGINES does not render it`);
+});
+
+test("live tree: the no-JavaScript class marker is asserted exactly on the rendered pages that ship the class and the toggle", () => {
+  // The pages whose <html> ships the no-js class — the state the one-line
+  // toggle replaces with `js` when JavaScript runs. 404.html carries no
+  // scripts at all, so it has no JavaScript state to fall back from and must
+  // stay out of the marker scope (the same shape the scheme marker's page
+  // list tracks for the stylesheet linkers, #470).
+  const shippers = PAGES.filter((page) => new RegExp(`<html[^>]*class="[^"]*\\b${NO_JS.htmlClass}\\b`).test(readFileSync(join(ROOT, page), "utf8")));
+  assert.ok(shippers.length >= 2, `fewer than two rendered pages ship the ${NO_JS.htmlClass} class — the marker scope would pass vacuously (found ${JSON.stringify(shippers)})`);
+  assert.deepEqual(
+    [...NO_JS.classPages].sort(),
+    [...shippers].sort(),
+    `NO_JS.classPages must be exactly the rendered pages that ship the ${NO_JS.htmlClass} class on <html> — a page shipping it outside the scope renders unasserted, a page inside it without the class asserts a state it never had`,
+  );
+  // Every page in the scope must also carry the toggle, or the marker could
+  // never fail and would assert nothing.
+  for (const page of NO_JS.classPages) {
+    assert.ok(readFileSync(join(ROOT, page), "utf8").includes(`classList.replace('${NO_JS.htmlClass}', 'js')`), `${page} no longer carries the one-line class toggle — the no-JavaScript class marker would always pass`);
+  }
+});
+
+test("live tree: style.css keeps the .no-js rules and the .js scope the fallback layout composes from", () => {
+  // The rendered gate asserts these rules compose in a real browser; these
+  // pins make a renamed rule fail the fast suite first, with the rule's own
+  // name in the message.
+  const css = readFileSync(join(ROOT, "style.css"), "utf8");
+  assert.ok(css.includes(".no-js .hero-slide:not(:first-child)"), "style.css no longer hides the fallback hero's later slides — the no-JavaScript hero would stack every slide");
+  assert.ok(css.includes(".no-js .hero-controls"), "style.css no longer hides the hero controls without JavaScript — the carousel's dead controls would render");
+  assert.ok(css.includes(".no-js [data-story-open]"), "style.css no longer hides the story openers without JavaScript — the #216 dead-opener shape would return");
+  // The stacked-panel composition must stay .js-scoped: unscoped, the level
+  // panels overlap and the fallback ladder hides five levels of content.
+  assert.ok(css.includes(".js .level-detail"), "style.css no longer scopes the stacked level panels to .js — without JavaScript the fallback ladder would stack them on top of each other");
 });
 
 test("live tree: the prefixes the runtime-error collector ignores are exactly the project sites check-links.sh probes live", () => {

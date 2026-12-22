@@ -34,7 +34,9 @@ install chromium webkit firefox`, then `node scripts/viewport-layout.mjs` (the P
 pinned in `package.json` / `package-lock.json` and rotated by Dependabot).
 
 CI also runs the real Jekyll build GitHub Pages performs at deploy time (its `build`
-job installs the `github-pages` gem set and runs `jekyll build` with the repository's
+job installs the `github-pages` gem set, version-pinned to the release GitHub's Pages
+builder reports and watched for drift by the weekly `gem-drift` job (#520), and runs
+`jekyll build` with the repository's
 `_config.yml`, then asserts every published artifact came out of the build present,
 non-empty and byte-identical to the committed file), so a
 change that errors the build — or one the build silently complies with by dropping
@@ -50,8 +52,33 @@ repository's own rules:
 - A new top-level page goes in `sitemap.xml`.
 - A change to the integration, sponsor, community-link or adopter lists in `index.html`
   must be mirrored in `llms.txt`.
+- `llms.txt` has a completeness contract (`REQUIRED_FACTS` and `SURFACE_ANCHORS` in
+  `scripts/llms-txt.test.mjs`): it must always carry the CNCF Sandbox status, ACMM, the
+  hosted offering, and a pointer to every canonical surface the home page links. Removing
+  one of these facts, or moving a surface's page, fails CI until the summary follows.
 
 Sign off every commit (`git commit -s`) for the Developer Certificate of Origin check.
+
+### Required status checks
+
+Opening the pull request is not the last gate: branch protection on `main`
+must require a green run of every CI job that runs on a pull request —
+exactly these:
+
+- `build`
+- `links`
+- `redirects`
+- `test`
+- `viewport`
+
+A change that errors the real Jekyll build (`build`) or breaks the rendered
+layout in any engine, width or color scheme (`viewport`) must not be able to
+merge green (#428, #431). When you add a job to `.github/workflows/links.yml`
+that runs on every pull request, add it to the `main` branch protection rule's
+required status checks as well (repository Settings → Branches → the rule for
+`main`): `scripts/ci-wiring.test.mjs` fails the build until the list above
+names every such job, so the workflow, this list and the rule cannot drift
+apart silently.
 
 ## Finding something to work on
 
