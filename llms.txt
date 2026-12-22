@@ -6,14 +6,14 @@ Crux is the agent runtime taken from Hive. Use it without Hive to start agents, 
 
 Hive Commons also maintains Spektacular (Spek), a spec-driven workflow tool; the specs it produces are called speks.
 
-## AI-native Capability Maturity Model (ACMM)
+## AI Codebase Maturity Model (ACMM)
 
-ACMM is Hive's differentiating concept: a six-level capability maturity model that scopes what an AI coding agent may do, enforced in code rather than prompts. L1 Inception: specs, plans and project inception with the human owner; advisory only. L2 Advisory: agents observe and post findings as comments; no pull requests. L3 Quality-Gated: the quality agent opens issues and hold-gated pull requests for tests, coverage and CI. L4 Security-Aware: security joins; quality, sec-check and ci-maintainer open hold-gated pull requests. L5 Semi-Autonomous: all agents open hold-gated pull requests; the reviewer agent works the queue before humans batch-review. L6 Autonomous: pull requests auto-merge when checks pass, with the reviewer agent as the gate. Below L6, hive-owned pull requests are gated with the hive-pause label.
+ACMM is Hive's differentiating concept: a six-level capability maturity model that scopes what an AI coding agent may do, enforced in code rather than prompts. L1 Inception: specs, plans and project inception with the human owner; advisory only. L2 Advisory: agents observe and post findings as comments; no pull requests. L3 Quality-Gated: the quality agent opens issues and hold-gated pull requests for tests, coverage and CI. L4 Security-Aware: security joins; quality, sec-check and ci-maintainer open hold-gated pull requests. L5 Semi-Autonomous: all agents open hold-gated pull requests; the reviewer agent works the queue before humans batch-review. L6 Autonomous: pull requests auto-merge when checks pass, with the reviewer agent as the gate. Below L6, agent pull requests are gated with the hold label; hive-pause/<hive-id> is a separate manual hold applied from the dashboard.
 
-- Short URL: https://hivecommons.dev/acmm
-- Policy matrix (canonical reference): https://docs.hivecommons.dev/docs/hive/security/acmm-policy-matrix
-- Running at ACMM level 6: https://docs.hivecommons.dev/docs/hive/operations/running-at-acmm-level-6
-- ADR-0003, ACMM autonomy levels: https://docs.hivecommons.dev/docs/hive/reference/architecture-decision-records/0003-acmm-autonomy-levels
+- [Short URL](https://hivecommons.dev/acmm)
+- [Policy matrix (canonical reference)](https://docs.hivecommons.dev/docs/hive/security/acmm-policy-matrix)
+- [Running at ACMM level 6](https://docs.hivecommons.dev/docs/hive/operations/running-at-acmm-level-6)
+- [ADR-0003, ACMM autonomy levels](https://docs.hivecommons.dev/docs/hive/reference/architecture-decision-records/0003-acmm-autonomy-levels)
 
 ## Projects
 
