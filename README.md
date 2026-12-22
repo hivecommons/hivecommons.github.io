@@ -7,6 +7,17 @@ for LLM crawlers (its integration, sponsor, community and adopter lists are gate
 shortcut redirect) for `robots.txt`'s `Sitemap:` entry — when adding a new top-level
 page, add it to `sitemap.xml` too.
 
+The homepage integration band has one inclusion rule: its Agent CLIs section mirrors the
+agent CLI backends the [docs integrations
+page](https://docs.hivecommons.dev/docs/hive/integrations) lists, status word included —
+a backend the docs mark experimental or partial still gets a chip, with that maturity in
+its note (Forgejo "partial, in progress", OpenHands "experimental, headless-only"), because
+the band and `llms.txt` are the surfaces LLM crawlers read and what they omit is read as
+what Hive lacks. `scripts/llms-txt.test.mjs` pins the docs page's agent CLI list as a
+snapshot (`DOCS_AGENT_CLIS`), so a chip drifting from the recorded docs list fails CI;
+when hive ships, renames or drops a backend, update the snapshot and the band (chip,
+JSON-LD keywords, `llms.txt` sentence) in the same change.
+
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
 most a year out, so bump it once a year. GitHub Pages builds the site with Jekyll, which
@@ -403,8 +414,12 @@ local model of what Pages publishes.
   engines/gateways it names must equal the engine and gateway chips (classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
-  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`.
-  Each rule has a fixture self-test. Zero dependencies.
+  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`,
+  and keeps the Agent CLIs band in step with its source: the chips (name and
+  `backend:` id) must equal the `DOCS_AGENT_CLIS` snapshot of the docs integrations
+  page, so a backend the docs list that the band omits — the OpenHands drift — fails
+  CI until the band or the snapshot is updated. Each rule has a fixture self-test.
+  Zero dependencies.
 - `node --test scripts/jsonld-contract.test.mjs` — static gate keeping the schema.org
   JSON-LD on `index.html` in step with the page it describes (`page-scripts.test.mjs` only
   checks that it parses): exactly one `application/ld+json` graph with `@context`
