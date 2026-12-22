@@ -230,8 +230,44 @@ jobs:
             echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
           done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
             --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          # Insecure-origin enforcement (#502): every probe above speaks TLS, so
+          # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
+          # over plain HTTP to any visitor arriving on the insecure scheme while
+          # every check stays green — a toggle GitHub can also leave unset when
+          # the custom-domain certificate has problems (a failure shape this
+          # domain has already shown on the www origin, #496/#497). With
+          # enforcement on, Pages answers the insecure apex origin with a
+          # 301/308 whose Location is the https URL; with it off it answers 200
+          # over plain HTTP. Probe the single apex origin and require exactly
+          # that redirect, counting a failure into the same total so it reaches
+          # availability-alert and the runbook unchanged.
+          redirect_probed=0
+          status_time=$(curl --silent --show-error --fail --head --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 http://hivecommons.dev/ 2>"$err" || true)
+          insecure_status="${status_time%% *}"
+          duration="${status_time#* }"
+          # --head writes the response headers to $body: read the redirect
+          # target from the Location header line (the last one, in case a
+          # redirect chain or a retry answered more than once) and strip the
+          # trailing CR a header line carries.
+          insecure_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$insecure_status" != 301 && "$insecure_status" != 308 ]]; then
+            echo "::error::http://hivecommons.dev/ returned HTTP $insecure_status (expected 301/308 to https: Pages \"Enforce HTTPS\" is off or the redirect is broken)"
+            failed=$((failed + 1))
+          elif [[ "$insecure_location" != https://* ]]; then
+            echo "::error::http://hivecommons.dev/ does not redirect to an https URL (Location: \"$insecure_location\")"
+            failed=$((failed + 1))
+          else
+            if [[ -s "$err" ]]; then
+              echo "::warning::http://hivecommons.dev/ answered $insecure_status only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location in ${duration}s"
+          fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks did not return HTTP 200, the right content or a timely response"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + redirect_probed)) probed pages, rendering assets, featured talks and the insecure-origin redirect did not return HTTP 200, the right content, a timely response or the expected https redirect"
             exit 1
           fi
       - name: Check the custom domain's TLS certificate expiry

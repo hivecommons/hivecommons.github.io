@@ -509,11 +509,14 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   log line), fails any page or rendering asset that answers 200 slower than a bounded
   10-second slow-origin threshold, and reports a 200 that arrived only after a retry
   with a warning annotation, with each curl's per-attempt errors captured from its
-  stderr (#518); and
+  stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
+  and requires the 301/308 redirect to the https site Pages answers with while
+  "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
+  HTTP with every check green (#502); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset and unavailable-talk symptoms, so
+  rendering-asset, unavailable-talk and insecure-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -865,6 +868,11 @@ video that was deleted or made private, so a removed talk would otherwise keep e
 scheduled check green while visitors see YouTube's "Video unavailable" frame in the
 section that carries the org's external proof points (issue #510; oEmbed answers 200 for
 an available video and 400 for a nonexistent one).
+The job also fetches the insecure origin `http://hivecommons.dev/`
+and fails unless it answers with the 301/308 redirect to the https site that Pages gives
+while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
+origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
+nothing else would notice, because every other probe speaks TLS (issue #502).
 Connection/TLS errors and timeouts also fail the job. Every request is timed
 (issue #518): any page or rendering asset that answers 200 slower than a
 10-second slow-origin threshold fails the job, so a degraded origin that is slow
