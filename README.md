@@ -484,6 +484,21 @@ local model of what Pages publishes.
   value, and at most one `Preferred-Languages` — so the contact is rotated before
   scanners treat it as abandoned and the file never ships in a shape they reject. Each
   rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/homepage-figures.test.mjs` — static gate over the homepage's two
+  hand-copied stats bands (#513): the "Figures from Hive's own project" band and the
+  live-benchmarks teaser each record their measurement in an HTML comment ("As of
+  YYYY-MM-DD") that nothing else reads, so they drifted twice in three months (#313,
+  #513: "9,800+" displayed while the real count was 15,572). The gate fails when either
+  band's date is missing, is not a real calendar date, is in the future, or is older
+  than 42 days (the same six-week window the stories snapshot gate enforces — one
+  site-wide rule for every hand-copied number), and when a displayed figure no longer
+  matches the measurement its comment records — merged PRs floored to the hundreds with
+  a "+", the median close time rounded to whole hours, the benchmarks teaser floored to
+  the 500s, its merged share rounded to a whole percent and its hive count exact — so a
+  refresh cannot land with the comment updated but a figure forgotten, or a claim
+  inflated past its measurement. The refresh procedure and owner live in
+  `runbooks/homepage-figures-refresh.md`, which each band's comment must name. Each rule
+  has a fixture self-test. Zero dependencies.
 - `node --test scripts/pages-build.test.mjs` — static gate over what GitHub Pages'
   Jekyll build actually deploys, which no other gate sees: `_config.yml` must parse, carry
   only `include:` (the README's "nothing else is configured"), and name only directories
