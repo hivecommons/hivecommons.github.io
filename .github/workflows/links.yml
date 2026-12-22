@@ -132,6 +132,35 @@ jobs:
               --body "The scheduled availability probe failed: $RUN_URL. Follow runbooks/availability-failure.md."
           fi
 
+  availability-recovered:
+    # availability-alert's counterpart (#485): the alert job opens or comments on
+    # the tracking issue on failure, but nothing ever closed it, so an open issue
+    # could not tell an outage in progress from one that ended days ago. When a
+    # scheduled probe goes green again, comment the recovering run on the open
+    # tracking issue and close it — a no-op when no such issue is open. Manual
+    # dispatch is excluded, mirroring availability-alert: only scheduled runs
+    # drive the tracking issue, so a manual green run does not close what a
+    # scheduled failure opened.
+    if: success() && github.event_name == 'schedule'
+    needs: [availability]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close the availability issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="availability: live-site probe failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the scheduled availability probe passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi
+
   schedule-freshness:
     # The alert jobs fire only from a scheduled run that executed. A schedule that
     # stops firing (GitHub disables it after 60 days without repository activity,
@@ -337,4 +366,29 @@ jobs:
           else
             gh issue create --title "$title" \
               --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
+          fi
+
+  weekly-recovered:
+    # weekly-alert's counterpart (#485): close the weekly link-check tracking
+    # issue on the first green weekly run, mirroring availability-recovered for
+    # exactly the jobs weekly-alert reports on. A no-op when no such issue is
+    # open.
+    if: success() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
+    needs: [build, links, test, viewport, redirects]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close the weekly link-check issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="link check: weekly scheduled run failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the weekly scheduled link check passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
           fi

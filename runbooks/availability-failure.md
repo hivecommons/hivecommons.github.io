@@ -30,6 +30,13 @@ which runs only on scheduled runs. Start there: its body and comments link each
 failed run, so the number of comments shows how many probe intervals have failed.
 Manual re-runs do not add to it.
 
+The alert issue closes itself: on the first green scheduled probe after a failure,
+the workflow's `availability-recovered` job comments the recovering run on the open
+issue and closes it, so an open issue means the outage is still in progress (or was
+when the last probe ran). A human re-opening the issue after such an automatic close
+means the probe is flapping — treat the interleaved green and red runs as one
+incident, not two.
+
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
    `N of M probed pages` line tells one path from every path directly.
@@ -85,7 +92,10 @@ URL of its last scheduled run.
 ## After
 
 - Re-run the `availability` job via manual dispatch and confirm it passes.
-- Close the `availability: live-site probe failing` issue with a short note on the cause,
-  so the next scheduled failure opens a fresh one.
+- The `availability: live-site probe failing` issue closes itself on the first green
+  scheduled probe (the `availability-recovered` job comments the recovering run and
+  closes it), so closing it by hand is no longer part of the incident. If you want the
+  cause on record before the next scheduled probe closes the issue, comment it there;
+  a manual dispatch passing does not close the issue — only a scheduled run does.
 - If visitors were affected for more than one probe interval, record it with the
   [postmortem template](postmortem-template.md).

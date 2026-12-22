@@ -26,6 +26,12 @@
 //   and both branches — comment on the open tracking issue, create it when
 //   none exists, found through the quoted `--search` and exact-title `--jq`
 //   match, where a slip comments on the wrong issue or finds none;
+// - pins each recovery job's contract (#485): `if: success() &&
+//   github.event_name == 'schedule'` (plus its own cron for weekly-recovered),
+//   its `needs:` list mirroring the alert's, and the close — comment the
+//   recovering run on the open tracking issue and close it, a no-op when none
+//   is open, found through the same quoted `--search` and exact-title `--jq`
+//   match, so the outage signal actually clears when a run goes green;
 // - pins the FOSSA fallback's contract: `set +e` before the diff test (GitHub
 //   runs bash with -e, so without it the failing diff test ends the step
 //   before the fallback can inspect its output), the diff test against
@@ -193,6 +199,76 @@ export function alertJobProblems(yaml, { job, needs, cron }) {
   return problems;
 }
 
+// The alert-recovery contract (#485). An alert job's tracking issue is the
+// outage signal, and without a recovery counterpart it never clears: an open
+// issue could mean an outage in progress or one that ended days ago. A
+// recovery job must fire exactly when the watched jobs succeeded inside a
+// scheduled run (never on a green manual dispatch, which must not close what a
+// scheduled failure opened, and never on a pull request), need exactly the
+// jobs the matching alert job reports on, hold `issues: write` and
+// authenticate gh with the job's own token, find the open tracking issue
+// through the same quoted `--search` and exact-title `--jq` match, and close
+// it with a comment carrying the recovering run URL — guarded so a green run
+// with no open issue is a no-op.
+export function recoveryJobProblems(yaml, { job, needs, cron }) {
+  const problems = [];
+  const found = workflowJobs(yaml).find((j) => j.name === job);
+  if (!found) return [`links.yml has no \`${job}\` job`];
+  const body = found.body;
+
+  const condMatch = /^\s{4}if:[ \t]*(.+)$/m.exec(body);
+  const cond = condMatch ? condMatch[1].trim() : "";
+  if (!cond.includes("success()")) {
+    problems.push(`\`${job}\`: its \`if:\` must include success() — the job exists to report a recovered run`);
+  }
+  if (!cond.includes("github.event_name == 'schedule'")) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == 'schedule' — only a scheduled run may close the tracking issue a scheduled failure opened`);
+  }
+  if (cron) {
+    if (!cond.includes(`github.event.schedule == '${cron}'`)) {
+      problems.push(`\`${job}\`: its \`if:\` must include github.event.schedule == '${cron}' — only that scheduled run reports through the alert this job recovers from`);
+    }
+  }
+
+  const needsMatch = /^\s{4}needs:[ \t]*\[([^\]]*)\]/m.exec(body);
+  const declared = needsMatch ? needsMatch[1].split(",").map((s) => s.trim()).filter(Boolean).sort() : [];
+  if (JSON.stringify(declared) !== JSON.stringify([...needs].sort())) {
+    problems.push(`\`${job}\`: must declare needs: [${[...needs].sort().join(", ")}] — exactly the jobs whose failure the matching alert reports`);
+  }
+
+  const permsMatch = /^\s{4}permissions:\s*$([\s\S]*?)(?=^\s{4}\S|(?![\s\S]))/m.exec(body);
+  const perms = permsMatch ? permsMatch[1] : "";
+  if (!/^\s{6}issues:[ \t]*write\b/m.test(perms)) {
+    problems.push(`\`${job}\`: must grant \`permissions: issues: write\` — closing the tracking issue is all it does`);
+  }
+  if (!/GH_TOKEN:[ \t]*\$\{\{ github\.token \}\}/.test(body)) {
+    problems.push(`\`${job}\`: gh must authenticate with the job's own token (GH_TOKEN: \${{ github.token }})`);
+  }
+
+  const scripts = runBlockEntries(yaml).filter((e) => e.job === job);
+  if (scripts.length !== 1) {
+    problems.push(`\`${job}\`: must have exactly one \`run: |\` block (found ${scripts.length})`);
+    return problems;
+  }
+  const script = scripts[0].script;
+  if (!script.includes("gh issue list --state open --search \"\\\"$title\\\" in:title\" --json number,title")) {
+    problems.push(`\`${job}\`: the tracking-issue lookup must be \`gh issue list --state open --search "\\"$title\\" in:title" --json number,title\` — a quoting slip in it finds no issue`);
+  }
+  if (!/--jq "\[\.\[\] \| select\(\.title == \\"\$title\\"\)\]\[0\]\.number \/\/ empty"/.test(script)) {
+    problems.push(`\`${job}\`: the lookup's --jq filter must be \`"[.[] | select(.title == \\"$title\\")][0].number // empty"\` — an exact-title match whose absence yields empty, or the wrong issue is picked`);
+  }
+  if (!script.includes("if [ -n \"$number\" ]; then")) {
+    problems.push(`\`${job}\`: the close must be guarded by \`if [ -n \"$number\" ]; then\` — a green run with no open tracking issue must be a no-op`);
+  }
+  if (!script.includes("gh issue close \"$number\" --comment")) {
+    problems.push(`\`${job}\`: must close the tracking issue (gh issue close "$number" --comment) when one exists`);
+  }
+  if (!/gh issue close "\$number" --comment[^\n]*\$RUN_URL/.test(script)) {
+    problems.push(`\`${job}\`: the closing comment must carry the recovering run URL ($RUN_URL) — it is the record of which run ended the outage`);
+  }
+  return problems;
+}
+
 // The FOSSA policy-test fallback contract (#457). On a PR whose base revision
 // has no FOSSA scan, `fossa test --diff` fails with "Revision for locator ...
 // was not found"; the fallback then re-runs `fossa test` on the PR revision
@@ -345,6 +421,62 @@ jobs:
 const LOOKUP = 'gh issue list --state open --search "\\"$title\\" in:title" --json number,title';
 const JQ = '--jq "[.[] | select(.title == \\"$title\\")][0].number // empty"';
 
+const RECOVERY_YAML = `name: Link check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl https://hivecommons.dev/
+
+  availability-recovered:
+    if: success() && github.event_name == 'schedule'
+    needs: [availability]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the availability issue on recovery
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          title="availability: live-site probe failing"
+          number=$(gh issue list --state open --search "\\"$title\\" in:title" --json number,title \\
+            --jq "[.[] | select(.title == \\"$title\\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the scheduled availability probe passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi
+
+  weekly-recovered:
+    if: success() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
+    needs: [links, test, viewport, redirects]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the weekly link-check issue on recovery
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          title="link check: weekly scheduled run failing"
+          number=$(gh issue list --state open --search "\\"$title\\" in:title" --json number,title \\
+            --jq "[.[] | select(.title == \\"$title\\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the weekly scheduled link check passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi
+`;
+
 test("fixture: run blocks are extracted per job, shell included, YAML indent stripped", () => {
   const entries = runBlockEntries(ALERT_YAML);
   assert.deepEqual(entries.map((e) => e.job), ["availability-alert", "weekly-alert"]);
@@ -463,6 +595,109 @@ test("fixture: losing either branch — comment or create — is reported", () =
   assert.deepEqual(noCreate, ['`weekly-alert`: must create the tracking issue (gh issue create --title "$title") when none exists']);
 });
 
+test("fixture: both recovery jobs holding the contract pass", () => {
+  assert.deepEqual(recoveryJobProblems(RECOVERY_YAML, { job: "availability-recovered", needs: ["availability"] }), []);
+  assert.deepEqual(recoveryJobProblems(RECOVERY_YAML, { job: "weekly-recovered", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+});
+
+test("fixture: each broken piece of the recovery contract is reported", () => {
+  // Both recovery jobs share most lines; replaceAll mutates the pair so either
+  // job can be the one under test, exactly as the alert fixtures do.
+  const AV = { job: "availability-recovered", needs: ["availability"] };
+  const WK = { job: "weekly-recovered", needs: ["links", "test", "viewport", "redirects"], cron: "17 9 * * 1" };
+  const cases = [
+    [
+      RECOVERY_YAML.replace("  availability-recovered:", "  availability-revived:"),
+      AV,
+      ["links.yml has no `availability-recovered` job"],
+    ],
+    [
+      RECOVERY_YAML.replaceAll("success() && ", ""),
+      AV,
+      ["`availability-recovered`: its `if:` must include success() — the job exists to report a recovered run"],
+    ],
+    [
+      RECOVERY_YAML.replaceAll("github.event_name == 'schedule'", "github.event_name == 'push'"),
+      AV,
+      ["`availability-recovered`: its `if:` must include github.event_name == 'schedule' — only a scheduled run may close the tracking issue a scheduled failure opened"],
+    ],
+    [
+      RECOVERY_YAML.replace("    if: success() && github.event_name == 'schedule'\n    needs: [availability]\n", "    needs: [availability]\n"),
+      AV,
+      [
+        "`availability-recovered`: its `if:` must include success() — the job exists to report a recovered run",
+        "`availability-recovered`: its `if:` must include github.event_name == 'schedule' — only a scheduled run may close the tracking issue a scheduled failure opened",
+      ],
+    ],
+    [
+      RECOVERY_YAML.replace("github.event.schedule == '17 9 * * 1'", "github.event.schedule == '43 */6 * * *'"),
+      WK,
+      ["`weekly-recovered`: its `if:` must include github.event.schedule == '17 9 * * 1' — only that scheduled run reports through the alert this job recovers from"],
+    ],
+    [
+      RECOVERY_YAML.replace("    needs: [availability]", "    needs: [links]"),
+      AV,
+      ["`availability-recovered`: must declare needs: [availability] — exactly the jobs whose failure the matching alert reports"],
+    ],
+    [
+      RECOVERY_YAML.replace("    needs: [availability]\n", ""),
+      AV,
+      ["`availability-recovered`: must declare needs: [availability] — exactly the jobs whose failure the matching alert reports"],
+    ],
+    [
+      RECOVERY_YAML.replaceAll("      issues: write", "      issues: read"),
+      AV,
+      ["`availability-recovered`: must grant `permissions: issues: write` — closing the tracking issue is all it does"],
+    ],
+    [
+      RECOVERY_YAML.replace("    permissions:\n      issues: write\n    steps:\n      - name: Close the availability issue on recovery\n", "    steps:\n      - name: Close the availability issue on recovery\n"),
+      AV,
+      ["`availability-recovered`: must grant `permissions: issues: write` — closing the tracking issue is all it does"],
+    ],
+    [
+      RECOVERY_YAML.replaceAll("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.GH_PAT }}"),
+      AV,
+      ["`availability-recovered`: gh must authenticate with the job's own token (GH_TOKEN: ${{ github.token }})"],
+    ],
+    [
+      RECOVERY_YAML.replace('        run: |\n          title="availability: live-site probe failing"', "        run: echo hi"),
+      AV,
+      ["`availability-recovered`: must have exactly one `run: |` block (found 0)"],
+    ],
+    [
+      RECOVERY_YAML.replaceAll(LOOKUP, 'gh issue list --state open --search "$title in:title" --json number,title'),
+      AV,
+      ['`availability-recovered`: the tracking-issue lookup must be `gh issue list --state open --search "\\"$title\\" in:title" --json number,title` — a quoting slip in it finds no issue'],
+    ],
+    [
+      RECOVERY_YAML.replaceAll(JQ, '--jq "[.[] | select(.title | contains($title))][0].number"'),
+      AV,
+      ['`availability-recovered`: the lookup\'s --jq filter must be `"[.[] | select(.title == \\"$title\\")][0].number // empty"` — an exact-title match whose absence yields empty, or the wrong issue is picked'],
+    ],
+    [
+      RECOVERY_YAML.replaceAll('          if [ -n "$number" ]; then\n', ""),
+      AV,
+      ['`availability-recovered`: the close must be guarded by `if [ -n "$number" ]; then` — a green run with no open tracking issue must be a no-op'],
+    ],
+    [
+      RECOVERY_YAML.replace('gh issue close "$number" --comment "Recovered: the scheduled availability probe passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"', 'gh issue close "$number"'),
+      AV,
+      [
+        '`availability-recovered`: must close the tracking issue (gh issue close "$number" --comment) when one exists',
+        '`availability-recovered`: the closing comment must carry the recovering run URL ($RUN_URL) — it is the record of which run ended the outage',
+      ],
+    ],
+    [
+      RECOVERY_YAML.replaceAll(" — $RUN_URL", ""),
+      AV,
+      ['`availability-recovered`: the closing comment must carry the recovering run URL ($RUN_URL) — it is the record of which run ended the outage'],
+    ],
+  ];
+  for (const [yaml, spec, expected] of cases) {
+    assert.deepEqual(recoveryJobProblems(yaml, spec), expected);
+  }
+});
+
 test("fixture: the fossa fallback holding its contract passes", () => {
   assert.deepEqual(fossaFallbackProblems(FOSSA_YAML), []);
   assert.deepEqual(fossaFallbackProblems(ALERT_YAML), ["fossa.yml has no run block running `fossa test --diff` (the policy-test fallback lives there)"]);
@@ -519,6 +754,14 @@ test("links.yml availability-alert holds the outage-alert contract", () => {
 
 test("links.yml weekly-alert holds the outage-alert contract", () => {
   assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+});
+
+test("links.yml availability-recovered holds the alert-recovery contract", () => {
+  assert.deepEqual(recoveryJobProblems(linksYaml, { job: "availability-recovered", needs: ["availability"] }), []);
+});
+
+test("links.yml weekly-recovered holds the alert-recovery contract", () => {
+  assert.deepEqual(recoveryJobProblems(linksYaml, { job: "weekly-recovered", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
 test("fossa.yml policy-test fallback holds its contract", () => {
