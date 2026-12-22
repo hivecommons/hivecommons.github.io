@@ -17,7 +17,7 @@
 // pages' stylesheet and nav — an invariant viewport-layout.test.mjs enforces
 // against the tree (#459): every committed non-redirect page must be listed
 // here, so a new content page fails the fast suite until it joins this list.
-export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html", "404.html"];
+export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html", "404.html", "agenda/index.html", "agenda/2026-12-03/index.html", "agenda/2026-11-19/index.html", "agenda/2026-11-05/index.html", "agenda/2026-10-22/index.html", "agenda/2026-10-08/index.html", "agenda/2026-09-24/index.html", "agenda/2026-09-10/index.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px
 // the tablet width #408 was reported at, 1280px a common desktop width.
@@ -55,7 +55,7 @@ export const SCHEMES = ["dark", "light"];
 // `:root` block in style.css; `body` is the element the browser's computed
 // style is read from.
 export const SCHEME_MARKER = {
-  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html"],
+  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html", "agenda/index.html", "agenda/2026-12-03/index.html", "agenda/2026-11-19/index.html", "agenda/2026-11-05/index.html", "agenda/2026-10-22/index.html", "agenda/2026-10-08/index.html", "agenda/2026-09-24/index.html", "agenda/2026-09-10/index.html"],
   token: "--bg",
   body: "body",
 };

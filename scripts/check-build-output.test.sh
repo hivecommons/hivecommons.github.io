@@ -271,12 +271,13 @@ for d in "$REPO"/*/; do
 done
 map_count="$(grep -cE '^[[:space:]]*\[[^]]+\]="' "$REPO/make-redirects.sh")"
 asset_count="$(find "$REPO/assets" -type f | wc -l)"
+agenda_count="$(find "$REPO/agenda" -type f | wc -l)"
 root_artifacts=12
 listed="$(grep -c . <<<"$OUT")"
-if (( listed == root_artifacts + map_count + asset_count )); then
-  pass "list size $listed matches 12 root artifacts + $map_count MAP pages + $asset_count assets"
+if (( listed == root_artifacts + map_count + asset_count + agenda_count )); then
+  pass "list size $listed matches 12 root artifacts + $map_count MAP pages + $asset_count assets + $agenda_count agenda pages"
 else
-  fail "list size $listed does not match 12 root artifacts + $map_count MAP pages + $asset_count assets"
+  fail "list size $listed does not match 12 root artifacts + $map_count MAP pages + $asset_count assets + $agenda_count agenda pages"
   printf '%s\n' "$OUT" | sed 's/^/    | /'
 fi
 
