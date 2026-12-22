@@ -53,6 +53,27 @@ repository's own rules:
 
 Sign off every commit (`git commit -s`) for the Developer Certificate of Origin check.
 
+### Required status checks
+
+Opening the pull request is not the last gate: branch protection on `main`
+must require a green run of every CI job that runs on a pull request —
+exactly these:
+
+- `build`
+- `links`
+- `redirects`
+- `test`
+- `viewport`
+
+A change that errors the real Jekyll build (`build`) or breaks the rendered
+layout in any engine, width or color scheme (`viewport`) must not be able to
+merge green (#428, #431). When you add a job to `.github/workflows/links.yml`
+that runs on every pull request, add it to the `main` branch protection rule's
+required status checks as well (repository Settings → Branches → the rule for
+`main`): `scripts/ci-wiring.test.mjs` fails the build until the list above
+names every such job, so the workflow, this list and the rule cannot drift
+apart silently.
+
 ## Finding something to work on
 
 - [`good first issue`](https://github.com/hivecommons/hivecommons.github.io/labels/good%20first%20issue)
