@@ -29,8 +29,9 @@ jobs:
       deployments: read
     steps:
       # The probe's body checks read the committed tree: the soft-404 pattern
-      # from scripts/check-links.sh and the homepage's expected <title> from
-      # index.html. Without a checkout those markers cannot be derived.
+      # from scripts/check-links.sh, the homepage's expected <title> from
+      # index.html and the rendering assets to probe (below). Without a
+      # checkout those markers and that asset list cannot be derived.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,6 +53,26 @@ jobs:
             echo "::error::Could not derive the soft-404 pattern from scripts/check-links.sh or the homepage <title> from index.html"
             exit 1
           fi
+          # Rendering assets (#484): every probed page can return 200 HTML
+          # with the right <title> while the assets the site needs to render
+          # are 404'd or wrong on the deployed origin — the viewport job
+          # renders the committed tree from a local server, pre-deploy, so
+          # nothing else fetches these against the live site. Derive them
+          # from the checkout the way the markers above are derived, so the
+          # list cannot rot: the homepage's same-origin <link rel="stylesheet">
+          # targets from index.html, plus every same-origin url() those
+          # stylesheets reference (the self-hosted fonts). Data: URIs and
+          # foreign-origin refs are not live-site paths and are dropped.
+          stylesheets="$(sed -n 's/^.*<link rel="stylesheet"[^>]*href="\([^"]*\)".*$/\1/p' index.html | tr -d "\"'" | grep -E '^/[^/]' | sort -u || true)"
+          if [[ -z "$stylesheets" ]]; then
+            echo "::error::Could not derive a same-origin stylesheet href from index.html (the probe must fetch the homepage's rendering assets)"
+            exit 1
+          fi
+          asset_paths="$stylesheets"
+          while read -r css; do
+            refs="$(sed -n 's/.*url(\([^)]*\)).*$/\1/p' "${css#/}" | tr -d "\"'" | grep -E '^/[^/]' || true)"
+            asset_paths="$asset_paths $refs"
+          done <<< "$stylesheets"
           body="$(mktemp)"
           trap 'rm -f "$body"' EXIT
           probed=0
@@ -88,8 +109,37 @@ jobs:
             fi
             echo "$url returned HTTP $status"
           done
+          # Probe the rendering assets the same way: every one before failing
+          # so the log shows how far the break reaches, HTTP 200 plus a
+          # non-empty body, and no soft-404 body on a stylesheet (an error
+          # page served where CSS belongs is the wrong-content asset shape).
+          # Fonts are binary, so only the status and non-emptiness apply.
+          asset_probed=0
+          for path in $asset_paths; do
+            url="https://hivecommons.dev$path"
+            status=$(curl --silent --show-error --output "$body" \
+              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" || true)
+            asset_probed=$((asset_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Live asset $url returned HTTP $status (expected 200)"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ ! -s "$body" ]]; then
+              echo "::error::Live asset $url returned HTTP 200 with an empty body"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ "$path" == *.css ]] && grep -Eq "$SOFT_404_RE" "$body"; then
+              echo "::error::Live asset $url returned HTTP 200 with an error-page body (soft 404)"
+              failed=$((failed + 1))
+              continue
+            fi
+            echo "$url returned HTTP $status"
+          done
           if (( failed > 0 )); then
-            echo "::error::$failed of $probed probed pages did not return HTTP 200 or returned the wrong content"
+            echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
             exit 1
           fi
       - name: Check the Pages deployment is current

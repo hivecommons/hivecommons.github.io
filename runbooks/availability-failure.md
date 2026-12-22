@@ -9,7 +9,12 @@ the software-factory project site (/software-factory/) and the benchmarks projec
 parked domain or a placeholder page also answers 200, unless the served bytes are the
 site's: the homepage must carry the `<title>` of the committed `index.html`, and every
 probed page but the 404 page must not match the soft-404 pattern `scripts/check-links.sh`
-applies to external links. The job also checks the deployment itself is current
+applies to external links. The job also fetches the homepage's rendering assets — the
+stylesheet the committed `index.html` links and the self-hosted fonts that stylesheet
+references, both derived from the checkout — and fails unless each returns HTTP 200 with
+a non-empty body that is not an error page, so a 404'd or replaced asset on the deployed
+origin cannot pass every scheduled check while the site renders unstyled (#484). The job
+also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
 last successful build with every content marker intact. Use this runbook when that
@@ -32,7 +37,8 @@ Manual re-runs do not add to it.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages` line tells one path from every path directly.
+   `N of M probed pages and rendering assets` line tells one path (or asset) from
+   every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
@@ -56,6 +62,7 @@ Manual re-runs do not add to it.
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
 | 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
+| A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red
