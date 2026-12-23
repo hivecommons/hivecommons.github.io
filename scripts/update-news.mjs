@@ -102,8 +102,10 @@ export async function collectReleases({ fetchJson, org = ORG, limit = ENTRY_LIMI
     const entry = releaseEntry(releases[0], org);
     if (entry) entries.push(entry);
   }
-  // ISO-8601 UTC timestamps sort chronologically as strings.
-  entries.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  // ISO-8601 UTC timestamps sort chronologically as strings; the repo-name
+  // tiebreak keeps the output deterministic when two repositories publish
+  // in the same second (the gate allows equal adjacent timestamps).
+  entries.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.repo.localeCompare(b.repo));
   return entries.slice(0, limit);
 }
 

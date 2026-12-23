@@ -50,10 +50,11 @@ jobs:
         run: |
           set -euo pipefail
           branch="news/refresh"
-          if git diff --quiet -- news/index.html; then
-            echo "No new releases since the last refresh; nothing to propose."
-            exit 0
-          fi
+          # No "nothing changed" early exit: scripts/update-news.mjs re-stamps
+          # the generated region on every execution, so the diff is never
+          # quiet, and the weekly refresh pull request is what keeps the
+          # stamp fresh in quiet weeks — a skipped push is exactly what ages
+          # the list past the 14-day staleness bound.
           # Reset the refresh branch to the current main first, so the pull
           # request always shows this week's regeneration against today's
           # tree instead of accumulating weeks of drift.

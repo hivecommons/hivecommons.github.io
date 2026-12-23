@@ -96,6 +96,15 @@ test("collectReleases takes each repository's newest release, sorts newest first
   assert.equal(calls.some((p) => p.includes("homebrew-hive")), false);
 });
 
+test("collectReleases orders equal timestamps by repository name", async () => {
+  const fetchJson = async (path) => {
+    if (path.startsWith("/orgs/")) return [{ name: "zeta", fork: false }, { name: "alpha", fork: false }];
+    if (path.includes("/zeta/releases")) return [{ ...RELEASE, tag_name: "v1.0.0", html_url: `https://github.com/${ORG}/zeta/releases/tag/v1.0.0` }];
+    return [{ ...RELEASE, tag_name: "v1.0.0", html_url: `https://github.com/${ORG}/alpha/releases/tag/v1.0.0` }];
+  };
+  assert.deepEqual((await collectReleases({ fetchJson })).map((e) => e.repo), ["alpha", "zeta"]);
+});
+
 test("collectReleases fails loudly when the repository listing is not a list", async () => {
   await assert.rejects(collectReleases({ fetchJson: async () => ({ message: "Not Found" }) }), /returned no repository list/);
 });

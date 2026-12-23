@@ -136,12 +136,16 @@ incident, not two.
 A red probe needs a probe that ran. When the schedule itself has stopped, nothing
 above fires: no red run, no issue. The Link check workflow's `schedule-freshness` job
 covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
-which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`)
-is not `active`, when its latest scheduled run is older than twice its shortest cron
-cadence, or when that run concluded in failure — a workflow that fires on cadence but
-fails every week stays active and fresh, so the red run itself is a freshness problem
-too. Each `::error::` line names the workflow and either its state or the time, URL
-and conclusion of its last scheduled run.
+which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`,
+`news.yml`) is not `active`, when its latest scheduled run is older than twice its
+shortest cron cadence, or when that run concluded in failure — a workflow that fires
+on cadence but fails every week stays active and fresh, so the red run itself is a
+freshness problem too. Each `::error::` line names the workflow and either its state
+or the time, URL and conclusion of its last scheduled run. A workflow younger than
+twice its shortest cron cadence whose cron has not fired yet is tolerated (the
+cold-start allowance), so a newly landed schedule — the weekly `news.yml` is the
+current one — is not reported before its first cron run; the recovery steps
+below will find no scheduled run for it until then.
 
 1. `disabled_inactivity`: GitHub disables a public repository's scheduled workflows after
    60 days without repository activity. `disabled_manually`: someone disabled it in the

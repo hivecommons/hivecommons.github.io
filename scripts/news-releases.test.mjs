@@ -79,7 +79,7 @@ export function newsProblems(html, now = new Date()) {
       problems.push(`${where}: datetime ${JSON.stringify(entry.datetime)} is not an ISO-8601 UTC timestamp`);
     } else if (entry.dateText !== formatDate(entry.datetime)) {
       problems.push(`${where}: date text ${JSON.stringify(entry.dateText)} is not the site's rendering of ${entry.datetime}`);
-    } else if (previous && Date.parse(entry.datetime) >= Date.parse(previous)) {
+    } else if (previous && Date.parse(entry.datetime) > Date.parse(previous)) {
       problems.push(`${where}: published ${entry.datetime}, not newer than the previous entry's ${previous} — the list must be newest first`);
     }
     if (previous === null && !Number.isNaN(Date.parse(generatedAt)) && !Number.isNaN(Date.parse(entry.datetime)) && Date.parse(generatedAt) < Date.parse(entry.datetime)) {
@@ -142,6 +142,11 @@ test("fixture: a wrong date rendering and a non-descending list are reported", (
   const older = { ...ENTRY, tag_name: "v0.4.0", html_url: `https://github.com/${ORG}/crux/releases/tag/v0.4.0`, published_at: "2026-12-10T00:00:00Z" };
   const newer = { ...ENTRY, tag_name: "v0.6.0", html_url: `https://github.com/${ORG}/crux/releases/tag/v0.6.0`, published_at: "2026-12-20T00:00:00Z" };
   assert.ok(newsProblems(page(render([older, newer], FRESH)), FIXTURE_NOW).some((p) => p.includes("not newer than the previous entry's")));
+});
+
+test("fixture: equal adjacent timestamps are allowed (two repositories can publish in the same second)", () => {
+  const twin = { html_url: `https://github.com/${ORG}/pluk/releases/tag/v0.2.0`, tag_name: "v0.2.0", published_at: "2026-12-15T01:31:36Z" };
+  assert.deepEqual(newsProblems(page(render([ENTRY, twin], FRESH)), FIXTURE_NOW), []);
 });
 
 test("fixture: an empty list and a stamp older than the newest entry are reported", () => {
