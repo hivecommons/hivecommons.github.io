@@ -69,7 +69,7 @@ Video overview, How Hive works: https://www.youtube.com/watch?v=uo1KGTyJJyU
 
 ## Accessibility
 
-hivecommons.dev targets WCAG 2.1 AA. Color contrast and visible keyboard focus are enforced by the site's own checks on every change. Known limitations (third-party embeds, open gaps) and the reporting channel: https://hivecommons.dev/accessibility/
+hivecommons.dev targets WCAG 2.1 AA. Color contrast and visible keyboard focus are enforced by the site's own checks on every change. Known limitations (third-party embeds, carousel controls not yet keyboard-driven in CI) and the reporting channel: https://hivecommons.dev/accessibility/
 
 ## Infrastructure thanks
 

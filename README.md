@@ -56,7 +56,11 @@ A new top-level page is not free, but its whole cost is enumerated: add it to
 `scripts/viewport-layout.mjs`, `llms.txt`, the availability probe's URL list in
 `.github/workflows/links.yml`, the probed-paths sentence in
 `runbooks/availability-failure.md`, and `ROOT_ARTIFACTS` in
-`scripts/check-build-output.sh` — the gates fail until each is done.
+`scripts/check-build-output.sh`, `NO_JS.classPages` in `scripts/viewport-layout.mjs`
+(exactly the pages that ship the `no-js` class), the artifact-count fixtures in
+`scripts/check-build-output.test.sh`, and the footer nav link copied into every
+existing page (`scripts/site-nav.test.mjs` requires identical menus) — the gates
+fail until each is done.
 
 ## Checks
 
