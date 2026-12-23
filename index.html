@@ -286,9 +286,10 @@
 
     <div class="proof" role="group" aria-label="Figures from Hive's own project">
       <dl class="stats">
-        <!-- As of 2026-10-31. Merged PRs: gh api 'search/issues?q=repo:hivecommons/hive+is:pr+is:merged' -> 9,817.
-             Median close time: median of closedAt - createdAt over every closed issue in hivecommons/hive (GraphQL repository.issues(states: CLOSED), 5,512 issues) -> 2.07 hours. -->
-        <div><dt>merged pull requests</dt><dd>9,800+</dd></div>
+        <!-- As of 2026-12-22. Merged PRs: gh api 'search/issues?q=repo:hivecommons/hive+is:pr+is:merged' -> 15,596.
+             Median close time: median of closedAt - createdAt over every closed issue in hivecommons/hive (GraphQL repository.issues(states: CLOSED), 9,107 issues) -> 2.00 hours.
+             Refresh procedure and owner: runbooks/homepage-figures-refresh.md; scripts/homepage-figures.test.mjs fails once this date passes a 42-day window. -->
+        <div><dt>merged pull requests</dt><dd>15,500+</dd></div>
         <div><dt>median issue close time</dt><dd>2 hours</dd></div>
         <div><dt>counting since</dt><dd>April 2026</dd></div>
       </dl>
@@ -481,14 +482,15 @@
         <a class="btn btn-quiet" href="https://github.com/hivecommons/benchmarks">Data, schema and methodology</a>
       </div>
     </div>
-    <!-- As of 2026-11-11, from /benchmarks/data/index.json (author-role cells,
-         synthetic excluded): 9,557 agent PRs opened, 8,339 merged, 14 hives.
+    <!-- As of 2026-12-22, from /benchmarks/data/index.json (author-role cells,
+         synthetic excluded): 15,151 agent PRs opened, 13,055 merged, 25 hives.
          Static on purpose: the data lives in the sibling hivecommons/benchmarks
-         Pages repo, so refresh these by hand when you touch this file. -->
+         Pages repo, so refresh these by hand when you touch this file.
+         Refresh procedure and owner: runbooks/homepage-figures-refresh.md; scripts/homepage-figures.test.mjs fails once this date passes a 42-day window. -->
     <dl class="stats benchmarks-stats" aria-label="Fleet-wide figures from the benchmarks page">
-      <div><dt>agent pull requests measured</dt><dd>9,500+</dd></div>
-      <div><dt>merged</dt><dd>87%</dd></div>
-      <div><dt>hives reporting</dt><dd>14</dd></div>
+      <div><dt>agent pull requests measured</dt><dd>15,000+</dd></div>
+      <div><dt>merged</dt><dd>86%</dd></div>
+      <div><dt>hives reporting</dt><dd>25</dd></div>
     </dl>
   </div>
 </section>
