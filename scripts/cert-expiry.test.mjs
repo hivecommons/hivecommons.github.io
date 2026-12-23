@@ -159,6 +159,10 @@ test("fixture: hostCertificateProblems applies the www attribution rule and the 
   // being read as the hostname's remaining lifetime.
   assert.deepEqual(hostCertificateProblems({ cert: githubio, host: WWW_HOST, requireCovered: true, now: NOW }),
     ["www.hivecommons.dev is served a certificate that does not cover it (subject CN=*.github.io): the hostname's Pages certificate is not provisioned or has lapsed — re-save the custom domain (Settings → Pages) to re-trigger certificate provisioning, per runbooks/availability-failure.md"]);
+  // A certificate with no subject at all is still reported, naming the
+  // missing CN as "none" rather than throwing.
+  assert.deepEqual(hostCertificateProblems({ cert: { valid_to: githubio.valid_to }, host: WWW_HOST, requireCovered: true, now: NOW }),
+    ["www.hivecommons.dev is served a certificate that does not cover it (subject CN=none): the hostname's Pages certificate is not provisioned or has lapsed — re-save the custom domain (Settings → Pages) to re-trigger certificate provisioning, per runbooks/availability-failure.md"]);
   // A covering certificate gets the same verdicts as the apex's (#497).
   assert.deepEqual(hostCertificateProblems({ cert: wwwCert(at(30)), host: WWW_HOST, requireCovered: true, now: NOW }), []);
   assert.deepEqual(hostCertificateProblems({ cert: wwwCert(at(9)), host: WWW_HOST, requireCovered: true, now: NOW }),
