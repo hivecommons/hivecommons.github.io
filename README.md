@@ -565,7 +565,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   describe the same set of projects — every card (its `<h3>` minus the `tag` badge) has a
   node of that name whose `codeRepository` is the card's GitHub link, and every node has a
   card. Each rule has a fixture self-test. Zero dependencies.
-- `node --test scripts/availability-probes.test.mjs` — static gate over the URL list the
+- `node --test scripts/availability-probes*.test.mjs` — static gate over the URL list the
   scheduled `availability` job in `links.yml` probes: every probed URL is `https`, under
   `hivecommons.dev`, carries its trailing slash when it is a directory page (GitHub Pages
   answers `301` for `/docs`, which `curl` without `-L` reports as a failure) and resolves
@@ -613,7 +613,13 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and www-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
-  Each rule has a fixture self-test. Zero dependencies.
+  Each rule has a fixture self-test. Zero dependencies. One gate in four files, split so
+  concurrent PRs stop colliding on a single file (#561): the probe-list and runbook-naming
+  rules in `scripts/availability-probes.test.mjs`, the response-body checks in
+  `scripts/availability-probes-content.test.mjs`, the rendering-asset and featured-talk
+  probes in `scripts/availability-probes-assets.test.mjs`, and the origin-level checks
+  (insecure origin, www origin, slow origins, shortcut destinations) in
+  `scripts/availability-probes-origins.test.mjs`.
 - `node --test scripts/deploy-freshness.test.mjs` — self-test of
   `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
   `availability` job runs after the live probe (see
@@ -969,7 +975,7 @@ bytes: the homepage must carry the `<title>` of the committed `index.html`, and 
 probed page but `/404.html` must stay clear of the soft-404 pattern
 `scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
 page served with 200 fails the probe (the list and the body checks are
-kept in step with the committed pages by `scripts/availability-probes.test.mjs`).
+kept in step with the committed pages by `scripts/availability-probes*.test.mjs`).
 The same job also fetches the homepage's rendering assets — the stylesheet `index.html`
 links and the self-hosted fonts that stylesheet references, both derived from the
 committed tree — and fails unless each returns HTTP 200 with a non-empty, non-error-page
