@@ -75,6 +75,11 @@ test("fixture: splitProseList splits every prose-list shape and drops empties", 
   // A period inside a name survives; only the trailing sentence period goes.
   assert.deepEqual(splitProseList("A, B and tunaos.org."), ["A", "B", "tunaos.org"]);
   assert.deepEqual(splitProseList(""), []);
+  // Nullish input takes the `?? ""` default rather than crashing: the note and
+  // llms.txt readers guard the sentence themselves, so this is the floor the
+  // helper promises its callers.
+  assert.deepEqual(splitProseList(undefined), []);
+  assert.deepEqual(splitProseList(null), []);
 });
 
 test("fixture: markdownCellName reads a linked cell's text and passes plain text through", () => {
