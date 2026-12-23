@@ -855,10 +855,88 @@ test("fixture: each broken piece of the fossa fallback is reported", () => {
   }
 });
 
+// The refresh pull request contract (#504). The News refresh job proposes its
+// regenerated page through one pull request from a fixed branch. It must look
+// for that pull request among OPEN ones only: `gh pr view <branch>` also
+// resolves a merged or closed pull request, so after the first refresh merges
+// the job would comment on that old pull request and never open a new one,
+// and the list would age past its staleness bound. Both pull request texts
+// must also tell the merger to close and reopen the pull request: GitHub
+// starts no checks for a pull request opened or updated with the workflow's
+// own token, and `main` requires them.
+export const REFRESH_PR_LOOKUP = "gh pr list --head \"$branch\" --base main --state open --json number --jq '.[0].number // empty'";
+export const REFRESH_PR_REMINDER = "close and reopen this pull request";
+export function refreshPrProblems(yaml, { job }) {
+  const problems = [];
+  const scripts = runBlockEntries(yaml).filter((e) => e.job === job);
+  if (scripts.length !== 1) {
+    return [`\`${job}\`: must have exactly one \`run: |\` block (found ${scripts.length})`];
+  }
+  const script = scripts[0].script;
+  if (script.includes("gh pr view")) {
+    problems.push(`\`${job}\`: must not use gh pr view to find the refresh pull request: it also resolves a merged or closed one, so no new pull request is ever opened after the first merge`);
+  }
+  if (!script.includes(REFRESH_PR_LOOKUP)) {
+    problems.push(`\`${job}\`: the refresh pull request lookup must be \`${REFRESH_PR_LOOKUP}\`: only an open pull request may be updated`);
+  }
+  if (!script.includes("gh pr comment \"$number\"")) {
+    problems.push(`\`${job}\`: must comment on the open refresh pull request by number (gh pr comment "$number")`);
+  }
+  if (!script.includes("gh pr create --head \"$branch\" --base main")) {
+    problems.push(`\`${job}\`: must open the refresh pull request (gh pr create --head "$branch" --base main) when none is open`);
+  }
+  const reminders = script.split(REFRESH_PR_REMINDER).length - 1;
+  if (reminders !== 2) {
+    problems.push(`\`${job}\`: the comment and the new pull request body must each say "${REFRESH_PR_REMINDER}" (found ${reminders} of 2): GitHub starts no checks for a pull request opened or updated with the workflow's own token`);
+  }
+  return problems;
+}
+
+const NEWS_YAML = `name: News refresh
+
+on:
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update the refresh pull request
+        run: |
+          branch="news/refresh"
+          number="$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh pr comment "$number" --body "Refreshed. To run the checks, close and reopen this pull request."
+          else
+            gh pr create --head "$branch" --base main --title "t" --body "New. To run the checks, close and reopen this pull request."
+          fi
+`;
+
+test("fixture: the refresh job holding the refresh pull request contract passes", () => {
+  assert.deepEqual(refreshPrProblems(NEWS_YAML, { job: "refresh" }), []);
+});
+
+test("fixture: each broken piece of the refresh pull request contract is reported", () => {
+  const REFRESH = { job: "refresh" };
+  assert.deepEqual(refreshPrProblems(NEWS_YAML, { job: "missing" }), ["`missing`: must have exactly one `run: |` block (found 0)"]);
+  const viewed = NEWS_YAML.replace(REFRESH_PR_LOOKUP, "gh pr view \"$branch\" --json number --jq .number");
+  assert.deepEqual(refreshPrProblems(viewed, REFRESH), [
+    "`refresh`: must not use gh pr view to find the refresh pull request: it also resolves a merged or closed one, so no new pull request is ever opened after the first merge",
+    "`refresh`: the refresh pull request lookup must be `gh pr list --head \"$branch\" --base main --state open --json number --jq '.[0].number // empty'`: only an open pull request may be updated",
+  ]);
+  const byBranch = NEWS_YAML.replace("gh pr comment \"$number\"", "gh pr comment \"$branch\"");
+  assert.deepEqual(refreshPrProblems(byBranch, REFRESH), ["`refresh`: must comment on the open refresh pull request by number (gh pr comment \"$number\")"]);
+  const noCreate = NEWS_YAML.replace("gh pr create --head \"$branch\" --base main", "gh pr create --base main");
+  assert.deepEqual(refreshPrProblems(noCreate, REFRESH), ["`refresh`: must open the refresh pull request (gh pr create --head \"$branch\" --base main) when none is open"]);
+  const oneReminder = NEWS_YAML.replace("New. To run the checks, close and reopen this pull request.", "New.");
+  assert.deepEqual(refreshPrProblems(oneReminder, REFRESH), ["`refresh`: the comment and the new pull request body must each say \"close and reopen this pull request\" (found 1 of 2): GitHub starts no checks for a pull request opened or updated with the workflow's own token"]);
+});
+
 // --- the real workflows ------------------------------------------------------
 
 const workflows = readdirSync(WORKFLOWS_DIR).filter((n) => /\.ya?ml$/.test(n)).sort()
   .map((n) => ({ file: `.github/workflows/${n}`, yaml: readFileSync(join(WORKFLOWS_DIR, n), "utf8") }));
+const newsYaml = readFileSync(join(WORKFLOWS_DIR, "news.yml"), "utf8");
 const linksYaml = readFileSync(join(WORKFLOWS_DIR, "links.yml"), "utf8");
 const scorecardYaml = readFileSync(join(WORKFLOWS_DIR, "scorecard.yml"), "utf8");
 const fossaYaml = readFileSync(join(WORKFLOWS_DIR, "fossa.yml"), "utf8");
@@ -872,6 +950,10 @@ test("every run: | block in every workflow parses as bash", () => {
 const skipLint = !process.env.CI && spawnSync("shellcheck", ["--version"]).status !== 0 ? "shellcheck is not installed" : false;
 test("every run: | block in every workflow passes shellcheck", { skip: skipLint }, () => {
   assert.deepEqual(bashSyntaxProblems(workflows, shellcheckFindings, "shellcheck"), [], "fix the block, or add an inline `# shellcheck disable=SCnnnn` with its reason (#468)");
+});
+
+test("news.yml refresh job holds the refresh pull request contract", () => {
+  assert.deepEqual(refreshPrProblems(newsYaml, { job: "refresh" }), []);
 });
 
 test("links.yml availability-alert holds the outage-alert contract", () => {

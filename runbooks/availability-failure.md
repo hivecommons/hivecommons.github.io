@@ -2,7 +2,7 @@
 
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `availability`
 job on a 6-hour schedule and on manual dispatch. It requests the live homepage,
-`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/accessibility/`, `/docs/`,
+`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/accessibility/`, `/news/`, `/docs/`,
 the `/code/`, `/discord/` and `/join/` shortcut redirects,
 `/llms.txt`, `/sitemap.xml`, `/robots.txt`, `/.well-known/security.txt`, `/404.html`,
 the software-factory project site (/software-factory/) and the benchmarks project site
@@ -36,12 +36,8 @@ also fetches the insecure origin `http://hivecommons.dev/` and fails unless it a
 with a 301/308 redirect to the https site — the answer Pages gives while the repository's
 "Enforce HTTPS" setting is on; with it off, the insecure origin serves the site over
 plain HTTP to any visitor arriving on the insecure scheme and nothing else would notice
-(#502). The job also probes the non-apex `www` origin `https://www.hivecommons.dev/`,
-which resolves to the Pages servers and must answer over valid TLS with the same
-redirect to the apex: while the certificate for that hostname is not provisioned the
-handshake presents the `*.github.io` certificate, so every `www` visitor gets a browser
-security error before any HTTP response — a shape no apex-origin probe and no link
-check (they normalize `www` URLs to the apex) can see (#496). The job
+(#502). The apex `https://hivecommons.dev/` is the site's only supported address: the
+`www` hostname is retired (#566), so the job does not probe it. The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
@@ -50,13 +46,10 @@ custom domain's TLS certificate (issue #497): GitHub renews the Pages certificat
 for `hivecommons.dev` roughly monthly, and a renewal that stalls would pass every
 check above until the certificate is invalid and visitors get browser errors — so
 the job reads the served certificate's expiry and fails when fewer than 14 days of
-validity remain, while the site is still up. That read covers the `www` origin too
-(issue #566): GitHub provisions that hostname's certificate separately from the
-apex's, and its renewal once stalled past expiry unwatched — the Pages edge then
-served the `*.github.io` certificate there — so the `www` certificate is held to
-the same 14-day threshold, and a certificate that does not cover the hostname is
-reported as the unprovisioned shape rather than read as that hostname's remaining
-lifetime. The same deploy check
+validity remain, while the site is still up. The read also requires the served
+certificate to cover `hivecommons.dev` (issue #566): when a hostname's certificate
+lapses the Pages edge serves the `*.github.io` certificate instead, which is reported
+as the unprovisioned shape rather than read as the apex's remaining lifetime. The same deploy check
 covers the sibling Pages project repos that serve the two project sites (issue
 #511): each sibling's newest `github-pages` deployment must have succeeded and be
 current against that sibling's own `main`, so a stalled sibling build serving the
@@ -76,9 +69,7 @@ deploy explains it; for a bad commit, use the [rollback runbook](release-rollbac
 ## Who is affected
 
 Every visitor to `https://hivecommons.dev/`, plus anyone following a shortcut redirect
-or an LLM crawler reading `llms.txt`. A failure of the `www` origin probe alone affects
-visitors arriving on `https://www.hivecommons.dev/` — they get a browser security error
-before any page loads. A failure that persists across two consecutive
+or an LLM crawler reading `llms.txt`. A failure that persists across two consecutive
 probe runs (about 12 hours) should be treated as an outage, not a blip.
 
 ## Triage
@@ -99,7 +90,7 @@ incident, not two.
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
    `N of M probed pages, rendering assets, featured talks, shortcut destinations and the
-   origin redirects (insecure and www)` line tells one path (or asset, or talk, or destination)
+   insecure-origin redirect` line tells one path (or asset, or talk, or destination)
    from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
@@ -122,8 +113,7 @@ incident, not two.
 |---------|-------|--------|
 | All paths fail, default `*.github.io` host also fails | GitHub Pages incident or failed Pages build | Check `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest`; wait for GitHub, or push a forward fix if the build error is ours |
 | Custom domain fails, default host works | `CNAME` missing or altered, DNS change, or expired/unprovisioned certificate | Confirm `CNAME` reads `hivecommons.dev`; review Settings → Pages for DNS or HTTPS warnings; re-save the custom domain to re-trigger certificate provisioning |
-| Certificate check fails: the apex certificate has fewer than 14 days of validity left (or is already expired) | GitHub's automatic renewal of the Pages certificate for the custom domain has stalled or failed (#497) | Review Settings → Pages for DNS or HTTPS warnings; confirm the custom domain's DNS records still point at Pages; re-save the custom domain to re-trigger certificate provisioning — the site stays up until the certificate actually expires, so act before it does |
-| Certificate check fails: the www origin's certificate is below the 14-day threshold, expired, or the check reports the `www` hostname is served a certificate that does not cover it | GitHub's renewal of the separately provisioned `www` certificate has stalled (#566), or that certificate was never (re-)provisioned (#496) — the apex's certificate renews independently and can stay healthy while the `www` one lapses, and once it lapses the edge serves `*.github.io` there | Re-save the custom domain in Settings → Pages to re-trigger certificate provisioning (see the custom-domain row above); the www probe fails the same run while the certificate is missing, and both go green together once it is provisioned |
+| Certificate check fails: the apex certificate has fewer than 14 days of validity left (or is already expired), or the check reports `hivecommons.dev` is served a certificate that does not cover it (the `*.github.io` fallback, #566) | GitHub's automatic renewal of the Pages certificate for the custom domain has stalled or failed (#497) | Review Settings → Pages for DNS or HTTPS warnings; confirm the custom domain's DNS records still point at Pages; re-save the custom domain to re-trigger certificate provisioning — the site stays up until the certificate actually expires, so act before it does |
 | One or two paths return 404 | Redirect page or top-level page removed or renamed | Fix the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; do not hand-edit generated redirect pages |
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
@@ -135,8 +125,7 @@ incident, not two.
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
 | A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
 | A shortcut destination fails: the probe names an external URL (a shortcut redirect's meta-refresh target) that answered a status its `DEST_STATUS_ALLOW` entry does not declare — an expired Discord invite answering 404, a moved Google document, a renamed YouTube or Twitch channel — while every probed page on this site stays 200 | The external service the shortcut points at is gone, moved or answering differently — not this repo's Pages deploy (#487) | Not a Pages problem: the redirect page itself serves fine. curl the named URL: if the service moved or the invite expired, update the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; if the service legitimately answers a new status to a plain curl, widen its `DEST_STATUS_ALLOW` entry in the availability job with the reason |
-| The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (the `www` origin has already shown that shape, #496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
-| Only the www origin fails: `https://www.hivecommons.dev/` returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex, while every apex path stays 200 | The `www` record resolves to the Pages servers but the certificate for that hostname is not provisioned — the handshake presents the `*.github.io` certificate, a browser security error before any HTTP response — or the custom-domain redirect is gone (#496) | Confirm the `www` record still CNAMEs to `hivecommons.github.io` and `CNAME` still pins the apex; review Settings → Pages for the custom domain and its HTTPS state, and re-save the custom domain to re-trigger certificate provisioning (see the custom-domain row above); if the `www` record is instead meant to be removed, remove it at the DNS provider and drop the www probe from the `availability` job and the `www` origin from `scripts/cert-expiry.mjs`'s default read in the same change |
+| The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (#496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
 | A front-door origin fails: `scripts/web-origins.mjs` reports a probe URL on an origin outside the apex (the hosted-Hive app, the docs site, spektacular.dev, dibs) answering non-200, slower than 10 seconds, or with a certificate expiring in under 14 days, while every apex probe stays green | That origin is served by another repository or service, not this one (#508) | Look up the origin's row in [the web-origin map](web-origins.md) for the repository or service that serves it and triage there (its hosting, DNS and certificate); nothing in this repository can fix it. If the origin was moved or retired, update its row, the homepage JSON-LD and `llms.txt` in the same change |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
@@ -145,12 +134,16 @@ incident, not two.
 A red probe needs a probe that ran. When the schedule itself has stopped, nothing
 above fires: no red run, no issue. The Link check workflow's `schedule-freshness` job
 covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
-which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`)
-is not `active`, when its latest scheduled run is older than twice its shortest cron
-cadence, or when that run concluded in failure — a workflow that fires on cadence but
-fails every week stays active and fresh, so the red run itself is a freshness problem
-too. Each `::error::` line names the workflow and either its state or the time, URL
-and conclusion of its last scheduled run.
+which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`,
+`news.yml`) is not `active`, when its latest scheduled run is older than twice its
+shortest cron cadence, or when that run concluded in failure — a workflow that fires
+on cadence but fails every week stays active and fresh, so the red run itself is a
+freshness problem too. Each `::error::` line names the workflow and either its state
+or the time, URL and conclusion of its last scheduled run. A workflow younger than
+twice its shortest cron cadence whose cron has not fired yet is tolerated (the
+cold-start allowance), so a newly landed schedule — the weekly `news.yml` is the
+current one — is not reported before its first cron run; the recovery steps
+below will find no scheduled run for it until then.
 
 1. `disabled_inactivity`: GitHub disables a public repository's scheduled workflows after
    60 days without repository activity. `disabled_manually`: someone disabled it in the

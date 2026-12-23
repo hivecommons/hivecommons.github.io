@@ -34,14 +34,6 @@
 // from the response headers — counting the failure into the same summary,
 // and the runbook must say the job probes the insecure origin and cover the
 // enforcement symptom.
-// Every URL the loop probes is on the apex origin, and check-links.sh
-// normalizes www URLs to the apex, so nothing watched the non-apex origin
-// visitors actually type (#496): www.hivecommons.dev resolved to the Pages
-// servers while the edge presented the *.github.io certificate — a browser
-// security error for every www visitor before any HTTP response, with every
-// scheduled check green. The job must also probe the www origin and fail
-// unless it answers over valid TLS with Pages' redirect to the apex, and
-// the runbook must name that probe and cover the symptom.
 // Those checks still cannot see a removed featured talk (#510): the talks
 // are youtube-nocookie.com embeds, and that embed endpoint answers HTTP 200
 // with an error player for a video that was deleted or made private, so a
@@ -76,7 +68,7 @@
 // rules with their fixtures; the response-body checks live in
 // availability-probes-content.test.mjs, the rendering-asset and featured-talk
 // probes in availability-probes-assets.test.mjs, and the origin-level checks
-// (insecure origin, www origin, slow origins, shortcut destinations) in
+// (insecure origin, slow origins, shortcut destinations) in
 // availability-probes-origins.test.mjs. The sibling files import the helpers
 // and constants from here; every function keeps its export and every test
 // moved with the code it covers, so the split changes no behaviour.

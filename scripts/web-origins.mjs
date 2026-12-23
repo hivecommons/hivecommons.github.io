@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Front-door origin probe (#508). The scheduled `availability` job in
 // links.yml watches the apex origin closely: pages, bodies, assets, the
-// insecure and www redirects, certificate expiry and deploy freshness. The
+// insecure-origin redirect, certificate expiry and deploy freshness. The
 // other origins the front door sends visitors to were watched only as
 // external URLs in the weekly link check (the docs site's shortcut
 // destination excepted, #487). That includes the hosted-Hive app

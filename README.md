@@ -191,7 +191,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `news/index.html` and the self-styled `404.html` in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -485,6 +485,23 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   body (candidates, an empty month, the llms.txt adopter parse and its
   fallback, the truncation note), the wiring of the step into `links.yml`, and
   the CLI end to end against a fake `gh`. Zero dependencies.
+- `node --test scripts/news-releases.test.mjs` — static gate over the `/news/`
+  releases list, the region between the `news-releases` markers in `news/index.html`
+  that `scripts/update-news.mjs` generates from the org's public GitHub releases
+  (#504): the markers appear exactly once; every entry is a repository/tag pair under
+  the org whose links, ISO-8601 UTC `datetime` and `Month D, YYYY` rendering agree;
+  the entries are newest-first and never newer than the list's `data-generated-at`
+  stamp; the "generated on" note carries the same stamp; and the stamp is within its
+  14-day staleness bound — the surface exists because hand-copied dated content rots
+  (#492, #493, #495), so a stalled refresh fails CI here instead of quietly serving a
+  stale front door. Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/update-news.test.mjs` — self-test of the generator behind that
+  list: every network shape is injected (a fake `fetchJson`, in-memory files, a fixed
+  clock), so the repository pagination, the fork and Homebrew-tap exclusions, the
+  newest-release-per-repository pick, the ordering and cap, the marker splice (and its
+  refusal to run against missing, doubled or reversed markers), the write-only-on-change
+  flow and the `GH_TOKEN`-aware API reader are asserted offline; the live API is
+  exercised only by the News refresh workflow. Zero dependencies.
 - `node --test scripts/page-csp.test.mjs` — static gate over the
   `<meta http-equiv="Content-Security-Policy">` on every non-redirect page. GitHub Pages
   cannot send response headers, so the policy ships as a `<meta>` tag and inline scripts
@@ -632,16 +649,10 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
   and requires the 301/308 redirect to the https site Pages answers with while
   "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
-  HTTP with every check green (#502); the probe also fetches the non-apex `www` origin
-  `https://www.hivecommons.dev/` — outside the page loop, whose URLs must be committed
-  apex pages, because it is a redirect rather than a 200 page — and requires it to
-  answer over valid TLS with the 301/308 redirect to the apex, so an unprovisioned
-  certificate on that origin (the handshake presents `*.github.io` and every `www`
-  visitor gets a browser security error) cannot pass every scheduled check (#496); and
-  the intro of
+  HTTP with every check green (#502); and the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and www-origin symptoms, so
+  rendering-asset, unavailable-talk, shortcut-destination and insecure-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies. One gate in four files, split so
@@ -649,7 +660,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   rules in `scripts/availability-probes.test.mjs`, the response-body checks in
   `scripts/availability-probes-content.test.mjs`, the rendering-asset and featured-talk
   probes in `scripts/availability-probes-assets.test.mjs`, and the origin-level checks
-  (insecure origin, www origin, slow origins, shortcut destinations) in
+  (insecure origin, slow origins, shortcut destinations) in
   `scripts/availability-probes-origins.test.mjs`.
 - `node --test scripts/deploy-freshness.test.mjs` — self-test of
   `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
@@ -674,14 +685,13 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   [Availability monitoring](#availability-monitoring)): every 200-and-body check
   passes while the custom domain's certificate is days from expiry, because GitHub
   renews the Pages certificate roughly monthly and a stalled renewal surfaced only
-  as the probe failing after visitors were already getting browser errors. The
-  `www` origin's certificate is provisioned separately, and once its renewal
-  stalled past expiry the Pages edge served `*.github.io` there (#566), so the
-  gate also reads that origin and requires the served certificate to cover the
-  hostname before counting its expiry. Fixtures
+  as the probe failing after visitors were already getting browser errors. When a
+  hostname's certificate lapses the Pages edge serves `*.github.io` instead (#566,
+  seen on the now-retired `www` origin), so the gate reads the apex alone and
+  requires the served certificate to cover it before counting its expiry. Fixtures
   cover each verdict — a certificate with time left, one exactly at the threshold,
   one below it, one already expired, an unreadable expiry, no certificate served,
-  a foreign certificate served to the `www` origin —
+  a foreign certificate served to the apex —
   plus the name-attribution rule, the host list the default run reads, the wiring
   of the step into `links.yml`, the runbook's triage rows for the
   symptoms, the certificate fetch itself (a local TLS server with a fixture
@@ -778,7 +788,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `news/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
@@ -1016,7 +1026,7 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
-pages, `/accessibility/`, a sample of the shortcut redirects, `/404.html` and the
+pages, `/accessibility/`, `/news/`, a sample of the shortcut redirects, `/404.html` and the
 /software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
@@ -1052,12 +1062,8 @@ and fails unless it answers with the 301/308 redirect to the https site that Pag
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
 origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
 nothing else would notice, because every other probe speaks TLS (issue #502).
-The same job also probes the non-apex `www` origin, `https://www.hivecommons.dev/`, and
-fails unless it answers over valid TLS with Pages' redirect to the apex: that origin
-resolves to the Pages servers, and while the certificate for its hostname is not
-provisioned the handshake presents the `*.github.io` certificate — a browser security
-error for every `www` visitor before any HTTP response, which no apex-origin probe and
-no link check (they normalize `www` URLs to the apex) can see (issue #496).
+The apex `https://hivecommons.dev/` is the site's only supported address: the `www`
+hostname is retired (issue #566), so no probe reads it.
 Connection/TLS errors and timeouts also fail the job. Every request is timed
 (issue #518): any page or rendering asset that answers 200 slower than a
 10-second slow-origin threshold fails the job, so a degraded origin that is slow
@@ -1102,14 +1108,11 @@ the probe fails with HTTP 000 — after visitors are already getting browser err
 (issue #497). So the same job also runs `node scripts/cert-expiry.mjs`, which opens
 a TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
 fails when fewer than 14 days of validity remain, so a stalled renewal is visible
-while the site is still up. The read also covers the `www` origin
-`https://www.hivecommons.dev/` (issue #566): GitHub provisions that hostname's
-certificate separately from the apex's, and once its renewal stalled past expiry
-— unwatched, because the apex's own certificate had renewed and nothing read the
-`www` one — the Pages edge served the `*.github.io` certificate there, whose
-expiry is not that hostname's. The `www` certificate is held to the same 14-day
-threshold, and a certificate that does not cover the hostname is reported as the
-unprovisioned shape instead of being read as the hostname's remaining lifetime.
+while the site is still up. The read also requires the served certificate to
+cover `hivecommons.dev` (issue #566): when a hostname's certificate lapses the
+Pages edge serves the `*.github.io` certificate instead, whose expiry is not that
+hostname's, so that shape is reported as unprovisioned instead of being read as
+the apex's remaining lifetime.
 It sends nothing beyond the handshake, and a
 certificate-expiry failure flows into the same `availability-alert` tracking issue
 as a probe failure.
@@ -1149,9 +1152,11 @@ Both alerts need a scheduled run to happen. GitHub disables a public repository'
 scheduled workflows after 60 days without repository activity, and a workflow can be
 disabled by hand, and then nothing runs and nothing alerts. So on pushes to `main`
 in this repository, the `schedule-freshness` job runs `node scripts/schedule-freshness.mjs`, which asks
-the Actions API about every committed workflow with a `schedule:` trigger (this one and
-the Scorecard workflow) and fails if one is not `active` or its latest scheduled run is
-older than twice its shortest cron cadence (12 hours here, 14 days for Scorecard). The
+the Actions API about every committed workflow with a `schedule:` trigger (this one, the
+Scorecard workflow and the News refresh workflow) and fails if one is not `active` or its
+latest scheduled run is older than twice its shortest cron cadence (12 hours here, 14 days
+for the weekly workflows) — a workflow younger than that allowance whose cron has not
+fired yet is tolerated, so a newly landed schedule is not reported before its first run. The
 first push after a quiet period is when this goes red; the
 [availability runbook](runbooks/availability-failure.md#the-schedule-freshness-job-is-red)
 has the recovery steps.
@@ -1214,6 +1219,8 @@ shipping filter and the job's `links.yml` contract.
 **FOSSA license scan** (`.github/workflows/fossa.yml`) — Uploads the repository to the CNCF FOSSA instance on every push to `main` and every pull request targeting `main`, and on manual dispatch from the Actions tab. Pull requests also run a license policy test. The scan is skipped when the `FOSSA_API_KEY` secret is not configured — on pull requests, where forks cannot read the secret. A push to `main` without the key fails the scan instead of skipping it, so a revoked key cannot silently disable license scanning ([#501](https://github.com/hivecommons/hivecommons.github.io/issues/501)).
 
 **Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`. When the automation itself fails, which otherwise shows only as a red run on the already-merged PR that triggered it, the workflow opens (or comments on) one tracking issue, `close-linked-issues: automation failing`, and closes that issue again on the first green run on a merged PR, mirroring the Link check workflow's alert and recovery behaviour; see the [close-linked-issues runbook](runbooks/close-linked-issues-failure.md).
+
+**News refresh** (`.github/workflows/news.yml`) — Regenerates the `/news/` releases list from the org's public GitHub releases weekly (cron `31 7 * * 1`) and on manual dispatch from the Actions tab, and opens or updates a pull request on the `news/refresh` branch with the regenerated `news/index.html` (it never commits straight to `main`; merging that pull request is how the list stays current, and `scripts/news-releases.test.mjs` fails once the committed list passes its staleness bound). It runs only on the schedule and on manual dispatch, never on a pull request or push. The refresh pull request is opened with the workflow's own token, and GitHub starts no checks for a pull request opened or updated that way, so the required checks stay pending until a maintainer closes and reopens it: do that before merging.
 
 **Incident response** — When a bad deploy or incident impacts visitors of `hivecommons.dev` (broken pages, dead redirects, domain issues), use the [postmortem template](runbooks/postmortem-template.md) to document it blamelessly and fact-based. Coordinate recovery using the [release-rollback runbook](runbooks/release-rollback.md).
 

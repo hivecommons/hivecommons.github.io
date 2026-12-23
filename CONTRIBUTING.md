@@ -59,6 +59,10 @@ repository's own rules:
   `scripts/llms-txt.test.mjs`): it must always carry the CNCF Sandbox status, ACMM, the
   hosted offering, and a pointer to every canonical surface the home page links. Removing
   one of these facts, or moving a surface's page, fails CI until the summary follows.
+- The `/news/` releases list is generated: refresh it with `node scripts/update-news.mjs`,
+  never by hand (the weekly News refresh workflow does it on a schedule and opens the
+  pull request; `scripts/news-releases.test.mjs` fails when the committed list goes
+  stale).
 
 Sign off every commit (`git commit -s`) for the Developer Certificate of Origin check.
 

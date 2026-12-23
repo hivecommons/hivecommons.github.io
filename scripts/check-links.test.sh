@@ -88,7 +88,7 @@ cat > "$root/index.html" <<'HTML'
 <a href="/page.html#named">anchor via name attr</a>
 <a href="#local">same-page anchor</a>
 <a href="https://hivecommons.dev/sub/">site-absolute</a>
-<a href="https://www.hivecommons.dev/page?x=1">site-absolute with query</a>
+<a href="https://hivecommons.dev/page?x=1">site-absolute with query</a>
 <a href="mailto:hi@example.test">mail</a>
 <a href="tel:+100">tel</a>
 <a href="javascript:void(0)">js</a>
@@ -185,11 +185,21 @@ expect_out 'ERROR external broken: index\.html -> https://hivecommons\.dev/softw
 # site origin, not as origin + original URL (which the fake curl's default arm
 # would still answer 200 for, hiding the malformed probe).
 root="$(new_site project-site-broken-absolute)"
-echo '<a href="https://www.hivecommons.dev/software-factory/broken/?v=1">x</a>' > "$root/index.html"
+echo '<a href="https://hivecommons.dev/software-factory/broken/?v=1">x</a>' > "$root/index.html"
 run_checker "$root"
 expect_rc 1 "a broken project-site page reached by site-absolute URL fails too"
-expect_out 'ERROR external broken: index\.html -> https://hivecommons\.dev/software-factory/broken/\?v=1 \(404' "www site-absolute URL is probed as https://hivecommons.dev + normalized path"
+expect_out 'ERROR external broken: index\.html -> https://hivecommons\.dev/software-factory/broken/\?v=1 \(404' "site-absolute URL is probed as https://hivecommons.dev + normalized path"
 expect_no_out 'hivecommons\.dev(https|/https)' "probe URL is not origin + full URL"
+
+echo "case: links to the retired www host fail (#566)"
+root="$(new_site retired-www)"
+printf '<a href="https://www.hivecommons.dev/">a</a><a href="http://www.hivecommons.dev/join/">b</a><a href="//www.hivecommons.dev/x">c</a>' > "$root/index.html"
+run_checker "$root"
+expect_rc 1 "www links fail"
+expect_out 'ERROR retired www host: index\.html -> https://www\.hivecommons\.dev/ ' "https www link named"
+expect_out 'ERROR retired www host: index\.html -> http://www\.hivecommons\.dev/join/ ' "http www link named"
+expect_out 'ERROR retired www host: index\.html -> https://www\.hivecommons\.dev/x ' "protocol-relative www link named"
+expect_out 'Internal errors: 3\.' "each www link counted"
 
 echo "case: site-absolute hivecommons.dev URLs are checked as internal paths"
 root="$(new_site site-absolute)"

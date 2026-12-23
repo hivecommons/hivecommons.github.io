@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Static gate and self-test for runbooks/web-origins.md and
 // scripts/web-origins.mjs (#508). The front door links visitors to several
-// origins (the apex, www, the hosted-Hive app behind the primary CTA, the
+// origins (the apex, the hosted-Hive app behind the primary CTA, the
 // docs site, spektacular.dev, dibs) that grew one case at a time, with no map
 // and no monitoring rule. Before this gate, the origin behind "Request a
 // Hive →" had no availability or TLS check in this repository. This gate

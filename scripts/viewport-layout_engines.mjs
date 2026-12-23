@@ -7,7 +7,7 @@
 // scripts/viewport-layout.test.mjs drives everything here through the entry's
 // re-exports, against fixture stylesheets and fake tabs; zero dependencies.
 // The content pages the gate renders: the site's self-styled pages. index.html,
-// the projects/ and integrations/ catalog pages (#517) and stories/index.html
+// the projects/ and integrations/ catalog pages (#517), stories/index.html and news/index.html
 // carry the site stylesheet and nav; 404.html carries
 // its own inline <style> (page-404.test.mjs pins it as neither a redirect
 // shortcut nor a stylesheet-sharer), and GitHub Pages serves it for every
@@ -17,7 +17,7 @@
 // pages' stylesheet and nav — an invariant viewport-layout.test.mjs enforces
 // against the tree (#459): every committed non-redirect page must be listed
 // here, so a new content page fails the fast suite until it joins this list.
-export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "404.html"];
+export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html", "404.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px
 // the tablet width #408 was reported at, 1280px a common desktop width.
@@ -55,7 +55,7 @@ export const SCHEMES = ["dark", "light"];
 // `:root` block in style.css; `body` is the element the browser's computed
 // style is read from.
 export const SCHEME_MARKER = {
-  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html"],
+  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html"],
   token: "--bg",
   body: "body",
 };

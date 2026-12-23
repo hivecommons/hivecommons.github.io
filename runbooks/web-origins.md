@@ -16,7 +16,6 @@ door without monitoring.
 | Origin | Probe URL | Served from | Named by | Tier |
 |--------|-----------|-------------|----------|------|
 | `https://hivecommons.dev` | `https://hivecommons.dev/` | this repository (GitHub Pages) | every page | apex |
-| `https://www.hivecommons.dev` | `https://www.hivecommons.dev/` | this repository's Pages custom domain (redirects to the apex) | visitors typing `www` | apex |
 | `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the homepage's "Request a Hive →" CTA, the Hive JSON-LD `url`, `llms.txt` | front-door |
 | `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | the nav's Docs link, the `/docs` and `/doc` shortcuts, the "Self-host instead" CTA, `llms.txt` | front-door |
 | `https://spektacular.dev` | `https://spektacular.dev/` | `hivecommons/spektacular-website` | the Spektacular hero slide's "Get started" button, its JSON-LD `url`, `llms.txt` | front-door |
@@ -31,7 +30,7 @@ deploy-freshness check already watch them (see
 ## Tiers
 
 - **apex**: the existing `availability` job checks these. That covers the page loop, the
-  body and asset checks, the insecure and `www` redirect probes, `scripts/cert-expiry.mjs`
+  body and asset checks, the insecure-origin redirect probe, `scripts/cert-expiry.mjs`
   and the deploy-freshness checks.
 - **front-door**: the minimum for any origin that a front-door CTA or `llms.txt` names.
   On the same scheduled runs, the `availability` job runs `node scripts/web-origins.mjs`,
