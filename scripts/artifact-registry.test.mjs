@@ -20,10 +20,6 @@ export const UNGATED_OK = new Set([
   ".gitignore",
   // Screenshots attached to pull request descriptions; not served or linked.
   ".github/preview/",
-  // Prose template for incident write-ups; no structure worth gating.
-  "runbooks/postmortem-template.md",
-  // Prose runbook for the monthly contributor-story solicitation; no structure worth gating.
-  "runbooks/story-solicitation.md",
 ]);
 
 // Literal path prefixes/extensions covered by an existing gate.
@@ -34,10 +30,14 @@ const CLASSES = [
 ];
 
 // Directory-scoped gates: they enumerate a directory (readdirSync) instead of
-// naming each file, so a literal-path search cannot see them.
+// naming each file, so a literal-path search cannot see them. doc-paths.test.mjs
+// walks the tree for every committed *.md (runbooks/*.md included), so a runbook
+// is gated the moment it is committed — the registry's literal-path search cannot
+// see that and flagged each new runbook as unregistered (#555).
 export const DIR_GATES = {
   ".github/ISSUE_TEMPLATE/": "issue-forms.test.mjs",
   ".github/workflows/": "workflow-hardening.test.mjs",
+  "runbooks/": "doc-paths.test.mjs",
 };
 
 // Files covered because a page references them (e.g. an icon <link>), not
@@ -72,13 +72,16 @@ test("fixtures: classifier", () => {
 
 test("fixtures: directory-scoped gates and reference-covered files", () => {
   assert.deepEqual(
-    unregistered([".github/ISSUE_TEMPLATE/config.yml", ".github/workflows/fossa.yml", "apple-touch-icon.png"], []),
+    unregistered(
+      [".github/ISSUE_TEMPLATE/config.yml", ".github/workflows/fossa.yml", "apple-touch-icon.png", "runbooks/a-new-runbook.md"],
+      [],
+    ),
     [],
   );
   // A sibling directory and a look-alike name are not covered.
   assert.deepEqual(
-    unregistered([".github/other/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"], []),
-    [".github/other/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png"],
+    unregistered([".github/other/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png", "runbooks-old/x.md"], []),
+    [".github/other/a.png", ".github/workflows-old/x.yml", "other-apple-touch-icon.png", "runbooks-old/x.md"],
   );
   // A directory UNGATED_OK entry exempts its files, not look-alike siblings.
   assert.deepEqual(unregistered([".github/preview/a.png", ".github/preview-old/b.png"], []), [".github/preview-old/b.png"]);
