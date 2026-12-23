@@ -268,8 +268,42 @@ jobs:
             fi
             echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location in ${duration}s"
           fi
+          # Non-apex origin (#496): www.hivecommons.dev resolves to the Pages
+          # servers and Pages answers it with the same redirect to the apex —
+          # but only over a valid TLS handshake. While the certificate for the
+          # www hostname is not provisioned the edge presents the *.github.io
+          # certificate, so every www visitor gets a browser security error
+          # before any HTTP response, and nothing above can see it: every
+          # probe speaks to the apex origin, and check-links.sh normalizes
+          # www URLs to the apex, so no other gate covers this origin either.
+          # Probe the www origin the same way the insecure origin is probed
+          # above and require the redirect, counting a failure into the same
+          # total so it reaches availability-alert and the runbook unchanged.
+          # A failed handshake surfaces as HTTP 000 and fails the status
+          # check; the stale headers a failed fetch leaves in $body cannot
+          # pass it, because the Location is only read on a 301/308.
+          status_time=$(curl --silent --show-error --fail --head --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 https://www.hivecommons.dev/ 2>"$err" || true)
+          www_status="${status_time%% *}"
+          duration="${status_time#* }"
+          www_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$www_status" != 301 && "$www_status" != 308 ]]; then
+            echo "::error::Live www origin https://www.hivecommons.dev/ returned HTTP $www_status (expected the 301/308 to https://hivecommons.dev/ Pages serves; HTTP 000 is a failed TLS handshake — the unprovisioned-certificate shape, #496)"
+            failed=$((failed + 1)) # www origin: counted with the redirect probes
+          elif [[ "$www_location" != "https://hivecommons.dev/" ]]; then
+            echo "::error::Live www origin https://www.hivecommons.dev/ does not redirect to https://hivecommons.dev/ (Location: \"$www_location\")"
+            failed=$((failed + 1)) # www origin: counted with the redirect probes
+          else
+            if [[ -s "$err" ]]; then
+              echo "::warning::https://www.hivecommons.dev/ answered $www_status only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "https://www.hivecommons.dev/ returned HTTP $www_status to $www_location in ${duration}s"
+          fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed + redirect_probed)) probed pages, rendering assets, featured talks and the insecure-origin redirect did not return HTTP 200, the right content, a timely response or the expected https redirect"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + redirect_probed)) probed pages, rendering assets, featured talks and the origin redirects (insecure and www) did not return HTTP 200, the right content, a timely response or the expected https redirect"
             exit 1
           fi
       - name: Check the custom domain's TLS certificate expiry
