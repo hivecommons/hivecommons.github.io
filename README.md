@@ -2,10 +2,24 @@ Source for hivecommons.dev (GitHub Pages). Static site: `index.html`, `style.css
 `assets/` — no build step.
 
 Custom domain is pinned via `CNAME`. `llms.txt` carries a short machine-readable summary
-for LLM crawlers (its integration, sponsor, community and adopter lists are gated against
-`index.html` by `scripts/llms-txt.test.mjs`), and `sitemap.xml` lists the canonical top-level pages (not every
-shortcut redirect) for `robots.txt`'s `Sitemap:` entry — when adding a new top-level
-page, add it to `sitemap.xml` too.
+for LLM crawlers (its project and integration lists are gated against the catalog pages
+`projects/index.html` and `integrations/index.html`, its sponsor, community and adopter
+lists against `index.html`, by `scripts/llms-txt.test.mjs`, which also enforces a
+completeness contract of positioning facts the summary must always carry: the CNCF Sandbox
+status, ACMM, the hosted offering and the canonical surfaces), and `sitemap.xml` lists the
+canonical top-level pages (not every shortcut redirect) for `robots.txt`'s `Sitemap:`
+entry — when adding a new top-level page, add it to `sitemap.xml` too.
+
+The Agent CLIs section of `integrations/index.html` has one inclusion rule: it mirrors the
+agent CLI backends the [docs integrations
+page](https://docs.hivecommons.dev/docs/hive/integrations) lists, status word included —
+a backend the docs mark experimental or partial still gets a chip, with that maturity in
+its note (Forgejo "partial, in progress", OpenHands "experimental, headless-only"), because
+the chips and `llms.txt` are the surfaces LLM crawlers read and what they omit is read as
+what Hive lacks. `scripts/llms-txt.test.mjs` pins the docs page's agent CLI list as a
+snapshot (`DOCS_AGENT_CLIS`), so a chip drifting from the recorded docs list fails CI;
+when hive ships, renames or drops a backend, update the snapshot and the band (chip,
+`index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
 
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
@@ -24,15 +38,57 @@ them, since a future run of the script will silently overwrite any hand edit.
 directory and fails if any committed redirect page is missing from `MAP`, any `MAP`
 entry has no committed page, or a committed page differs from what the script emits.
 
+## Content architecture
+
+The front door is a funnel, not a catalog (#517). `index.html` carries one section per
+narrative beat — the pitch, what Hive does, the proof, the family, how the pieces fit,
+the community — and each section that enumerates content links to the page that owns
+that content instead of extending the scroll:
+
+- `/projects/` — the project family catalog. The carousel moved there whole, and every
+  card links the project's canonical sources (repository, documentation, releases)
+  rather than copying their facts: a version pin or support status pasted onto a
+  marketing page is a copy that drifts (issue #495's shape), a link cannot.
+- `/integrations/` — the integration catalog (work sources and sign-in, source control,
+  agent CLIs, external execution, inference engines, gateways). Same rule: every chip
+  links its canonical page (issue #498's shape).
+- `/stories/` — contributor stories; /benchmarks/ and /software-factory/ are served
+  by their own sibling repositories.
+
+**Graduation rule.** A homepage section moves to its own page when either (a) it
+enumerates a list whose canonical source lives elsewhere — a catalog — or (b) it
+accumulates entries over time, like a talks archive or the ACMM detail if #508 lands as
+its own page. On the homepage, new content displaces an existing section rather than
+extending the scroll; a catalog belongs on its own page, where a card lists links rather
+than facts. The homepage keeps only each section's narrative and a link.
+
+A new top-level page is not free, but its whole cost is enumerated: add it to
+`sitemap.xml`, the viewport gate's `PAGES` list (and `SCHEME_MARKER` pages) in
+`scripts/viewport-layout.mjs`, `llms.txt`, the availability probe's URL list in
+`.github/workflows/links.yml`, the probed-paths sentence in
+`runbooks/availability-failure.md`, `ROOT_ARTIFACTS` in
+`scripts/check-build-output.sh`, `NO_JS.classPages` in `scripts/viewport-layout.mjs`
+(exactly the pages that ship the `no-js` class), the artifact-count fixtures in
+`scripts/check-build-output.test.sh`, and the footer nav link copied into every
+existing page (`scripts/site-nav.test.mjs` requires identical menus) — the gates
+fail until each is done.
+
 ## Checks
+
+The suite is complete unless a failure has actually been observed: a new gate must cite
+the regression or failure class that motivates it (#505). See
+[When to add a new check](CONTRIBUTING.md#when-to-add-a-new-check).
 
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `build`, `links`,
 `test`, `viewport` and `redirects` jobs on every pull request and on every push to
 `main`, so commits pushed straight to `main` are checked too and `main` carries a
 same-named baseline to compare a red PR job against. The `build` job runs the real
-Jekyll build GitHub Pages performs at deploy time: it installs the `github-pages` gem
-set (the same Jekyll and plugin versions Pages pins, so config and plugin behavior
-match production) and runs `jekyll build` with the repository's `_config.yml`, then
+Jekyll build GitHub Pages performs at deploy time: it installs a version-pinned
+`github-pages` gem (`--version 232`, the release GitHub's Pages builder currently
+reports — the metagem carries the same Jekyll and plugin versions Pages pins, so
+config and plugin behavior match production, and the install resolves fixed versions
+instead of whatever rubygems.org serves at run time, #520) and runs `jekyll build`
+with the repository's `_config.yml`, then
 asserts the homepage and the `include:`-listed `.well-known/security.txt` were
 actually published, and hands `_site/` to `scripts/check-build-output.sh`, which
 requires every artifact the site publishes — each content page, every
@@ -50,6 +106,17 @@ fails the check instead of the deployment, where GitHub keeps serving the
 last successful build with every check green (#428). It is CI-only validation:
 contributors still need no local build step, and the static gates remain the fast
 local model of what Pages publishes.
+
+The pinned gem must not rot behind a Pages toolchain upgrade either, or the build
+stops matching what Pages deploys — the mismatch it exists to catch. So the
+workflow's `gem-drift` job runs `node scripts/pages-gem-drift.mjs` weekly (and on
+manual dispatch; never on a PR or push, where a GitHub-side toolchain move would
+fail a contributor's run): it reads the pin from the checked-out `links.yml`,
+fetches the toolchain versions GitHub publishes for the Pages builder, and fails
+naming both versions when they differ, so a Pages toolchain upgrade turns into a
+deliberate pin bump — and the bumped build then re-runs the byte-compare gate over
+the new toolchain — instead of a silent divergence. A drift failure lands in the
+same `weekly-alert` tracking issue as any other weekly failure (#520).
 
 - `scripts/check-links.sh [--external-warn]` — resolves every internal link/anchor and
   probes external URLs (CI runs it with `--external-warn` on PRs and pushes; the weekly
@@ -111,8 +178,9 @@ local model of what Pages publishes.
   `index.html` against a stub DOM with deterministic timers and checks tab activation,
   roving tabindex, arrow/Home/End keys, auto-rotation, and every pause condition
   (hover, focus, hidden tab, reduced motion, out of view). Zero dependencies.
-- `node --test scripts/carousels.test.mjs` — runs the hero carousel and projects carousel
-  scripts from `index.html` against a stub DOM with deterministic timers and checks dot
+- `node --test scripts/carousels.test.mjs` — runs the hero carousel script from
+  `index.html` and the projects carousel script from `projects/index.html` against a
+  stub DOM with deterministic timers and checks dot
   generation, slide/`aria-current` state, live-region announcements, keyboard/swipe/hash
   navigation, auto-rotate and every pause condition, hero height measurement (clones,
   resize debounce), and projects scroll-sync (debounced scroll, `scrollend`,
@@ -123,7 +191,7 @@ local model of what Pages publishes.
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html` and the self-styled `404.html` in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -173,8 +241,40 @@ local model of what Pages publishes.
   Firefox ignores programmatic smooth scrolls, so its projects track never
   moves and measuring it would report the harness, not the page), the
   projects carousel must also pause on its controls and still reach its last
-  slide through the smooth-scroll path. Every other gate stays zero-dependency; locally this
+  slide through the smooth-scroll path. And it renders the no-JavaScript
+  state (#489): every context the matrix above opens runs with JavaScript
+  enabled, so the one-line toggle always swaps the `<html>` element's
+  `no-js` class for `js` before the first assertion, and the static-CSS
+  fallback layout every visitor whose JavaScript is blocked, slow or failing
+  gets was never rendered by any executed check — its coverage was entirely
+  static (markup and stylesheet text) or stub-DOM (the inline scripts, i.e.
+  the post-toggle state). One extra Chromium context per page, viewport and
+  scheme opens with `javaScriptEnabled: false` (Chromium alone is enough,
+  since no page script runs and engine differences reduce to CSS rendering)
+  and asserts, per page: no horizontal overflow (invariant 1 again, one
+  state over), the `<html>` element still carries `no-js` (the toggle never
+  ran), the hero on `/` shows exactly its first slide with its controls not
+  rendered, the `[data-story-open]` buttons on `/stories/` are not rendered
+  (they are dead without their script — #216 shipped them to no-JavaScript
+  visitors once), and the ACMM level panels all lay out stacked and visible
+  in the `acmm-details` grid's normal flow — without the `js` class,
+  `style.css` never stacks the `.level-detail` panels on top of each other,
+  so a composition break that only manifests without JavaScript (a
+  stacked-panel rule leaked out of its `.js` scope, a `.no-js` rule that
+  starts hiding content instead of dead controls) merged green while every
+  check stayed green. Every other gate stays zero-dependency; locally this
   one needs `npm ci` and `npx playwright install chromium webkit firefox` first.
+  The gate also drives every rendered page with real keys (#506) — every scripted flow
+  above clicks, and the pages' keyboard affordances were exercised only by stub-DOM
+  harnesses dispatching fake `keydown` events, so no check anywhere pressed a real key in
+  a real browser: a per-page Tab walk asserts each keyboard-focused control computes a
+  visible focus indication (the `:focus-visible` rules' outline, the dots' and ACMM
+  cards' box-shadow, or the UA's default ring on `404.html`) — a stray `outline: none`
+  in `style.css` fails instead of shipping; the Share-your-story dialog is walked
+  through with real Tab presses (focus must stay inside the dialog, wrap at both ends —
+  its trap filters focusables by real `offsetParent` geometry a stub DOM cannot feed
+  in — and Escape must close it and restore focus to the opener); and the ACMM tablist
+  must be reachable by Tab and operable with ArrowRight and Enter, no pointer involved.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
@@ -201,7 +301,26 @@ local model of what Pages publishes.
   reported — checks that the render's selectors still exist in the markup and
   mirror the reduce-motion matrix's, and that its timing fields track the page
   scripts' auto-advance intervals, so a changed interval fails the fast suite
-  before the gate's bounded waits go stale. Zero dependencies.
+  before the gate's bounded waits go stale. It also drives the no-JavaScript
+  render's decision logic (#489) — an `<html>` element that lost its `no-js`
+  class (the toggle ran, so the render is not the fallback state), a fallback
+  hero that shows no slide, several slides or not its first, dead controls or
+  story openers that render without their scripts, and level panels that hide
+  or overlap without the `.js` scope are each reported — and checks that the
+  render's selectors still exist in the markup and mirror the matrix configs',
+  that its class-marker scope is exactly the rendered pages shipping the
+  `no-js` class and the toggle, and that `style.css` keeps the `.no-js` rules
+  and the `.js` scope the fallback layout composes from.
+  It also drives the keyboard steps'
+  decision logic (#506) — a walk that reaches no focusable control, a
+  keyboard-focused control with no outline and no box-shadow, a dialog whose
+  focus trap leaks or does not wrap, an Escape that does not close or restore
+  focus, and a tablist Tab cannot reach or ArrowRight/Enter cannot operate are
+  each reported — checks that each keyboard step runs before its pointer twin
+  (the pointer dialog flow leaves the dialog open; the pointer tablist flow's
+  click lands focus on the tab it activated), and that the trap's focusable
+  selector and the ACMM script's roving tabindex and arrow-key wiring still
+  exist in the markup, so the gate's copies cannot drift. Zero dependencies.
 - `node --test scripts/featured-video.test.mjs` — checks the Bluefin talk's placement,
   speaker attribution, privacy-enhanced lazy-loaded sandboxed player, 6:09 start without autoplay,
   direct links to the highlighted and full talk, the adopter link, and the "How Hive works"
@@ -261,7 +380,9 @@ local model of what Pages publishes.
   local `url()` (self-hosted `@font-face` files, images) names a committed file whose magic
   bytes match its `format()` hint or extension; and every font file under `assets/fonts/`
   is referenced by some `url()`; and every text and button color-token pair in the dark and
-  light palettes reaches WCAG AA contrast (4.5:1); and every `:focus`/`:focus-visible` rule
+  light palettes reaches WCAG AA contrast (4.5:1), while every `color:`/`background:` token
+  pair the stylesheet composes must carry a contrast entry, so a new pair cannot opt out of
+  the ratio check silently (#512); and every `:focus`/`:focus-visible` rule
   that suppresses the outline must paint a replacement indicator (`box-shadow`, `border`
   or `background`) in the same block, while some rule keeps a visible focus ring on the
   bare `a`, `button` and `[tabindex]` selectors, so the keyboard focus indicator cannot be
@@ -327,6 +448,17 @@ local model of what Pages publishes.
   is `https://github.com/…` (the page promises public GitHub evidence only); every
   `Month D, YYYY` is a real date; no handle has two cards. Each rule has a fixture
   self-test. Zero dependencies.
+- `node --test scripts/numbers-freshness.test.mjs` — staleness gate over the
+  "By the numbers" band on `stories/index.html`, the hand-copied snapshot of GitHub
+  search and hub-stats counts that nothing else dates: exactly one
+  `<h2 id="numbers-title">` heading carrying an "as of `<Month D, YYYY>`" date that is
+  a real calendar date, not in the future, and no more than 42 days old — the same
+  "gate the thing that can rot" treatment `security.txt`'s `Expires` and the deploy
+  and schedule freshness checks already give every other time-sensitive artifact, so
+  an aging snapshot reds CI instead of quietly losing credibility (the band once sat
+  eight weeks stale). Refreshing it is a runbook:
+  [`runbooks/numbers-snapshot-refresh.md`](runbooks/numbers-snapshot-refresh.md).
+  Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/story-form-contract.test.mjs` — contract gate between the
   Share-your-story dialog and the GitHub issue form it prefills in `hivecommons/hive`
   (its `contributor-story.yml` issue template), which `story-dialog.test.mjs`
@@ -345,6 +477,14 @@ local model of what Pages publishes.
   `raw.githubusercontent.com` hiccup never reads as drift); a 404 on every template
   directory fails it. `STORY_FORM_TEMPLATE=<path>` checks a local copy with no network.
   Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/story-solicitation.test.mjs` — self-test of
+  `scripts/story-solicitation.mjs`, the monthly step that keeps the `/stories/`
+  pipeline fed (#493): fixtures cover the 45-day candidate window (merged-at
+  filter against updated-at, closed-unmerged pulls, bot accounts, handles with
+  a story card, the `OWNERS` roster), the scan's stop rule, the board issue's
+  body (candidates, an empty month, the llms.txt adopter parse and its
+  fallback, the truncation note), the wiring of the step into `links.yml`, and
+  the CLI end to end against a fake `gh`. Zero dependencies.
 - `node --test scripts/page-csp.test.mjs` — static gate over the
   `<meta http-equiv="Content-Security-Policy">` on every non-redirect page. GitHub Pages
   cannot send response headers, so the policy ships as a `<meta>` tag and inline scripts
@@ -426,14 +566,23 @@ local model of what Pages publishes.
   the same lower-only/delete-at-zero rule `TEST_HELPER_BASELINE` applies. Each rule has a
   fixture self-test. Offline; needs only bash.
 - `node --test scripts/llms-txt.test.mjs` — static gate keeping `llms.txt` in step with
-  `index.html`: the agent CLIs it names must equal the Agent CLIs chips, the inference
-  engines/gateways it names must equal the engine and gateway chips (classifier chips
+  the content pages (`index.html`, `projects/index.html`, `integrations/index.html`): the
+  agent CLIs it names must equal the Agent CLIs chips and the inference
+  engines/gateways it names must equal the engine and gateway chips (both on
+  `integrations/index.html`; classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
-  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`.
+  fails CI. The Agent CLIs chips must also match the `DOCS_AGENT_CLIS` snapshot of the
+  docs integrations page, backend ids included (#498). Also requires the "See all
+  integrations" docs URL to appear in `llms.txt`,
+  and enforces the completeness contract (#507): the summary must carry the CNCF
+  Sandbox status, ACMM (the AI-native Capability Maturity Model), the hosted offering,
+  and a pointer to every canonical surface the home page links (docs, benchmarks,
+  stories, the software factory walkthrough, the hosted get-started CTA) — each surface
+  URL tied to the anchor that carries it on `index.html`.
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/jsonld-contract.test.mjs` — static gate keeping the schema.org
-  JSON-LD on `index.html` in step with the page it describes (`page-scripts.test.mjs` only
+  JSON-LD on `index.html` in step with the content pages it describes (`page-scripts.test.mjs` only
   checks that it parses): exactly one `application/ld+json` graph with `@context`
   `https://schema.org`; the `Organization`'s `sponsor` and `funder` lists are identical and
   name exactly the infra-thanks logos (label minus its parenthetical, e.g. `Akamai (Linode)`
@@ -442,12 +591,12 @@ local model of what Pages publishes.
   integration chip (classifier chips included), every keyword is a chip or visible page text
   (case-insensitive, plural allowed), none repeats, and every name an `including …` list in
   `featureList` enumerates is a chip; every `url`, `codeRepository`, `sameAs` and
-  sponsor `url` is `https` and linked by an `href` somewhere on the page (trailing-slash
-  differences ignored); and the Projects carousel and the `SoftwareApplication` nodes
+  sponsor `url` is `https` and linked by an `href` somewhere on those pages (trailing-slash
+  differences ignored); and the Projects carousel (on `projects/index.html`) and the `SoftwareApplication` nodes
   describe the same set of projects — every card (its `<h3>` minus the `tag` badge) has a
   node of that name whose `codeRepository` is the card's GitHub link, and every node has a
   card. Each rule has a fixture self-test. Zero dependencies.
-- `node --test scripts/availability-probes.test.mjs` — static gate over the URL list the
+- `node --test scripts/availability-probes*.test.mjs` — static gate over the URL list the
   scheduled `availability` job in `links.yml` probes: every probed URL is `https`, under
   `hivecommons.dev`, carries its trailing slash when it is a directory page (GitHub Pages
   answers `301` for `/docs`, which `curl` without `-L` reports as a failure) and resolves
@@ -462,14 +611,46 @@ local model of what Pages publishes.
   rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
-  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); and
+  non-empty body, with stylesheets also checked against the soft-404 pattern (#484); the
+  probe also asks YouTube's oEmbed endpoint about every `youtube-nocookie.com` video the
+  committed pages embed (the homepage's featured talks), because the embed endpoint itself
+  answers HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
+  for an available video and 400 for a nonexistent id, sees playability — with the video
+  ids derived from the checkout so the list cannot rot (#510); the probe also
+  derives every committed shortcut redirect page's meta-refresh target from the
+  checkout (reading the committed page, not the generator's MAP, so a page that
+  drifted from it is caught too) and probes each distinct destination, failing
+  unless it answers one of the statuses the workflow's per-destination
+  `DEST_STATUS_ALLOW` entry declares — a destination with no entry fails rather
+  than being silently skipped, the allowlist must cover exactly the committed
+  destinations with 2xx/3xx codes, and the runbook covers the symptom (#487); the
+  probe also times
+  every request (`%{time_total}` in the curl write-out, the duration in each per-URL
+  log line), fails any page or rendering asset that answers 200 slower than a bounded
+  10-second slow-origin threshold, and reports a 200 that arrived only after a retry
+  with a warning annotation, with each curl's per-attempt errors captured from its
+  stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
+  and requires the 301/308 redirect to the https site Pages answers with while
+  "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
+  HTTP with every check green (#502); the probe also fetches the non-apex `www` origin
+  `https://www.hivecommons.dev/` — outside the page loop, whose URLs must be committed
+  apex pages, because it is a redirect rather than a 200 page — and requires it to
+  answer over valid TLS with the 301/308 redirect to the apex, so an unprovisioned
+  certificate on that origin (the handshake presents `*.github.io` and every `www`
+  visitor gets a browser security error) cannot pass every scheduled check (#496); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
-  every other probe verbatim) and its triage table covers the wrong-content and
-  rendering-asset symptoms, so
+  every other probe verbatim) and its triage table covers the wrong-content,
+  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and www-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
-  Each rule has a fixture self-test. Zero dependencies.
+  Each rule has a fixture self-test. Zero dependencies. One gate in four files, split so
+  concurrent PRs stop colliding on a single file (#561): the probe-list and runbook-naming
+  rules in `scripts/availability-probes.test.mjs`, the response-body checks in
+  `scripts/availability-probes-content.test.mjs`, the rendering-asset and featured-talk
+  probes in `scripts/availability-probes-assets.test.mjs`, and the origin-level checks
+  (insecure origin, www origin, slow origins, shortcut destinations) in
+  `scripts/availability-probes-origins.test.mjs`.
 - `node --test scripts/deploy-freshness.test.mjs` — self-test of
   `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
   `availability` job runs after the live probe (see
@@ -481,7 +662,31 @@ local model of what Pages publishes.
   `main`'s history, one in flight, one catching up, and a quiet repository whose
   deployment is old but current (never a false positive) — plus the wiring of the step
   into `links.yml` (the step, its `deployments: read` permission and its `HEAD_SHA`
-  input) and the CLI end to end against a fake `gh`. Zero dependencies.
+  input), the `--siblings` pass that applies the same rule to the sibling Pages
+  project repos behind `check-links.sh`'s `PROJECT_SITES` prefixes (#511: the parser
+  reading each entry's `# owner/repo` comment, the wiring of the pass, and the CLI
+  end to end against a fake `gh` answering per-repo API calls), and the live pins
+  that every `PROJECT_SITES` entry names its sibling repo and that the availability
+  runbook covers a sibling deploy stalled behind its `main`. Zero dependencies.
+- `node --test scripts/cert-expiry.test.mjs` — self-test of
+  `scripts/cert-expiry.mjs`, the certificate-expiry step the scheduled
+  `availability` job runs after the live probe (see
+  [Availability monitoring](#availability-monitoring)): every 200-and-body check
+  passes while the custom domain's certificate is days from expiry, because GitHub
+  renews the Pages certificate roughly monthly and a stalled renewal surfaced only
+  as the probe failing after visitors were already getting browser errors. The
+  `www` origin's certificate is provisioned separately, and once its renewal
+  stalled past expiry the Pages edge served `*.github.io` there (#566), so the
+  gate also reads that origin and requires the served certificate to cover the
+  hostname before counting its expiry. Fixtures
+  cover each verdict — a certificate with time left, one exactly at the threshold,
+  one below it, one already expired, an unreadable expiry, no certificate served,
+  a foreign certificate served to the `www` origin —
+  plus the name-attribution rule, the host list the default run reads, the wiring
+  of the step into `links.yml`, the runbook's triage rows for the
+  symptoms, the certificate fetch itself (a local TLS server with a fixture
+  certificate, a refused connection, a handshake that never completes) and the CLI
+  end to end against that local server. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
   `scripts/schedule-freshness.mjs`, the run-history check behind the `schedule-freshness`
   job (see [Availability monitoring](#availability-monitoring)): fixtures for reading the
@@ -489,6 +694,32 @@ local model of what Pages publishes.
   scheduled run older than twice the shortest cadence or missing, and for a workflow the
   Actions API does not list; every committed scheduled workflow must stay readable by the
   check; and the CLI is run end to end against a fake `gh`. Zero dependencies.
+- `node --test scripts/pages-gem-drift.test.mjs` — self-test of
+  `scripts/pages-gem-drift.mjs`, the gem-pin drift gate behind the weekly `gem-drift`
+  job that keeps the pinned `github-pages` install of the build job in step with the
+  toolchain GitHub's Pages builder reports (#520): fixtures for reading the `--version`
+  pin out of the build job's install line (pinned, quoted, flags reordered, another gem
+  on the line, unpinned, absent), for each drift verdict (pin matches the Pages
+  toolchain, pin behind or ahead of it, no pin left to read, a Pages versions payload
+  that stopped carrying the `github-pages` entry), for the wiring of the job into
+  `links.yml` (the job, its schedule/dispatch-only `if:`, its run of the script, the
+  pinned install it reads), and the CLI end to end against a local server standing in
+  for GitHub's published Pages versions, including a payload that cannot be fetched.
+  Zero dependencies.
+- `node --test scripts/project-drift.test.mjs` — self-test of
+  `scripts/project-drift.mjs`, the project-listing drift check behind the
+  `listing-drift` job (see [Project listing drift](#project-listing-drift)):
+  fixtures for every rule that decides a repository is already listed (project
+  name from the `#projects` carousel (`projects/index.html`) or `llms.txt`'s `## Projects` bullets,
+  repository link, homepage link, served site path), for the shipping filter
+  (a release, a homepage or GitHub Pages, never a fork or an archived
+  repository), for the allowlist parser and the tracking-issue bodies, and for
+  the job's `links.yml` contract (schedule-and-dispatch-only `if:`,
+  `issues: write`, the job's own token, `DRIFT_EVENT`); live checks that the
+  committed surfaces still parse and that no allowlist entry is already
+  listed. The check itself asks the GitHub API for the org's repositories, so
+  it runs only in the scheduled job, never in the local suite. Zero
+  dependencies.
 - `node --test scripts/site-origin.test.mjs` — static gate tying the site origin to `CNAME`,
   the one file GitHub Pages actually reads for the host: `CNAME` must be a single bare
   lowercase DNS host (no scheme, path, port, trailing dot, second line or CRLF); every
@@ -506,6 +737,21 @@ local model of what Pages publishes.
   value, and at most one `Preferred-Languages` — so the contact is rotated before
   scanners treat it as abandoned and the file never ships in a shape they reject. Each
   rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/homepage-figures.test.mjs` — static gate over the homepage's two
+  hand-copied stats bands (#513): the "Figures from Hive's own project" band and the
+  live-benchmarks teaser each record their measurement in an HTML comment ("As of
+  YYYY-MM-DD") that nothing else reads, so they drifted twice in three months (#313,
+  #513: "9,800+" displayed while the real count was 15,572). The gate fails when either
+  band's date is missing, is not a real calendar date, is in the future, or is older
+  than 42 days (the same six-week window the stories snapshot gate enforces — one
+  site-wide rule for every hand-copied number), and when a displayed figure no longer
+  matches the measurement its comment records — merged PRs floored to the hundreds with
+  a "+", the median close time rounded to whole hours, the benchmarks teaser floored to
+  the 500s, its merged share rounded to a whole percent and its hive count exact — so a
+  refresh cannot land with the comment updated but a figure forgotten, or a claim
+  inflated past its measurement. The refresh procedure and owner live in
+  `runbooks/homepage-figures-refresh.md`, which each band's comment must name. Each rule
+  has a fixture self-test. Zero dependencies.
 - `node --test scripts/pages-build.test.mjs` — static gate over what GitHub Pages'
   Jekyll build actually deploys, which no other gate sees: `_config.yml` must parse, carry
   only `include:` (the README's "nothing else is configured"), and name only directories
@@ -521,7 +767,7 @@ local model of what Pages publishes.
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
@@ -632,7 +878,10 @@ local model of what Pages publishes.
 - `node --test scripts/workflow-hardening.test.mjs` — static gate over the supply-chain
   hardening of every workflow under `.github/workflows/`: every `uses:` is pinned to a
   40-hex commit SHA with a trailing `# <version>` comment (`./` local actions exempt,
-  `docker://` images by `@sha256:` digest), including the reusable-workflow `uses:`; the
+  `docker://` images by `@sha256:` digest), including the reusable-workflow `uses:`; every
+  `gem install` line in a run block carries an exact `--version` literal (the `build`
+  job's `github-pages` install, #520 — a missing flag or a range still resolves to
+  whatever rubygems.org serves at run time); the
   workflow declares a top-level `permissions:` block and nothing grants `write-all`; every
   `actions/checkout` step sets `persist-credentials: false`; and every job with `runs-on`
   sets `timeout-minutes`. OpenSSF Scorecard reads the same files but runs only on `main`
@@ -715,7 +964,8 @@ local model of what Pages publishes.
   GitHub links from the new-issue and new-PR pages (without it GitHub shows the org-wide
   guide, whose `v4`/`v5` branch rules are hive's): it must name `main` as the PR target and
   link the `good first issue` and `help wanted` labels, the Website problem form, Discord and
-  the community meeting. Each rule has a fixture self-test. Zero dependencies.
+  the community meeting, and keep its "When to add a new check" section, the suite's
+  completion criterion (#505). Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/artifact-registry.test.mjs` — registry check: every tracked file
   must be covered by a page/asset/script class gate or named literally in a
   `scripts/*.test.mjs` or `scripts/check-*.sh`; unregistered files fail the run. Add a file
@@ -754,14 +1004,15 @@ they do on the live site. Each gate is described under [Checks](#checks).
 The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
-requests the live homepage, `/stories/`, a sample of the shortcut redirects,
-`/404.html` and the /software-factory/ and /benchmarks/ project sites (served from the sibling
+requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
+pages, `/accessibility/`, a sample of the shortcut redirects, `/404.html` and the
+/software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern
 `scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
 page served with 200 fails the probe (the list and the body checks are
-kept in step with the committed pages by `scripts/availability-probes.test.mjs`).
+kept in step with the committed pages by `scripts/availability-probes*.test.mjs`).
 The same job also fetches the homepage's rendering assets — the stylesheet `index.html`
 links and the self-hosted fonts that stylesheet references, both derived from the
 committed tree — and fails unless each returns HTTP 200 with a non-empty, non-error-page
@@ -769,8 +1020,42 @@ body, so a 404'd or replaced rendering asset on the deployed origin turns the jo
 instead of passing every scheduled check while the site renders unstyled (issue #484; the
 rendered-viewport gate cannot catch it, because it renders the committed tree from a local
 server, pre-deploy).
-Connection/TLS errors and timeouts also fail the job. Requests
-have bounded retries for transient failures. PR and push-to-`main` runs only check
+The same job also asks YouTube's oEmbed endpoint about every `youtube-nocookie.com` video
+the committed pages embed — the homepage's two featured talks — and fails unless each
+answers 200, because the embed endpoint itself answers HTTP 200 with an error player for a
+video that was deleted or made private, so a removed talk would otherwise keep every
+scheduled check green while visitors see YouTube's "Video unavailable" frame in the
+section that carries the org's external proof points (issue #510; oEmbed answers 200 for
+an available video and 400 for a nonexistent one).
+The same job also probes each shortcut redirect's destination — the external URL the
+committed redirect page's meta-refresh sends visitors to (the docs site, the GitHub org,
+the Discord invite, the Google Group, the meeting agenda and calendar), derived from the
+committed pages so a retargeted shortcut cannot rot the list — and fails unless that
+destination answers one of the statuses the workflow's `DEST_STATUS_ALLOW` allowlist
+declares for it, so an expired Discord invite or a moved Google document shows red
+within one 6-hour probe instead of waiting for the weekly link check, which is the only
+place destination reachability was checked before (and only as a warning on PRs)
+(issue #487).
+The job also fetches the insecure origin `http://hivecommons.dev/`
+and fails unless it answers with the 301/308 redirect to the https site that Pages gives
+while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
+origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
+nothing else would notice, because every other probe speaks TLS (issue #502).
+The same job also probes the non-apex `www` origin, `https://www.hivecommons.dev/`, and
+fails unless it answers over valid TLS with Pages' redirect to the apex: that origin
+resolves to the Pages servers, and while the certificate for its hostname is not
+provisioned the handshake presents the `*.github.io` certificate — a browser security
+error for every `www` visitor before any HTTP response, which no apex-origin probe and
+no link check (they normalize `www` URLs to the apex) can see (issue #496).
+Connection/TLS errors and timeouts also fail the job. Every request is timed
+(issue #518): any page or rendering asset that answers 200 slower than a
+10-second slow-origin threshold fails the job, so a degraded origin that is slow
+but alive shows red in the run history instead of waiting to cross the 30-second
+timeout and become an outage. Requests
+have bounded retries for transient failures, and a 200 that only arrived after a
+retry is reported with a warning annotation rather than passing as a clean
+first-try success, so retry-masked intermittent faults leave a trace. PR and
+push-to-`main` runs only check
 the checkout; they do not probe the production site.
 
 Those 200-and-body checks cannot tell a healthy deploy from a stalled one: when a
@@ -785,6 +1070,38 @@ is healthy however old it is, so a quiet repository is never a false positive. A
 failed or stuck deployment, or one stalled behind `main` past the window, turns the
 job red and flows into the same `availability-alert` tracking issue as a probe
 failure.
+
+The paths /software-factory/ and /benchmarks/ are served on hivecommons.dev by
+sibling GitHub Pages project repos, whose deploys that check cannot see: their paths
+keep answering 200 with their last successful build, so the homepage hero's iframe
+would show stale content with every check green (issue #511). The same job therefore
+also runs `node scripts/deploy-freshness.mjs --siblings`, which reads the sibling
+repos from the `PROJECT_SITES` entries of `scripts/check-links.sh` (each entry's
+comment names the repo that serves it, so the list cannot rot) and applies the same
+rule to each: the sibling's newest `github-pages` deployment must have succeeded and
+be current against that sibling's own `main` HEAD — public REST data, no exporter, no
+data off-box. A stalled sibling build turns the job red and flows into the same
+`availability-alert` tracking issue; the runbook's triage table points at the
+sibling repo's Pages build.
+
+Those checks cannot see a certificate that is about to expire, either: GitHub
+renews the Pages certificate for the custom domain roughly monthly, and a renewal
+that stalls passes every 200-and-body marker until the certificate is invalid and
+the probe fails with HTTP 000 — after visitors are already getting browser errors
+(issue #497). So the same job also runs `node scripts/cert-expiry.mjs`, which opens
+a TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
+fails when fewer than 14 days of validity remain, so a stalled renewal is visible
+while the site is still up. The read also covers the `www` origin
+`https://www.hivecommons.dev/` (issue #566): GitHub provisions that hostname's
+certificate separately from the apex's, and once its renewal stalled past expiry
+— unwatched, because the apex's own certificate had renewed and nothing read the
+`www` one — the Pages edge served the `*.github.io` certificate there, whose
+expiry is not that hostname's. The `www` certificate is held to the same 14-day
+threshold, and a certificate that does not cover the hostname is reported as the
+unprovisioned shape instead of being read as the hostname's remaining lifetime.
+It sends nothing beyond the handshake, and a
+certificate-expiry failure flows into the same `availability-alert` tracking issue
+as a probe failure.
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one
 issue titled `availability: live-site probe failing`, or comments on it with the run
@@ -820,11 +1137,58 @@ Traffic analytics and shortcut usage tracking are not configured. Adding them
 requires an operator to choose a backend/property and settle privacy and consent
 requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73)).
 
+## Contributor-story solicitation
+
+The `/stories/` page publishes only evidenced stories, and its intake is
+pull-based — issues labelled `contributor-story` in hivecommons/hive — so the
+queue fills only when somebody asks. That asking is standing, not ad hoc
+(issue #493): once a month, the Link check workflow's `story-solicitation` job
+runs `node scripts/story-solicitation.mjs`, which lists the human authors of
+pull requests merged in the last 45 days across the eight org repos the page's
+own "By the numbers" section documents (`hive`, `docs`, `pluk`, `hotshot`,
+`promptargs`, `rationguard`, `dibs`, `crux`), drops the GitHub handles that
+already have a story card and the maintainers listed in `OWNERS`, and opens or
+refreshes one tracking issue listing the remaining candidates — each with a
+link to the merged pull request that is their public evidence — plus the
+production adopters named in `llms.txt`. The job runs only on the monthly
+schedule and manual dispatch, and can be run between months with
+`gh workflow run links.yml --repo hivecommons/hivecommons.github.io`. The job
+only maintains the board: the invitation itself stays human, and the
+[solicitation runbook](runbooks/story-solicitation.md) covers how to send one,
+what the evidence bar is, and how a submitted story becomes a card.
+
+## Project listing drift
+
+The site is the declared discovery surface for Hive Commons projects — the project
+cards on `projects/index.html` for people, `llms.txt` for LLM crawlers — but until #494 nothing compared either
+surface with the org's actual repositories: `scripts/llms-txt.test.mjs` and
+`scripts/jsonld-contract.test.mjs` keep the cards, the bullets and the JSON-LD nodes equal
+to each other, so a project that shipped unlisted (quorum in #390, Quorum Companion in
+#477, buzzsaw and forager in #479) stayed undiscoverable from hivecommons.dev until someone
+hand-filed an issue after the fact. On the same weekly scheduled run that does the full link
+check — and on manual dispatch, which only reports — the workflow's `listing-drift` job runs
+`node scripts/project-drift.mjs`, which lists the org's public repositories, keeps those that
+ship (a release, or a docs presence via a homepage or GitHub Pages), subtracts the
+repositories the site already lists (by project-card or `llms.txt` name, by repository link,
+by homepage link, or by the site path a Pages repo serves) and the deliberately unlisted
+names recorded in `scripts/project-drift-allowlist.txt`, and reports what remains.
+
+Drift is a finding, not a red run: on scheduled runs the job opens or comments on one issue
+titled `project listing drift: shipping repositories unlisted on hivecommons.dev`, and
+closes that issue once every shipping repository is listed again — the same tracking-issue
+pattern the availability and weekly-link alerts use. A repository named there means a
+decision, not a bug: list it, or record it as deliberately unlisted; the
+[project listing drift runbook](runbooks/project-listing-drift.md) walks through both. The
+job runs only on the weekly schedule and manual dispatch, never on a pull request or push:
+a contributor's PR must not run the check or file issues, and the check reads live org
+state, not the PR's tree. `scripts/project-drift.test.mjs` pins the listing rules, the
+shipping filter and the job's `links.yml` contract.
+
 ## Repository automation
 
-**OpenSSF Scorecard** (`.github/workflows/scorecard.yml`) — Runs OpenSSF security scorecard analysis on every push to `main`, weekly (cron `23 5 * * 1`), and on manual dispatch from the Actions tab. Results are published to GitHub's code scanning dashboard.
+**OpenSSF Scorecard** (`.github/workflows/scorecard.yml`) — Runs OpenSSF security scorecard analysis on every push to `main`, weekly (cron `23 5 * * 1`), and on manual dispatch from the Actions tab. Results are published to GitHub's code scanning dashboard. When the weekly scheduled run fails, the workflow opens (or comments on) one tracking issue, `scorecard: weekly scheduled run failing`, and closes that issue on the first green scheduled run, mirroring the Link check workflow's alert and recovery behaviour.
 
-**FOSSA license scan** (`.github/workflows/fossa.yml`) — Uploads the repository to the CNCF FOSSA instance on every push to `main` and every pull request targeting `main`, and on manual dispatch from the Actions tab. Pull requests also run a license policy test. The scan is skipped when the `FOSSA_API_KEY` secret is not configured.
+**FOSSA license scan** (`.github/workflows/fossa.yml`) — Uploads the repository to the CNCF FOSSA instance on every push to `main` and every pull request targeting `main`, and on manual dispatch from the Actions tab. Pull requests also run a license policy test. The scan is skipped when the `FOSSA_API_KEY` secret is not configured — on pull requests, where forks cannot read the secret. A push to `main` without the key fails the scan instead of skipping it, so a revoked key cannot silently disable license scanning ([#501](https://github.com/hivecommons/hivecommons.github.io/issues/501)).
 
 **Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`.
 

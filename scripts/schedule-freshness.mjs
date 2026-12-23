@@ -6,8 +6,11 @@
 // disables scheduled workflows in a public repository after 60 days without
 // activity, and a workflow can be disabled by hand in the Actions tab. This tool
 // asks the Actions API, for every committed workflow that declares a
-// `schedule:`, whether it is still `active` and whether its latest scheduled run
-// is younger than twice its cron cadence, and fails naming each one that is not.
+// `schedule:`, whether it is still `active`, whether its latest scheduled run
+// is younger than twice its cron cadence, and whether that run concluded in
+// failure — a workflow that fails every week stays active and fresh while its
+// alert issue goes unread, so a red latest run is a freshness problem too — and
+// fails naming each workflow that misses any of the three.
 // links.yml runs it on pushes to main, the moment activity resumes after a
 // quiet period. Zero dependencies; needs `gh` with a token that can read
 // Actions. See runbooks/availability-failure.md for recovery.
@@ -27,13 +30,18 @@ export function scheduleCrons(yaml) {
 }
 
 // Hours between two firings of a cron, for the shapes the workflows use:
-// hourly (`M * * * *`), every N hours (`M */N * * *`), daily (`M H * * *`) and
-// weekly (`M H * * D`). Undefined for anything else, so the caller reports it
-// rather than guessing a cadence.
+// hourly (`M * * * *`), every N hours (`M */N * * *`), daily (`M H * * *`),
+// weekly (`M H * * D`) and monthly (`M H D * *`, the story-solicitation board
+// refresh, whose longest 1st-to-1st gap is 31 days). Undefined for anything
+// else, so the caller reports it rather than guessing a cadence.
 export function cronIntervalHours(cron) {
   const f = cron.trim().split(/\s+/);
-  if (f.length !== 5 || !/^\d{1,2}$/.test(f[0]) || f[2] !== "*" || f[3] !== "*") return undefined;
-  const [, hour, , , dow] = f;
+  if (f.length !== 5 || !/^\d{1,2}$/.test(f[0]) || f[3] !== "*") return undefined;
+  const [, hour, dom, , dow] = f;
+  if (/^\d{1,2}$/.test(dom)) {
+    return dow === "*" && /^\d{1,2}$/.test(hour) ? 31 * 24 : undefined;
+  }
+  if (dom !== "*") return undefined;
   if (/^[0-7]$/.test(dow) && /^\d{1,2}$/.test(hour)) return 168;
   if (dow !== "*") return undefined;
   if (hour === "*") return 1;
@@ -42,10 +50,16 @@ export function cronIntervalHours(cron) {
   return /^\d{1,2}$/.test(hour) ? 24 : undefined;
 }
 
+// Run conclusions that mean the scheduled run was red. `failure` is the plain
+// red run; `timed_out` and `startup_failure` are the same verdict by another
+// name. `cancelled` is a human's choice, `action_required` waits on one, and
+// null means the run is still in progress — none of those is a failure here.
+const RED_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
+
 // Problems for the scheduled workflows. `scheduled` is [{ path, crons }] from
 // the tree; `apiWorkflows` the Actions API's `workflows` list ({ path, state });
 // `latestRuns` maps a path to its newest `event=schedule` run ({ created_at,
-// html_url }) or null; `now` is a Date.
+// html_url, conclusion }) or null; `now` is a Date.
 export function freshnessProblems({ scheduled, apiWorkflows, latestRuns, now }) {
   const problems = [];
   if (!scheduled.length) return ["no committed workflow declares a `schedule:` trigger, so nothing was checked"];
@@ -74,6 +88,14 @@ export function freshnessProblems({ scheduled, apiWorkflows, latestRuns, now }) 
     const ageHours = (now - new Date(run.created_at)) / HOUR_MS;
     if (!(ageHours <= maxHours)) {
       problems.push(`${path} last ran on schedule at ${run.created_at} (${Math.floor(ageHours)} h ago, limit ${maxHours} h): ${run.html_url}`);
+    }
+    // A red latest run is fresh but broken: the workflow fires on cadence and
+    // fails every time, so the age check above passes forever while whatever
+    // the workflow was watching goes stale (Scorecard's code-scanning results,
+    // the availability probe's outage signal). Cancelled and in-progress runs
+    // (conclusion null or "cancelled") are not failures.
+    if (RED_CONCLUSIONS.has(run.conclusion)) {
+      problems.push(`${path} last ran on schedule at ${run.created_at} and concluded in ${run.conclusion}: ${run.html_url}`);
     }
   }
   return problems;
@@ -106,7 +128,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const problems = freshnessProblems({ scheduled, apiWorkflows, latestRuns, now: new Date() });
   for (const { path } of scheduled) {
     const run = latestRuns[path];
-    console.log(`${path}: ${apiWorkflows.find((w) => w.path === path)?.state ?? "not listed"}, last scheduled run ${run?.created_at ?? "none"}`);
+    console.log(`${path}: ${apiWorkflows.find((w) => w.path === path)?.state ?? "not listed"}, last scheduled run ${run?.created_at ?? "none"}${run?.conclusion ? ` (${run.conclusion})` : ""}`);
   }
   for (const p of problems) console.log(`::error::${p}`);
   process.exit(problems.length ? 1 : 0);

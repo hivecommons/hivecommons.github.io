@@ -27,8 +27,61 @@
 // same-origin url() those stylesheets reference (the self-hosted fonts) —
 // derived from the checkout so the asset list cannot rot, and the runbook
 // must say the job probes assets and cover the asset-failure symptom.
+// Every probe speaks TLS, so nothing notices when the Pages "Enforce HTTPS"
+// toggle is off and the insecure origin serves the site over plain HTTP
+// (#502): the job must also fetch the insecure apex origin and require the
+// enforcement redirect — a 301/308 whose Location starts with https://, read
+// from the response headers — counting the failure into the same summary,
+// and the runbook must say the job probes the insecure origin and cover the
+// enforcement symptom.
+// Every URL the loop probes is on the apex origin, and check-links.sh
+// normalizes www URLs to the apex, so nothing watched the non-apex origin
+// visitors actually type (#496): www.hivecommons.dev resolved to the Pages
+// servers while the edge presented the *.github.io certificate — a browser
+// security error for every www visitor before any HTTP response, with every
+// scheduled check green. The job must also probe the www origin and fail
+// unless it answers over valid TLS with Pages' redirect to the apex, and
+// the runbook must name that probe and cover the symptom.
+// Those checks still cannot see a removed featured talk (#510): the talks
+// are youtube-nocookie.com embeds, and that embed endpoint answers HTTP 200
+// with an error player for a video that was deleted or made private, so a
+// page probe, a body check and an asset fetch all pass while the section
+// that carries the org's external proof points shows YouTube's "Video
+// unavailable" frame. The probe must therefore also ask YouTube's oEmbed
+// endpoint — the one keyless endpoint that distinguishes playability (200
+// for an available video, 400 for a nonexistent id) — about every embedded
+// video, with the ids derived from the committed tree so the list cannot
+// rot when a talk is added, moved or replaced, an unavailable video
+// counting into the job's failure summary, and the runbook saying the job
+// probes the talks and covering the unavailable-talk symptom.
+// The probe still stops at the shortcut redirect pages (#487): a visitor
+// following a shortcut lands on the page's meta-refresh target — an external
+// service none of the probes above requests — so an expired Discord invite
+// or a moved Google document kept every 6-hourly check green for up to a
+// week (destination reachability was checked only by the weekly, or
+// warning-only PR, link check). The job must therefore derive every
+// committed redirect page's refresh target from the checkout (reading the
+// committed page, not make-redirects.sh's MAP, so a page that drifted from
+// the MAP is caught too), HTML-unescape it (the generator escapes & into the
+// page), probe each distinct destination, and fail unless it answers one of
+// the statuses the workflow's DEST_STATUS_ALLOW entry declares for it — a
+// destination with no entry failing rather than being silently skipped, the
+// allowlist covering exactly the committed destinations (no stale entries,
+// and only 2xx/3xx codes: allowlisting a 4xx or 5xx would allowlist away the
+// outage the probe exists to catch), and the runbook saying the job probes
+// destinations and covering the failing-destination symptom.
+// The gate is one unit split across four files so concurrent PRs stop
+// colliding on a single 1750-line file (#561): this file keeps the shared
+// parsing helpers, the constants below and the probe-list and runbook-naming
+// rules with their fixtures; the response-body checks live in
+// availability-probes-content.test.mjs, the rendering-asset and featured-talk
+// probes in availability-probes-assets.test.mjs, and the origin-level checks
+// (insecure origin, www origin, slow origins, shortcut destinations) in
+// availability-probes-origins.test.mjs. The sibling files import the helpers
+// and constants from here; every function keeps its export and every test
+// moved with the code it covers, so the split changes no behaviour.
 // Each rule has a fixture self-test. Zero dependencies.
-// Usage: node --test scripts/availability-probes.test.mjs
+// Usage: node --test scripts/availability-probes*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -36,11 +89,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "..");
-const SITE_ORIGIN = "https://hivecommons.dev";
-const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
-const CHECKER = join(ROOT, "scripts", "check-links.sh");
-const RUNBOOK = join(ROOT, "runbooks", "availability-failure.md");
+// Exported for the three sibling files of the gate (see the header), which
+// import them instead of recomputing them, so the whole gate shares one
+// notion of where the checkout root and the probed artifacts live.
+export const ROOT = join(HERE, "..");
+export const SITE_ORIGIN = "https://hivecommons.dev";
+export const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
+export const CHECKER = join(ROOT, "scripts", "check-links.sh");
+export const RUNBOOK = join(ROOT, "runbooks", "availability-failure.md");
 
 // --- parsing ---------------------------------------------------------------
 
@@ -175,178 +231,6 @@ export function runbookProblems(urls, markdown) {
   }
   for (const path of named) {
     if (!probed.includes(path)) problems.push(`the runbook intro names ${path} but the job does not probe it`);
-  }
-  return problems;
-}
-
-// A 200 is not proof the right bytes were served (#439): a parked domain or a
-// placeholder page answers 200 too. The probe must keep each fetched body and
-// fail on wrong content, with both expected markers derived from the checkout
-// in the same job so they cannot rot when the page or the pattern is edited:
-// the soft-404 pattern comes from scripts/check-links.sh (one definition, not
-// a second copy in the workflow) and is applied to every probed page but
-// /404.html, the one page meant to carry not-found wording; the homepage must
-// carry the committed index.html's <title>.
-export function bodyCheckProblems(yaml, { checker, indexHtml } = {}) {
-  const problems = [];
-  const job = /^\s{2}availability:\s*$([\s\S]*?)(?=^\s{2}\S|(?![\s\S]))/m.exec(yaml);
-  if (!job) return ["links.yml has no availability job"];
-  if (!/uses:\s*["']?actions\/checkout@/.test(job[1])) {
-    problems.push("availability job does not check out the repository: the homepage <title> and the soft-404 pattern are read from the committed tree");
-  }
-  const script = availabilityScript(yaml);
-  if (!script) return [...problems, "availability job has no `run: |` script to check"];
-  if (/--output\s+\/dev\/null/.test(script)) {
-    problems.push("the probe discards the response body (--output /dev/null): a wrong-content 200 passes the status check");
-  }
-  if (!/SOFT_404_RE=.*check-links\.sh/.test(script)) {
-    problems.push("the probe does not derive SOFT_404_RE from scripts/check-links.sh (one definition; a copy hardcoded in the workflow rots)");
-  }
-  // Lines applying SOFT_404_RE to a stylesheet (the rendering-asset probe,
-  // #484) carry the `*.css` scope and are not page probes: no 404.html skip
-  // applies to them.
-  const softLines = script.split("\n").filter((l) => l.includes('grep -Eq "$SOFT_404_RE"') && !l.includes("*.css"));
-  if (!softLines.length) {
-    problems.push('the probe does not apply SOFT_404_RE to the fetched page body (grep -Eq "$SOFT_404_RE")');
-  }
-  for (const line of softLines) {
-    if (!/!=.*404\.html/.test(line)) {
-      problems.push("the soft-404 check must skip /404.html, the one probed page meant to carry not-found wording");
-    }
-  }
-  if (!/expected_title=.*index\.html/.test(script)) {
-    problems.push("the probe does not derive the homepage's expected <title> from the committed index.html");
-  }
-  const titleLines = script.split("\n").filter((l) => /grep[^\n]*<title>\$expected_title<\/title>/.test(l));
-  if (!titleLines.length) {
-    problems.push("the probe does not assert that the homepage body carries the expected <title>");
-  }
-  for (const line of titleLines) {
-    if (!/==[^\n]*https:\/\/hivecommons\.dev\//.test(line)) {
-      problems.push("the <title> assertion must be scoped to the homepage probe (== https://hivecommons.dev/)");
-    }
-  }
-  if (checker !== undefined && !/^SOFT_404_RE="[^"]+"/m.test(checker)) {
-    problems.push('scripts/check-links.sh no longer defines SOFT_404_RE="..."; the workflow derivation and this rule both need it');
-  }
-  if (indexHtml !== undefined && !/<title>[^<]*<\/title>/.test(indexHtml)) {
-    problems.push("index.html has no <title> for the probe to require on the live homepage");
-  }
-  return problems;
-}
-
-// The probe can now fail on a 200 with wrong content; the runbook's triage
-// table must tell the on-call what that symptom is and what to do about it.
-export function runbookWrongContentProblems(markdown) {
-  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
-  if (!rows.some((l) => /200 with wrong content/i.test(l))) {
-    return ["runbooks/availability-failure.md has no triage row for a 200 with wrong content (the probe now fails on it)"];
-  }
-  return [];
-}
-
-// --- rendering assets (#484) ------------------------------------------------
-
-// The homepage's same-origin stylesheet hrefs: the href of every
-// <link rel="stylesheet"> whose value is root-relative. A stylesheet on
-// another origin is check-links.sh's external-link job, not a rendering
-// asset of ours the live probe must fetch.
-export function indexStylesheetHrefs(html) {
-  const hrefs = [];
-  for (const tag of html.matchAll(/<link\b[^>]*>/gi)) {
-    if (!/\brel\s*=\s*["']stylesheet["']/i.test(tag[0])) continue;
-    const href = /\bhref\s*=\s*["']([^"']*)["']/i.exec(tag[0]);
-    if (href && /^\/[^/]/.test(href[1])) hrefs.push(href[1]);
-  }
-  return hrefs;
-}
-
-// The same-origin file paths a stylesheet references through url(): the
-// self-hosted fonts. Data: URIs (quoted or not) and non-root-relative refs
-// are not live-site paths to probe. A quoted data: URI containing quote
-// characters does not match at all, which drops it the same way.
-export function stylesheetUrlPaths(css) {
-  return [...css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)]
-    .map((m) => m[1])
-    .filter((p) => /^\/[^/]/.test(p) && !p.startsWith("data:"));
-}
-
-// A 200 page with the right <title> still renders unstyled or non-functional
-// when the assets it needs are 404'd or wrong on the deployed origin (#484):
-// the viewport job renders the committed tree from a local server, pre-deploy,
-// so it cannot see a live-only break. The availability job must therefore
-// also fetch the homepage's rendering assets, derived from the checkout the
-// way the body markers are so the list cannot rot: every same-origin
-// <link rel="stylesheet"> href in index.html plus every same-origin url()
-// those stylesheets reference (the self-hosted fonts). Each asset is probed
-// for 200 with a non-empty body; a stylesheet is additionally checked against
-// the soft-404 pattern (an error page served where CSS belongs is the
-// wrong-content asset shape), and an asset failure must count into the job's
-// failure summary. With root set, every derived path must also resolve to a
-// committed file: the derivation reads the checkout, so a href or url()
-// naming a missing file is drift this gate reports.
-export function assetProbeProblems(yaml, { indexHtml, cssFiles = {}, root = null } = {}) {
-  const problems = [];
-  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
-  const script = availabilityScript(yaml);
-  if (!script) return ["availability job has no `run: |` script to check"];
-  const lines = script.split("\n");
-  if (!lines.some((l) => l.includes("sed") && l.includes('rel="stylesheet"') && l.includes("index.html"))) {
-    problems.push('the probe does not derive the homepage\'s stylesheet hrefs from the committed index.html (a hardcoded asset list rots when a stylesheet is added or renamed)');
-  }
-  if (!lines.some((l) => l.includes("sed") && l.includes("url("))) {
-    problems.push("the probe does not derive the url() references (the self-hosted fonts) from the committed stylesheets");
-  }
-  if (!lines.some((l) => l.includes("grep") && l.includes("^/[^/]"))) {
-    problems.push("the asset derivation does not keep only same-origin root-relative paths (grep -E '^/[^/]'): a data: URI or foreign-origin url() would be probed as a live path");
-  }
-  if (!lines.some((l) => l.includes("::error::Live asset"))) {
-    problems.push("the probe reports no Live asset errors: a 404'd or wrong-content rendering asset would pass silently");
-  }
-  if (!lines.some((l) => l.includes('! -s "$body"'))) {
-    problems.push('the asset probe does not fail on an empty body ([[ ! -s "$body" ]]): a 200 with no bytes is a broken asset');
-  }
-  if (!lines.some((l) => l.includes("*.css") && l.includes("SOFT_404_RE"))) {
-    problems.push("the asset probe does not apply SOFT_404_RE to stylesheets (an error page served where CSS belongs is the wrong-content asset shape)");
-  }
-  if (!/probed \+ asset_probed/.test(script)) {
-    problems.push("the final failure summary does not count the probed rendering assets alongside the pages");
-  }
-  if (indexHtml !== undefined) {
-    const hrefs = indexStylesheetHrefs(indexHtml);
-    if (!hrefs.length) {
-      problems.push('index.html declares no same-origin <link rel="stylesheet"> href for the probe to fetch');
-    }
-    if (root !== null) {
-      for (const href of hrefs) {
-        if (!siteUrlToFile(SITE_ORIGIN + href, root)) {
-          problems.push(`${href} (a stylesheet index.html links) is not a committed file`);
-        }
-      }
-    }
-    for (const href of Object.keys(cssFiles)) {
-      for (const p of stylesheetUrlPaths(cssFiles[href])) {
-        if (root !== null && !siteUrlToFile(SITE_ORIGIN + p, root)) {
-          problems.push(`${p} (referenced by ${href}) is not a committed file`);
-        }
-      }
-    }
-  }
-  return problems;
-}
-
-// The probe can now fail on a 404'd, empty or wrong-content rendering asset;
-// the runbook intro must say the job fetches assets (not only pages) and its
-// triage table must cover the symptom.
-export function runbookAssetProblems(markdown) {
-  const problems = [];
-  const intro = markdown.split(/^## /m)[0];
-  if (!/rendering asset|stylesheet/i.test(intro)) {
-    problems.push("the runbook intro does not say the availability job also probes the homepage's rendering assets (its stylesheet and fonts)");
-  }
-  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
-  if (!rows.some((l) => /asset/i.test(l) && /404|empty|wrong/i.test(l))) {
-    problems.push("runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)");
   }
   return problems;
 }
@@ -564,276 +448,6 @@ test("fixture: a probed path the runbook omits, a runbook path the job dropped, 
   assert.ok(!runbookProblems(GOOD_RUNBOOK_LIST, GOOD_RUNBOOK).some((x) => x.includes("/never-probed/")));
 });
 
-const BODY_CHECK_YAML = `name: x
-jobs:
-  availability:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check live Pages availability
-        shell: bash
-        run: |
-          SOFT_404_RE="$(sed -n 's/^SOFT_404_RE="\\([^"]*\\)".*$/\\1/p' scripts/check-links.sh)"
-          expected_title="$(sed -n 's/^.*<title>\\(.*\\)<\\/title>.*/\\1/p' index.html | head -n 1)"
-          body="$(mktemp)"
-          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
-            status=$(curl --silent --show-error --output "$body" \\
-              --write-out '%{http_code}' "$url" || true)
-            if [[ "$status" != 200 ]]; then
-              continue
-            fi
-            if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then
-              continue
-            fi
-            if [[ "$url" == https://hivecommons.dev/ ]] && ! grep -qF "<title>$expected_title</title>" "$body"; then
-              continue
-            fi
-          done
-          exit 1
-  links:
-    steps:
-      - run: for url in https://example.com/; do echo "$url"; done
-`;
-
-const BODY_CHECKER = 'SOFT_404_RE="Page Not Found"\n';
-const BODY_INDEX = "<!doctype html>\n<title>Hive Commons</title>\n";
-
-test("fixture: availabilityScript returns the availability job's run block, preamble first, YAML indent stripped", () => {
-  const script = availabilityScript(BODY_CHECK_YAML);
-  assert.ok(script, "the fixture has a run: | block");
-  assert.match(script, /^SOFT_404_RE=/, "the preamble comes before the loop");
-  assert.match(script, /for url in /);
-  assert.ok(!/^\s/.test(script), "the YAML indent is stripped from the first line");
-  assert.ok(script.split("\n").every((l) => !/^ {10}/.test(l)), "the YAML indent is stripped from every line");
-  assert.equal(availabilityScript(BODY_CHECK_YAML.replace("  availability:", "  other:")), null, "no availability job");
-  assert.equal(availabilityScript(BODY_CHECK_YAML.replace("run: |", "run: echo hi")), null, "no run: | block");
-});
-
-test("fixture: a probe that checks out, keeps the body and derives both markers from the checkout passes", () => {
-  assert.deepEqual(bodyCheckProblems(BODY_CHECK_YAML, { checker: BODY_CHECKER, indexHtml: BODY_INDEX }), []);
-});
-
-test("fixture: an absent availability job, a run-less job and an empty run block are reported, not crashed on", () => {
-  assert.deepEqual(bodyCheckProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
-  const noRun = BODY_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
-  const p = bodyCheckProblems(noRun);
-  assert.deepEqual(p, ["availability job has no `run: |` script to check"], p.join("\n"));
-  const emptyRun = "name: x\njobs:\n  availability:\n    steps:\n      - name: probe\n        run: |\n  links:\n    steps:\n      - run: echo hi\n";
-  assert.equal(availabilityScript(emptyRun), null);
-  const p2 = bodyCheckProblems(emptyRun);
-  assert.deepEqual(p2, [
-    "availability job does not check out the repository: the homepage <title> and the soft-404 pattern are read from the committed tree",
-    "availability job has no `run: |` script to check",
-  ], p2.join("\n"));
-});
-
-test("fixture: a missing checkout or a discarded body is reported", () => {
-  const noCheckout = BODY_CHECK_YAML.replace(/      - uses: actions\/checkout@[^\n]*\n        with:\n          persist-credentials: false\n/, "");
-  const p1 = bodyCheckProblems(noCheckout, { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(p1, ["availability job does not check out the repository: the homepage <title> and the soft-404 pattern are read from the committed tree"], p1.join("\n"));
-  const discarded = BODY_CHECK_YAML.replace('--output "$body"', "--output /dev/null");
-  const p2 = bodyCheckProblems(discarded, { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(p2, ["the probe discards the response body (--output /dev/null): a wrong-content 200 passes the status check"], p2.join("\n"));
-});
-
-test("fixture: a soft-404 pattern that is hardcoded, unapplied, or applied to the 404 page is reported", () => {
-  const hardcoded = bodyCheckProblems(BODY_CHECK_YAML.replace(/SOFT_404_RE=.*\n/, 'SOFT_404_RE="Page Not Found"\n'), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(hardcoded, ["the probe does not derive SOFT_404_RE from scripts/check-links.sh (one definition; a copy hardcoded in the workflow rots)"], hardcoded.join("\n"));
-  const unapplied = bodyCheckProblems(BODY_CHECK_YAML.replace('if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then\n', "true\n"), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(unapplied, ['the probe does not apply SOFT_404_RE to the fetched page body (grep -Eq "$SOFT_404_RE")'], unapplied.join("\n"));
-  const unguarded = bodyCheckProblems(BODY_CHECK_YAML.replace('if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then', 'if grep -Eq "$SOFT_404_RE" "$body"; then'), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(unguarded, ["the soft-404 check must skip /404.html, the one probed page meant to carry not-found wording"], unguarded.join("\n"));
-});
-
-test("fixture: a <title> assertion that is missing, underived or unscoped is reported", () => {
-  const underived = bodyCheckProblems(BODY_CHECK_YAML.replace(/expected_title=.*\n/, 'expected_title="Hive Commons"\n'), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(underived, ["the probe does not derive the homepage's expected <title> from the committed index.html"], underived.join("\n"));
-  const missing = bodyCheckProblems(BODY_CHECK_YAML.replace('if [[ "$url" == https://hivecommons.dev/ ]] && ! grep -qF "<title>$expected_title</title>" "$body"; then\n', "true\n"), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(missing, ["the probe does not assert that the homepage body carries the expected <title>"], missing.join("\n"));
-  const unscoped = bodyCheckProblems(BODY_CHECK_YAML.replace('if [[ "$url" == https://hivecommons.dev/ ]] && ! grep -qF "<title>$expected_title</title>" "$body"; then', 'if ! grep -qF "<title>$expected_title</title>" "$body"; then'), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
-  assert.deepEqual(unscoped, ["the <title> assertion must be scoped to the homepage probe (== https://hivecommons.dev/)"], unscoped.join("\n"));
-});
-
-test("fixture: a checker without SOFT_404_RE or an index.html without a <title> is reported", () => {
-  const noPattern = bodyCheckProblems(BODY_CHECK_YAML, { checker: "echo hi\n", indexHtml: BODY_INDEX });
-  assert.deepEqual(noPattern, ['scripts/check-links.sh no longer defines SOFT_404_RE="..."; the workflow derivation and this rule both need it'], noPattern.join("\n"));
-  const noTitle = bodyCheckProblems(BODY_CHECK_YAML, { checker: BODY_CHECKER, indexHtml: "<p>no title</p>\n" });
-  assert.deepEqual(noTitle, ["index.html has no <title> for the probe to require on the live homepage"], noTitle.join("\n"));
-});
-
-test("fixture: a triage row for a 200 with wrong content passes; prose mentions and missing rows do not", () => {
-  const row = "# Runbook\n\n| Symptom | Cause | Action |\n|---|---|---|\n| 200 with wrong content | parked domain | compare the body with the committed page |\n";
-  assert.deepEqual(runbookWrongContentProblems(row), []);
-  const missing = "runbooks/availability-failure.md has no triage row for a 200 with wrong content (the probe now fails on it)";
-  assert.deepEqual(runbookWrongContentProblems("# Runbook\n\n| Symptom | Cause |\n|---|---|\n| 5xx | degradation |\n"), [missing]);
-  assert.deepEqual(runbookWrongContentProblems("The probe may report a 200 with wrong content, but only in prose.\n"), [missing]);
-});
-
-const ASSET_CHECK_YAML = `name: x
-jobs:
-  availability:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check live Pages availability
-        shell: bash
-        run: |
-          SOFT_404_RE="$(sed -n 's/^SOFT_404_RE="\\([^"]*\\)".*$/\\1/p' scripts/check-links.sh)"
-          expected_title="$(sed -n 's/^.*<title>\\(.*\\)<\\/title>.*/\\1/p' index.html | head -n 1)"
-          stylesheets="$(sed -n 's/^.*<link rel="stylesheet"[^>]*href="\\([^"]*\\)".*$/\\1/p' index.html | tr -d "\\"'" | grep -E '^/[^/]' | sort -u || true)"
-          asset_paths="$stylesheets"
-          while read -r css; do
-            refs="$(sed -n 's/.*url(\\([^)]*\\)).*$/\\1/p' "\${css#/}" | tr -d "\\"'" | grep -E '^/[^/]' || true)"
-            asset_paths="$asset_paths $refs"
-          done <<< "$stylesheets"
-          body="$(mktemp)"
-          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
-            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$url" || true)
-          done
-          asset_probed=0
-          for path in $asset_paths; do
-            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$url" || true)
-            asset_probed=$((asset_probed + 1))
-            if [[ "$status" != 200 ]]; then
-              echo "::error::Live asset $url returned HTTP $status (expected 200)"
-              failed=$((failed + 1))
-              continue
-            fi
-            if [[ ! -s "$body" ]]; then
-              echo "::error::Live asset $url returned HTTP 200 with an empty body"
-              failed=$((failed + 1))
-              continue
-            fi
-            if [[ "$path" == *.css ]] && grep -Eq "$SOFT_404_RE" "$body"; then
-              echo "::error::Live asset $url returned HTTP 200 with an error-page body (soft 404)"
-              failed=$((failed + 1))
-              continue
-            fi
-          done
-          echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets"
-  links:
-    steps:
-      - run: for url in https://example.com/; do echo "$url"; done
-`;
-
-const ASSET_INDEX = `<!doctype html>
-<html>
-<head>
-  <title>Hive Commons</title>
-  <link rel="stylesheet" href="/style.css">
-</head>
-</html>
-`;
-
-const ASSET_CSS = `@font-face {
-  src: url(/assets/fonts/a.woff2) format('woff2');
-}
-b { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"); }
-c { background: url("/assets/img/b.png"); }
-`;
-
-test("fixture: indexStylesheetHrefs keeps same-origin stylesheet hrefs in either attribute order and drops the rest", () => {
-  assert.deepEqual(indexStylesheetHrefs(ASSET_INDEX), ["/style.css"]);
-  assert.deepEqual(indexStylesheetHrefs('<link href="/a.css" rel="stylesheet">'), ["/a.css"]);
-  assert.deepEqual(indexStylesheetHrefs('<link rel="stylesheet" href="https://cdn.example/x.css">'), []);
-  assert.deepEqual(indexStylesheetHrefs('<link rel="stylesheet" href="rel.css">'), []);
-  assert.deepEqual(indexStylesheetHrefs('<link rel="icon" href="/favicon.ico">'), []);
-});
-
-test("fixture: stylesheetUrlPaths keeps same-origin url() refs and drops data: URIs in every quoting shape", () => {
-  assert.deepEqual(stylesheetUrlPaths(ASSET_CSS), ["/assets/fonts/a.woff2", "/assets/img/b.png"]);
-  assert.deepEqual(stylesheetUrlPaths("a { background: url(data:image/gif;base64,AAA) }"), []);
-  assert.deepEqual(stylesheetUrlPaths('a { background: url("data:image/gif;base64,AAA") }'), []);
-  assert.deepEqual(stylesheetUrlPaths("a { src: url('rel.woff2') }"), []);
-});
-
-test("fixture: a probe that derives stylesheets, font refs and asset checks from the checkout passes", () => {
-  assert.deepEqual(assetProbeProblems(ASSET_CHECK_YAML, { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } }), []);
-});
-
-test("fixture: a hardcoded asset list, a missing derivation or a missing same-origin filter is reported", () => {
-  const hardcoded = ASSET_CHECK_YAML.replace(
-    /          stylesheets=".*\n          asset_paths=".*\n          while read -r css; do\n            refs=".*\n            asset_paths=".*\n          done <<< "\$stylesheets"\n/,
-    "          asset_paths=\"/style.css\"\n",
-  );
-  const pHard = assetProbeProblems(hardcoded, { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } });
-  assert.ok(pHard.some((x) => x.includes("does not derive the homepage's stylesheet hrefs")), pHard.join("\n"));
-  assert.ok(pHard.some((x) => x.includes("does not derive the url() references")), pHard.join("\n"));
-  const noFonts = assetProbeProblems(ASSET_CHECK_YAML.replace(/            refs=".*\n/, ""), { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } });
-  assert.ok(noFonts.some((x) => x.includes("does not derive the url() references")), noFonts.join("\n"));
-  const noFilter = assetProbeProblems(ASSET_CHECK_YAML.split("| grep -E '^/[^/]'").join(""), { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } });
-  assert.ok(noFilter.some((x) => x.includes("same-origin root-relative paths")), noFilter.join("\n"));
-});
-
-test("fixture: an asset probe whose checks or failure count go missing is reported", () => {
-  const silent = assetProbeProblems(
-    ASSET_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Live asset")).join("\n"),
-    { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } },
-  );
-  assert.ok(silent.some((x) => x.includes("reports no Live asset errors")), silent.join("\n"));
-  const noEmpty = assetProbeProblems(ASSET_CHECK_YAML.replace('if [[ ! -s "$body" ]]; then', "if false; then"), { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } });
-  assert.ok(noEmpty.some((x) => x.includes("empty body")), noEmpty.join("\n"));
-  const noCssCheck = assetProbeProblems(ASSET_CHECK_YAML.replace('if [[ "$path" == *.css ]] && grep -Eq "$SOFT_404_RE" "$body"; then', "if false; then"), { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } });
-  assert.ok(noCssCheck.some((x) => x.includes("SOFT_404_RE to stylesheets")), noCssCheck.join("\n"));
-  const noSummary = assetProbeProblems(ASSET_CHECK_YAML.replace("$((probed + asset_probed)) probed pages and rendering assets", "$probed probed pages"), { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS } });
-  assert.ok(noSummary.some((x) => x.includes("does not count the probed rendering assets")), noSummary.join("\n"));
-});
-
-test("fixture: an index.html without a same-origin stylesheet is reported", () => {
-  const p = assetProbeProblems(ASSET_CHECK_YAML, { indexHtml: "<!doctype html><title>x</title>\n", cssFiles: {} });
-  assert.deepEqual(p, ['index.html declares no same-origin <link rel="stylesheet"> href for the probe to fetch'], p.join("\n"));
-});
-
-test("fixture: with a root, a stylesheet href or url() ref that resolves to no committed file is reported", () => {
-  // The fixture paths name files ROOT deliberately does not commit, so the
-  // resolution runs for real without the fixture writing anything.
-  const indexHtml = '<!doctype html><title>x</title><link rel="stylesheet" href="/nope.css">\n';
-  const p1 = assetProbeProblems(ASSET_CHECK_YAML, { indexHtml, cssFiles: {}, root: ROOT });
-  assert.deepEqual(p1, ["/nope.css (a stylesheet index.html links) is not a committed file"], p1.join("\n"));
-  const p2 = assetProbeProblems(ASSET_CHECK_YAML, { indexHtml: ASSET_INDEX, cssFiles: { "/style.css": ASSET_CSS }, root: ROOT });
-  assert.deepEqual(p2, [
-    "/assets/fonts/a.woff2 (referenced by /style.css) is not a committed file",
-    "/assets/img/b.png (referenced by /style.css) is not a committed file",
-  ], p2.join("\n"));
-});
-
-test("fixture: an absent availability job or run block is reported, not crashed on", () => {
-  assert.deepEqual(assetProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
-  const noRun = ASSET_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
-  assert.deepEqual(assetProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
-});
-
-const ASSET_RUNBOOK = `# Runbook: probe failing
-
-The job requests the live homepage over HTTPS and fails unless it returns
-HTTP 200 with the site's bytes. It also fetches the homepage's rendering
-assets (the stylesheet the committed \`index.html\` links and the self-hosted
-fonts that stylesheet references), failing unless each returns HTTP 200 with
-a non-empty body.
-
-## Likely causes and fixes
-
-| Symptom | Cause | Action |
-|---|---|---|
-| 5xx | degradation | wait |
-| A rendering asset returns 404, an empty body or wrong content | the deploy dropped it | compare the served bytes with the committed file |
-`;
-
-test("fixture: a runbook that mentions asset probing in the intro and covers the symptom passes", () => {
-  assert.deepEqual(runbookAssetProblems(ASSET_RUNBOOK), []);
-  const noIntro = runbookAssetProblems(ASSET_RUNBOOK.replace(/ It also fetches[\s\S]*?\n\n## /, "\n\n## "));
-  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the homepage's rendering assets (its stylesheet and fonts)"], noIntro.join("\n"));
-  const noRow = runbookAssetProblems(ASSET_RUNBOOK.replace("| A rendering asset returns 404, an empty body or wrong content | the deploy dropped it | compare the served bytes with the committed file |\n", ""));
-  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a 404'd, empty or wrong-content rendering asset (the probe now fails on it)"], noRow.join("\n"));
-});
-
 // --- the real workflow -----------------------------------------------------
 
 test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-delimited directory path", () => {
@@ -876,36 +490,4 @@ test("links.yml availability loop probes every URL: `exit` only after `done`, ne
   assert.ok(parts, "availability job has no `for url in ...; do ... done` loop");
   assert.doesNotMatch(parts.body, /^[^#\n]*\bexit\b/m, "exit inside the loop stops at the first failing URL; count failures and exit after done");
   assert.match(parts.after, /\bexit\s+1\b/, "the job must still fail after done when any probe failed");
-});
-
-test("links.yml availability probe keeps the body and fails a wrong-content 200 with markers derived from the checkout", () => {
-  assert.deepEqual(
-    bodyCheckProblems(readFileSync(WORKFLOW, "utf8"), {
-      checker: readFileSync(CHECKER, "utf8"),
-      indexHtml: readFileSync(join(ROOT, "index.html"), "utf8"),
-    }),
-    [],
-    "the availability probe in .github/workflows/links.yml no longer checks response bodies: a parked domain or placeholder page served with 200 passes it (#439)",
-  );
-});
-
-test("runbooks/availability-failure.md triage table covers a 200 with wrong content", () => {
-  assert.deepEqual(runbookWrongContentProblems(readFileSync(RUNBOOK, "utf8")), []);
-});
-
-test("links.yml availability probe fetches the homepage's rendering assets, derived from the checkout", () => {
-  const indexHtml = readFileSync(join(ROOT, "index.html"), "utf8");
-  const cssFiles = {};
-  for (const href of indexStylesheetHrefs(indexHtml)) {
-    cssFiles[href] = readFileSync(join(ROOT, href.slice(1)), "utf8");
-  }
-  assert.deepEqual(
-    assetProbeProblems(readFileSync(WORKFLOW, "utf8"), { indexHtml, cssFiles, root: ROOT }),
-    [],
-    "the availability probe in .github/workflows/links.yml no longer fetches the homepage's rendering assets: a 404'd or wrong-content stylesheet or font on the deployed origin passes every scheduled check (#484)",
-  );
-});
-
-test("runbooks/availability-failure.md says the job probes rendering assets and covers the asset-failure symptom", () => {
-  assert.deepEqual(runbookAssetProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

@@ -657,6 +657,36 @@ test("fixture: a filled button pair under 4.5:1 is reported", () => {
   assert.match(paletteContrastProblems(css).join("\n"), /--honey-ink #fff8e8 on --honey #b8791a is 3\.43:1/);
 });
 
+test("fixture: contrast coverage is clean for composed pairs and reports unmeasured tokens and combinations", () => {
+  const ok = ":root { --ink: #ffffff; --ink-2: #cccccc; --bg: #000000; --bg-2: #111111; --honey: #e0a33a; --honey-ink: #14110b; --line: #332c1e; }\n" +
+    "body { background: var(--bg); color: var(--ink); }\n" +
+    ".muted { color: var(--ink-2); }\n" +
+    ".btn { background: var(--honey); color: var(--honey-ink); }\n" +
+    ".dot { background: var(--line); }";
+  assert.deepEqual(contrastCoverageProblems(ok), []);
+  const drift = ":root { --ink: #ffffff; --bg: #000000; --honey: #e0a33a; --honey-ink: #14110b; }\n" +
+    "body { background: var(--bg); color: var(--ink); }\n" +
+    ".new { color: var(--ink-9); }\n" +
+    ".panel { background: var(--panel); color: var(--ink); }\n" +
+    ".odd { background: var(--honey); color: var(--ink); }";
+  const problems = contrastCoverageProblems(drift, "s.css");
+  assert.equal(problems.length, 4);
+  assert.match(problems[0], /^s\.css line 3: "\.new" paints text with --ink-9, which no contrast entry covers/);
+  assert.match(problems[1], /^s\.css line 4: "\.panel" fills with --panel, which no contrast entry covers/);
+  assert.match(problems[2], /^s\.css line 4: "\.panel" composes --ink on --panel, a pair no contrast entry covers/);
+  assert.match(problems[3], /^s\.css line 5: "\.odd" composes --ink on --honey, a pair no contrast entry covers/);
+});
+
+test("fixture: contrast coverage skips values that are not a sole var() and properties that are not text or fill", () => {
+  const css = ":root { --ink: #ffffff; --bg: #000000; --line: #332c1e; }\n" +
+    "body { background: var(--bg); color: var(--ink); }\n" +
+    ".grad { background: linear-gradient(160deg, var(--bg), var(--line)); color: var(--ink); }\n" +
+    ".mix { background: color-mix(in srgb, var(--bg) 86%, transparent); }\n" +
+    ".shorthand { background: var(--bg) center; color: inherit; }\n" +
+    ".lit { color: #1c1710; border-color: var(--line); text-decoration-color: var(--line); }";
+  assert.deepEqual(contrastCoverageProblems(css), []);
+});
+
 test("fixture: clean CSS and page pass every rule", () => {
   assert.deepEqual(cssStructureProblems(CLEAN_CSS), []);
   const defs = new Set([...cssCustomPropertyDefinitions(CLEAN_CSS), ...pageCustomPropertyDefinitions(CLEAN_HTML)]);
@@ -977,13 +1007,17 @@ test("fixture: fontFilesUnder returns nothing for a missing directory and recurs
 // Palette contrast: the token pairs the stylesheet paints text with. The dark
 // palette is the top-level `:root`; the light one is the `:root` inside
 // `@media (prefers-color-scheme: light)`, which overrides it. Each pair must
-// reach the WCAG 2.x AA ratio for normal-size text (4.5:1).
+// reach the WCAG 2.x AA ratio for normal-size text (4.5:1), and a pair the
+// stylesheet composes that the pinned list does not carry fails the coverage
+// rule below, so a new pair cannot opt out of the ratio check silently.
 // ---------------------------------------------------------------------------
 
 export const CONTRAST_MIN = 4.5;
-const TEXT_TOKENS = ["--ink", "--ink-2", "--ink-3", "--honey"];
+// --honey-deep paints .fit-join's text and fills .btn-primary:hover (whose
+// text stays --honey-ink), so it belongs on both sides of the pair list.
+const TEXT_TOKENS = ["--ink", "--ink-2", "--ink-3", "--honey", "--honey-deep"];
 const SURFACE_TOKENS = ["--bg", "--bg-2", "--bg-3"];
-const FILLED_PAIRS = [["--honey-ink", "--honey"], ["--cta-accent-ink", "--cta-accent"], ["--cta-accent-ink", "--cta-accent-deep"]];
+const FILLED_PAIRS = [["--honey-ink", "--honey"], ["--honey-ink", "--honey-deep"], ["--cta-accent-ink", "--cta-accent"], ["--cta-accent-ink", "--cta-accent-deep"]];
 
 function rootBlocks(css) {
   const clean = stripComments(css);
@@ -1026,6 +1060,49 @@ export function paletteContrastProblems(css, rel = "css") {
       if (!tokens[fg] || !tokens[bg]) continue;
       const ratio = contrastRatio(tokens[fg], tokens[bg]);
       if (ratio < CONTRAST_MIN) problems.push(`${rel}: ${name} palette ${fg} #${tokens[fg]} on ${bg} #${tokens[bg]} is ${ratio.toFixed(2)}:1, below ${CONTRAST_MIN}:1`);
+    }
+  }
+  return problems;
+}
+
+// The tokens each side of the pair list covers, and the pairs themselves,
+// derived from the pinned constants above so the two rules cannot disagree.
+const COVERED_TEXT = new Set([...TEXT_TOKENS, ...FILLED_PAIRS.map(([fg]) => fg)]);
+const COVERED_SURFACE = new Set([...SURFACE_TOKENS, ...FILLED_PAIRS.map(([, bg]) => bg)]);
+const COVERED_PAIR = new Set([...TEXT_TOKENS.flatMap((fg) => SURFACE_TOKENS.map((bg) => `${fg} ${bg}`)), ...FILLED_PAIRS.map(([fg, bg]) => `${fg} ${bg}`)]);
+
+// Backgrounds that never sit under text: the carousel indicator dots and the
+// hero hairline fill with the border token. A token may join this list only
+// for fills that paint no text; anything text sits on belongs in
+// SURFACE_TOKENS or FILLED_PAIRS.
+const DECORATIVE_SURFACES = new Set(["--line"]);
+
+// The token of a declaration whose value is exactly one var() use — no
+// fallback, no color-mix, no gradient. Only such a value pairs a token with
+// the rule's other side directly; blended backgrounds are out of scope.
+const soleVarToken = (value) => /^var\(\s*(--[\w-]+)\s*\)$/.exec(value)?.[1] ?? null;
+
+// Problems for every text/surface token the stylesheet composes that no
+// contrast entry covers. paletteContrastProblems pins the pairs it is handed;
+// this rule keeps that list from going stale — a `color:` token nobody
+// measured, a fill under declared text, or a combination the pinned cross
+// product never included each fail naming the rule that composes it, so
+// opting out of the contrast gate is a loud decision, not a silent default.
+export function contrastCoverageProblems(css, rel = "css") {
+  const problems = [];
+  for (const block of cssRuleBlocks(css)) {
+    const text = block.decls.filter(([name]) => name === "color").map(([, value]) => soleVarToken(value)).filter(Boolean);
+    const surface = block.decls.filter(([name]) => name === "background" || name === "background-color").map(([, value]) => soleVarToken(value)).filter(Boolean);
+    for (const fg of text) {
+      if (!COVERED_TEXT.has(fg)) problems.push(`${rel} line ${block.line}: "${block.prelude}" paints text with ${fg}, which no contrast entry covers — add it to TEXT_TOKENS or FILLED_PAIRS in scripts/style-contract.test.mjs`);
+    }
+    for (const bg of surface) {
+      if (!COVERED_SURFACE.has(bg) && !DECORATIVE_SURFACES.has(bg)) problems.push(`${rel} line ${block.line}: "${block.prelude}" fills with ${bg}, which no contrast entry covers — add it to SURFACE_TOKENS or FILLED_PAIRS in scripts/style-contract.test.mjs`);
+    }
+    for (const fg of text) {
+      for (const bg of surface) {
+        if (!COVERED_PAIR.has(`${fg} ${bg}`)) problems.push(`${rel} line ${block.line}: "${block.prelude}" composes ${fg} on ${bg}, a pair no contrast entry covers — add it to FILLED_PAIRS in scripts/style-contract.test.mjs`);
+      }
     }
   }
   return problems;
@@ -1077,6 +1154,10 @@ for (const [rel, { file, pages: linkedBy }] of stylesheets) {
 
   test(`${rel}: every text and button token pair reaches WCAG AA (4.5:1) in the dark and light palettes`, () => {
     assert.deepEqual(paletteContrastProblems(css, rel), []);
+  });
+
+  test(`${rel}: every composed text/surface token pair has a contrast entry`, () => {
+    assert.deepEqual(contrastCoverageProblems(css, rel), []);
   });
 
   test(`${rel}: every var(--x) without a fallback names a custom property defined somewhere`, () => {
@@ -1167,11 +1248,20 @@ for (const p of pages) {
   }
 }
 
-test("index.html: the carousel and ACMM state classes are the ones the stub-DOM tests exercise", () => {
+test("index.html: the hero and ACMM state classes are the ones the stub-DOM tests exercise", () => {
   const index = contentPages.find((p) => p.rel === "index.html");
   const toggled = scriptToggledClasses(index.html);
-  for (const expected of ["is-active", "is-current", "is-rotating", "js", "no-js"]) {
+  for (const expected of ["is-active", "is-rotating", "js", "no-js"]) {
     assert.ok(toggled.includes(expected), `expected index.html scripts to toggle "${expected}"; got ${toggled.join(", ")}`);
   }
   assert.deepEqual(scriptSetProperties(index.html), ["--hero-h", "--hero-stage-h"]);
+});
+
+test("projects/index.html: the projects carousel state classes are the ones the stub-DOM tests exercise", () => {
+  const projects = contentPages.find((p) => p.rel === "projects/index.html");
+  assert.ok(projects, "projects/index.html is not a content page");
+  const toggled = scriptToggledClasses(projects.html);
+  for (const expected of ["is-current", "js", "no-js"]) {
+    assert.ok(toggled.includes(expected), `expected projects/index.html scripts to toggle "${expected}"; got ${toggled.join(", ")}`);
+  }
 });

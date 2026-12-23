@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Static gate over the workflow-embedded bash that runs only when something is
 // already broken (#457): the `availability-alert` and `weekly-alert` jobs in
-// .github/workflows/links.yml — a red scheduled run is emailed only to whoever
-// last edited the cron, so the tracking issue those jobs open or comment on is
+// .github/workflows/links.yml and the `analysis-alert` / `analysis-recovered`
+// pair in .github/workflows/scorecard.yml — a red scheduled run is emailed only
+// to whoever last edited the cron, so the tracking issue those jobs open or
+// comment on is
 // the only reliable outage signal — and the FOSSA policy-test fallback in
 // .github/workflows/fossa.yml (the `fossa test` re-run without --diff for a
 // base revision that was never scanned). None of that bash executes in a green
@@ -736,6 +738,7 @@ test("fixture: each broken piece of the fossa fallback is reported", () => {
 const workflows = readdirSync(WORKFLOWS_DIR).filter((n) => /\.ya?ml$/.test(n)).sort()
   .map((n) => ({ file: `.github/workflows/${n}`, yaml: readFileSync(join(WORKFLOWS_DIR, n), "utf8") }));
 const linksYaml = readFileSync(join(WORKFLOWS_DIR, "links.yml"), "utf8");
+const scorecardYaml = readFileSync(join(WORKFLOWS_DIR, "scorecard.yml"), "utf8");
 const fossaYaml = readFileSync(join(WORKFLOWS_DIR, "fossa.yml"), "utf8");
 
 test("every run: | block in every workflow parses as bash", () => {
@@ -753,7 +756,7 @@ test("links.yml availability-alert holds the outage-alert contract", () => {
 });
 
 test("links.yml weekly-alert holds the outage-alert contract", () => {
-  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+  assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "gem-drift", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
 test("links.yml availability-recovered holds the alert-recovery contract", () => {
@@ -761,7 +764,15 @@ test("links.yml availability-recovered holds the alert-recovery contract", () =>
 });
 
 test("links.yml weekly-recovered holds the alert-recovery contract", () => {
-  assert.deepEqual(recoveryJobProblems(linksYaml, { job: "weekly-recovered", needs: ["build", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+  assert.deepEqual(recoveryJobProblems(linksYaml, { job: "weekly-recovered", needs: ["build", "gem-drift", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
+});
+
+test("scorecard.yml analysis-alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(scorecardYaml, { job: "analysis-alert", needs: ["analysis"] }), []);
+});
+
+test("scorecard.yml analysis-recovered holds the alert-recovery contract", () => {
+  assert.deepEqual(recoveryJobProblems(scorecardYaml, { job: "analysis-recovered", needs: ["analysis"] }), []);
 });
 
 test("fossa.yml policy-test fallback holds its contract", () => {

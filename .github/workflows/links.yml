@@ -7,6 +7,7 @@ on:
   schedule:
     - cron: "17 9 * * 1"   # weekly: full link rot check, self-tests and availability
     - cron: "43 */6 * * *" # every 6h: availability probe only
+    - cron: "31 10 1 * *"  # monthly: refresh the contributor-story solicitation board (#493)
   workflow_dispatch:
 
 permissions:
@@ -30,8 +31,9 @@ jobs:
     steps:
       # The probe's body checks read the committed tree: the soft-404 pattern
       # from scripts/check-links.sh, the homepage's expected <title> from
-      # index.html and the rendering assets to probe (below). Without a
-      # checkout those markers and that asset list cannot be derived.
+      # index.html, the rendering assets to probe and the featured talks'
+      # YouTube video ids to check (below). Without a checkout those markers
+      # and those lists cannot be derived.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -73,11 +75,32 @@ jobs:
             refs="$(sed -n 's/.*url(\([^)]*\)).*$/\1/p' "${css#/}" | tr -d "\"'" | grep -E '^/[^/]' || true)"
             asset_paths="$asset_paths $refs"
           done <<< "$stylesheets"
+          # Slow origins and masked retries (#518): recording only the final
+          # HTTP status let a degraded origin that answered 200 in 10-25s pass
+          # every 6-hourly check green until the 30s --max-time cliff turned it
+          # into an outage, while --retry 2 silently absorbed up to two
+          # transient faults per URL. Each curl below therefore writes out
+          # %{time_total} with the status and the per-URL log line prints it;
+          # any page or rendering asset — the requests against this site's own
+          # origin — that answers slower than SLOW_SECONDS fails the probe
+          # (10s is far above the sub-second a healthy Pages origin answers in
+          # and below --max-time, so only real degradation trips it; the oEmbed
+          # probe measures YouTube, not this origin, so it prints its duration
+          # but is exempt from the threshold). Each curl also runs with --fail
+          # and captures its stderr into $err: every retried attempt — a
+          # transport error, or with --fail a retryable HTTP status — leaves
+          # its error line there, so a 200 that only arrived after a retry is
+          # reported with a ::warning:: instead of passing as a clean
+          # first-try success.
+          SLOW_SECONDS=10
           body="$(mktemp)"
-          trap 'rm -f "$body"' EXIT
+          err="$(mktemp)"
+          trap 'rm -f "$body" "$err"' EXIT
           probed=0
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
+                     https://hivecommons.dev/projects/ https://hivecommons.dev/integrations/ \
+                     https://hivecommons.dev/accessibility/ \
                      https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
                      https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
                      https://hivecommons.dev/llms.txt https://hivecommons.dev/sitemap.xml \
@@ -88,14 +111,32 @@ jobs:
             # `|| true` keeps a curl transport failure (DNS, TLS, timeout) from
             # tripping `set -e` before the ::error:: line below is printed;
             # --write-out still yields 000 in that case, which fails the != 200 test.
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$url" || true)
+            # --fail makes a retryable HTTP status a curl error too, so --retry
+            # retries it and the attempt's error line lands in $err (#518).
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             probed=$((probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Live page $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
+            fi
+            # Whole seconds are enough at a 10s threshold.
+            seconds="${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live page $url answered HTTP $status in ${duration}s, over the ${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
             fi
             if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then
               echo "::error::Live page $url returned HTTP 200 with an error-page body (soft 404)"
@@ -107,7 +148,7 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-            echo "$url returned HTTP $status"
+            echo "$url returned HTTP $status in ${duration}s"
           done
           # Probe the rendering assets the same way: every one before failing
           # so the log shows how far the break reaches, HTTP 200 plus a
@@ -117,14 +158,30 @@ jobs:
           asset_probed=0
           for path in $asset_paths; do
             url="https://hivecommons.dev$path"
-            status=$(curl --silent --show-error --output "$body" \
-              --write-out '%{http_code}' --connect-timeout 10 --max-time 30 \
-              --retry 2 --retry-delay 5 "$url" || true)
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
             asset_probed=$((asset_probed + 1))
             if [[ "$status" != 200 ]]; then
               echo "::error::Live asset $url returned HTTP $status (expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
               failed=$((failed + 1))
               continue
+            fi
+            # Same slow-origin threshold as the pages: same origin, same CDN.
+            seconds="${duration%%.*}"
+            if (( seconds >= SLOW_SECONDS )); then
+              echo "::error::Live asset $url answered HTTP $status in ${duration}s, over the ${SLOW_SECONDS}s slow-origin threshold"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -s "$err" ]]; then
+              echo "::warning::$url answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
             fi
             if [[ ! -s "$body" ]]; then
               echo "::error::Live asset $url returned HTTP 200 with an empty body"
@@ -136,12 +193,238 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-            echo "$url returned HTTP $status"
+            echo "$url returned HTTP $status in ${duration}s"
           done
+          # Featured talks (#510): the homepage's flagship talks are
+          # youtube-nocookie.com embeds, and that embed endpoint answers
+          # HTTP 200 with an error player for a video that was deleted or
+          # made private — every check above passes while each visitor sees
+          # YouTube's "Video unavailable" frame in the section that carries
+          # the org's external proof points. YouTube's oEmbed endpoint is
+          # the one keyless probe that distinguishes playability: 200 for
+          # an available video, 400 for a nonexistent id. Derive every
+          # embed id from the checkout (any page's, not only the
+          # homepage's, so adding or moving a talk cannot rot the list)
+          # and require each to answer 200.
+          video_probed=0
+          while IFS= read -r video_id; do
+            [[ -n "$video_id" ]] || continue
+            oembed_url="https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D${video_id}&format=json"
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$oembed_url" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
+            video_probed=$((video_probed + 1))
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
+              failed=$((failed + 1))
+              continue
+            fi
+            # No slow-origin threshold here: oEmbed latency measures YouTube,
+            # not this site's origin. A masked retry is still worth a warning.
+            if [[ -s "$err" ]]; then
+              echo "::warning::YouTube's oEmbed endpoint answered 200 for video $video_id only after curl retried past a transient fault (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
+          done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
+            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          # Shortcut destinations (#487): /docs/, /code/, /discord/ and /join/
+          # (like every other shortcut) are zero-second meta-refresh redirect
+          # pages — the page a visitor actually lands on is the refresh
+          # target, an external service none of the probes above requests.
+          # Destination reachability was checked only by
+          # scripts/check-links.sh, which runs on push/PR (where external
+          # breakage only warns) and on the weekly schedule: a detection
+          # window of up to 7 days, versus 6 hours for the site's own pages.
+          # Derive every committed redirect page's target from the checkout —
+          # the same anti-rot derivation as expected_title and the
+          # rendering-asset list; reading the committed page rather than
+          # make-redirects.sh's MAP also catches a page whose target drifted
+          # from the MAP — deduplicate them, and probe each destination the
+          # same way. DEST_STATUS_ALLOW declares, per destination, the
+          # statuses a plain curl (no cookies, no JavaScript) legitimately
+          # gets from that service; anything else — a 404 from an expired
+          # Discord invite, a 5xx outage, a 000 from a dead DNS name — fails
+          # the probe and reaches availability-alert like any page failure.
+          # A destination with no entry fails too, so a new shortcut must
+          # declare its destination's expected statuses here rather than be
+          # silently skipped; scripts/availability-probes.test.mjs pins the
+          # allowlist to the committed redirect pages, so the declaration is
+          # enforced on the PR, not by a red scheduled run.
+          declare -A DEST_STATUS_ALLOW=(
+            # 301 to the www.youtube.com canonical host; consent routing can
+            # answer 302. Serves the /tv/ and /youtube/ shortcuts.
+            ["https://youtube.com/@hivecommons"]="200 301 302"
+            # A live channel answers 200; a deleted or renamed channel 404s.
+            ["https://www.twitch.tv/hivecommons"]="200"
+            # discord.gg 301s to the discord.com invite page; an expired
+            # invite answers 404.
+            ["https://discord.gg/kQbCKGySvp"]="200 301 302"
+            # The docs site is this org's own deployment.
+            ["https://docs.hivecommons.dev/docs/community/what-is-hive-commons"]="200"
+            # A live org answers 200; a renamed or deleted org 404s.
+            ["https://github.com/hivecommons"]="200"
+            # A public group's page answers 200.
+            ["https://groups.google.com/g/hivecommons-dev"]="200"
+            # The shared agenda document answers 200 to a plain curl.
+            ["https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0/edit?usp=sharing"]="200"
+            # The embedded public calendar answers 200.
+            ["https://calendar.google.com/calendar/embed?src=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com"]="200"
+            # The meeting-invite template answers 200.
+            ["https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=MGU0cmRlbjZvbXZpZTljZTRqZWg5ZTJlbmMgYjQzZGMyOGE4ODhkMzE2YWExZmU0YTQ3YmYzMDM4Y2QxYmNhN2JiYjJiNWNkYmY1ZTdlY2I5Y2MxMDY3MmE5NUBn&tmsrc=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com&scp=ALL"]="200"
+          )
+          declare -A dest_shortcuts=()
+          while IFS= read -r page; do
+            shortcut="${page#./}"
+            shortcut="${shortcut%/index.html}"
+            # Same two-stage extraction as scripts/check-links.sh: the meta
+            # tag first, then the URL out of its content, HTML-unescaped
+            # (make-redirects.sh escapes &, <, > and " into the page).
+            meta="$(grep -Eoi '<meta[^>]+http-equiv[[:space:]]*=[[:space:]]*"refresh"[^>]*>' "$shortcut/index.html" | head -n 1 || true)"
+            target="$(printf '%s\n' "$meta" | sed -En 's/.*content[[:space:]]*=[[:space:]]*"[^"]*[Uu][Rr][Ll][[:space:]]*=[[:space:]]*([^"]+).*/\1/p' | sed -e 's/[[:space:]]*$//' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g')"
+            if [[ -z "$target" ]]; then
+              echo "::error::$shortcut/index.html carries a meta refresh but no refresh URL could be extracted for the destination probe (#487)"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -n "${dest_shortcuts[$target]}" ]]; then
+              dest_shortcuts["$target"]="${dest_shortcuts[$target]}, /$shortcut/"
+            else
+              dest_shortcuts["$target"]="/$shortcut/"
+            fi
+          done < <(grep -rl 'http-equiv="refresh"' --include='index.html' --exclude-dir=.git . | sort)
+          dest_probed=0
+          if (( ${#dest_shortcuts[@]} == 0 )); then
+            echo "::error::No shortcut redirect pages found in the checkout: the destination probe would pass vacuously (#487)"
+            failed=$((failed + 1))
+          fi
+          for dest in "${!dest_shortcuts[@]}"; do
+            allowed="${DEST_STATUS_ALLOW[$dest]-}"
+            dest_probed=$((dest_probed + 1))
+            if [[ -z "$allowed" ]]; then
+              echo "::error::Shortcut destination $dest (from ${dest_shortcuts[$dest]}) has no DEST_STATUS_ALLOW entry: declare the statuses this service legitimately answers so the probe cannot silently skip it (#487)"
+              failed=$((failed + 1))
+              continue
+            fi
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$dest" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
+            if [[ " $allowed " != *" $status "* ]]; then
+              echo "::error::Shortcut destination $dest (from ${dest_shortcuts[$dest]}) returned HTTP $status (expected one of: $allowed)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
+              failed=$((failed + 1))
+              continue
+            fi
+            # No slow-origin threshold here: the destination's latency
+            # measures the external service, not this site's origin. A
+            # masked retry is still worth a warning.
+            if [[ -s "$err" ]]; then
+              echo "::warning::Shortcut destination $dest answered an accepted status only after curl retried past a transient fault (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "Shortcut destination $dest (from ${dest_shortcuts[$dest]}) returned HTTP $status in ${duration}s"
+          done
+          # Insecure-origin enforcement (#502): every probe above speaks TLS, so
+          # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
+          # over plain HTTP to any visitor arriving on the insecure scheme while
+          # every check stays green — a toggle GitHub can also leave unset when
+          # the custom-domain certificate has problems (a failure shape this
+          # domain has already shown on the www origin, #496/#497). With
+          # enforcement on, Pages answers the insecure apex origin with a
+          # 301/308 whose Location is the https URL; with it off it answers 200
+          # over plain HTTP. Probe the single apex origin and require exactly
+          # that redirect, counting a failure into the same total so it reaches
+          # availability-alert and the runbook unchanged.
+          redirect_probed=0
+          status_time=$(curl --silent --show-error --fail --head --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 http://hivecommons.dev/ 2>"$err" || true)
+          insecure_status="${status_time%% *}"
+          duration="${status_time#* }"
+          # --head writes the response headers to $body: read the redirect
+          # target from the Location header line (the last one, in case a
+          # redirect chain or a retry answered more than once) and strip the
+          # trailing CR a header line carries.
+          insecure_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$insecure_status" != 301 && "$insecure_status" != 308 ]]; then
+            echo "::error::http://hivecommons.dev/ returned HTTP $insecure_status (expected 301/308 to https: Pages \"Enforce HTTPS\" is off or the redirect is broken)"
+            failed=$((failed + 1))
+          elif [[ "$insecure_location" != https://* ]]; then
+            echo "::error::http://hivecommons.dev/ does not redirect to an https URL (Location: \"$insecure_location\")"
+            failed=$((failed + 1))
+          else
+            if [[ -s "$err" ]]; then
+              echo "::warning::http://hivecommons.dev/ answered $insecure_status only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location in ${duration}s"
+          fi
+          # Non-apex origin (#496): www.hivecommons.dev resolves to the Pages
+          # servers and Pages answers it with the same redirect to the apex —
+          # but only over a valid TLS handshake. While the certificate for the
+          # www hostname is not provisioned the edge presents the *.github.io
+          # certificate, so every www visitor gets a browser security error
+          # before any HTTP response, and nothing above can see it: every
+          # probe speaks to the apex origin, and check-links.sh normalizes
+          # www URLs to the apex, so no other gate covers this origin either.
+          # Probe the www origin the same way the insecure origin is probed
+          # above and require the redirect, counting a failure into the same
+          # total so it reaches availability-alert and the runbook unchanged.
+          # A failed handshake surfaces as HTTP 000 and fails the status
+          # check; the stale headers a failed fetch leaves in $body cannot
+          # pass it, because the Location is only read on a 301/308.
+          status_time=$(curl --silent --show-error --fail --head --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 https://www.hivecommons.dev/ 2>"$err" || true)
+          www_status="${status_time%% *}"
+          duration="${status_time#* }"
+          www_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$www_status" != 301 && "$www_status" != 308 ]]; then
+            echo "::error::Live www origin https://www.hivecommons.dev/ returned HTTP $www_status (expected the 301/308 to https://hivecommons.dev/ Pages serves; HTTP 000 is a failed TLS handshake — the unprovisioned-certificate shape, #496)"
+            failed=$((failed + 1)) # www origin: counted with the redirect probes
+          elif [[ "$www_location" != "https://hivecommons.dev/" ]]; then
+            echo "::error::Live www origin https://www.hivecommons.dev/ does not redirect to https://hivecommons.dev/ (Location: \"$www_location\")"
+            failed=$((failed + 1)) # www origin: counted with the redirect probes
+          else
+            if [[ -s "$err" ]]; then
+              echo "::warning::https://www.hivecommons.dev/ answered $www_status only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "https://www.hivecommons.dev/ returned HTTP $www_status to $www_location in ${duration}s"
+          fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed)) probed pages and rendering assets did not return HTTP 200 or the right content"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed)) probed pages, rendering assets, featured talks, shortcut destinations and the origin redirects (insecure and www) did not return HTTP 200, the right content, a timely response or the expected https redirect"
             exit 1
           fi
+      - name: Check the custom domain's TLS certificate expiry
+        # Every check above fails on a TLS failure only once it already blocks
+        # visitors: GitHub renews the Pages certificate for the custom domain
+        # roughly monthly, and a renewal that stalls for its whole renewal
+        # window passes every 200-and-body marker silently — the first signal
+        # is the probe going red with HTTP 000 after the certificate has
+        # already expired and browsers are already warning visitors (#497).
+        # Read the served certificate's notAfter and fail while there is still
+        # time to re-trigger provisioning. The read covers both origins the
+        # job speaks TLS to: the apex, and the www origin, whose separately
+        # provisioned certificate once stalled past expiry unwatched while
+        # the apex's renewed (#566) — for the www origin the certificate must
+        # also cover the hostname, because the edge answers a missing www
+        # certificate with `*.github.io`, whose expiry is not that host's.
+        # One TLS connection per origin, nothing beyond the handshake leaves
+        # the runner; a failure reaches
+        # availability-alert like any probe failure.
+        run: node scripts/cert-expiry.mjs
       - name: Check the Pages deployment is current
         # The probe above cannot tell a healthy deploy from a stalled one
         # (#442): a failed Pages build keeps serving the last successful build,
@@ -155,6 +438,21 @@ jobs:
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
         run: node scripts/deploy-freshness.mjs
+      - name: Check the sibling project-site deployments are current
+        # /software-factory/ and /benchmarks/ are served on hivecommons.dev by
+        # sibling Pages project repos (PROJECT_SITES in scripts/check-links.sh,
+        # each entry's comment naming the repo). The probe above is satisfied
+        # by their last successful build, and the deploy check above watches
+        # only this repository (#511): a stalled sibling build serves stale
+        # homepage-hero iframe content with every check green. The pass applies
+        # the same rule to each sibling: its newest github-pages deployment
+        # must have succeeded and be current against that sibling's own main
+        # HEAD (public REST data, read from the checkout's PROJECT_SITES so
+        # the list cannot rot). Runs on both the 6-hourly and the weekly
+        # schedule, so a failure reaches availability-alert either way.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy-freshness.mjs --siblings
 
   availability-alert:
     # A failed scheduled probe is otherwise only a red run, which GitHub emails to
@@ -211,6 +509,51 @@ jobs:
             gh issue close "$number" --comment "Recovered: the scheduled availability probe passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
           fi
 
+  listing-drift:
+    # The discovery-surface drift check (#494): llms-txt.test.mjs and
+    # jsonld-contract.test.mjs keep the homepage project cards, the llms.txt
+    # bullets and the JSON-LD nodes equal to each other, but nothing compares
+    # either surface with the org's actual repositories, so a project that
+    # shipped unlisted (quorum #390, Quorum Companion #477, buzzsaw and
+    # forager #479) stayed undiscoverable from hivecommons.dev until someone
+    # hand-filed an issue after the fact. This job runs
+    # scripts/project-drift.mjs, which lists the org's public repositories,
+    # keeps those that ship (a release, or a docs presence via a homepage or
+    # GitHub Pages), subtracts what the site lists and the deliberately
+    # unlisted names in scripts/project-drift-allowlist.txt, and reports the
+    # remainder. Like `availability`, it runs on scheduled runs and manual
+    # dispatch only, never on a pull request or push: the check reads live
+    # org state, not the PR's tree, and a contributor's PR must not file
+    # issues. Issue writes (open, comment, close the one tracking issue)
+    # happen on scheduled runs alone — the script's DRIFT_EVENT gate — so a
+    # manual dispatch reports without touching the issue tracker. Drift
+    # itself never fails the job; the tracking issue is the signal.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Job-level (not top-level) so only this job can write issues; contents:
+    # read is re-stated because a job-level block replaces the workflow's
+    # top-level grant, and the checkout needs it.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Same pinned Node major as every other gate; ci-wiring.test.mjs pins
+      # it against the major CONTRIBUTING.md names.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: Check the project listing for drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRIFT_EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/project-drift.mjs
+
   schedule-freshness:
     # The alert jobs fire only from a scheduled run that executed. A schedule that
     # stops firing (GitHub disables it after 60 days without repository activity,
@@ -232,6 +575,39 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: node scripts/schedule-freshness.mjs
+
+  story-solicitation:
+    # The standing solicitation for the /stories/ page (#493): the publishing
+    # machinery (the Share-your-story dialog, its cross-repo issue-form
+    # contract, the card-integrity gate) was finished and gated, but nothing
+    # fed it — three cards, the newest months old, and an empty
+    # contributor-story queue in hivecommons/hive. Once a month this job
+    # recomputes the candidate pool (human authors of merged pull requests
+    # across the eight org repos the page's numbers document, in the last 45
+    # days, minus the handles that already have a card or sit in OWNERS) and
+    # opens or refreshes one tracking issue listing them plus the production
+    # adopters named in llms.txt, so the asking happens because the board is in front of
+    # maintainers, not because someone remembered. The invitation itself stays
+    # human: see runbooks/story-solicitation.md. Runs on the monthly schedule
+    # and manual dispatch only; PR and push runs never touch issues.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' && github.event.schedule == '31 10 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Job-level (not top-level) so only this job can write issues; contents:
+    # read is re-stated because a job-level block replaces the workflow's
+    # top-level grant, and the checkout above needs it.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refresh the contributor-story solicitation board
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/story-solicitation.mjs
 
   links:
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
@@ -339,12 +715,46 @@ jobs:
         # transformation is a deliberate TRANSFORMED_ALLOWLIST edit in the
         # gate, not silent drift.
         run: |
-          gem install github-pages --no-document
+          # The github-pages metagem carries the exact Jekyll and plugin
+          # versions GitHub's Pages builder runs (its runtime deps are `=`
+          # pins), so pinning the metagem's version fixes the toolchain this
+          # job builds with. Without the pin the install re-resolves to
+          # whatever rubygems.org serves at run time (#520). 232 is the
+          # release the Pages builder currently reports; the gem-drift job
+          # below compares the pin with what Pages reports and fails on
+          # drift, so it is bumped deliberately when GitHub moves the
+          # toolchain (workflow-hardening.test.mjs holds the pin in place).
+          gem install github-pages --version 232 --no-document
           jekyll build
           test -f _site/index.html
           test -f _site/.well-known/security.txt
           scripts/check-build-output.sh _site
           scripts/check-build-output.sh --compare _site
+
+  gem-drift:
+    # The build job above pins its github-pages gem install (#520) so the CI
+    # build runs fixed toolchain versions instead of whatever rubygems.org
+    # serves at run time. A pin nothing watches also fails silently in the
+    # other direction: GitHub upgrades the Pages toolchain on their side, the
+    # pin stays put, and the "build the site the way Pages does" job quietly
+    # stops matching production — the mismatch it exists to catch. This job
+    # compares the pinned version with the one GitHub publishes for the Pages
+    # builder and fails naming both, so the pin rotates deliberately. Weekly
+    # and manual dispatch only, never on a PR or push: a GitHub-side
+    # toolchain move is not a contributor's regression, and a drift failure
+    # flows into the weekly-alert tracking issue like any weekly failure.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the pinned github-pages gem matches the Pages toolchain
+        # The pin is read from the checked-out links.yml, so the comparison
+        # cannot rot when the workflow is edited; pages-gem-drift.test.mjs
+        # pins this job's wiring.
+        run: node scripts/pages-gem-drift.mjs
 
   viewport:
     # The rendered-viewport layout gate (#431): the only job that loads the
@@ -407,7 +817,7 @@ jobs:
     # a red scheduled run is emailed only to whoever last edited the cron; open one
     # tracking issue so the failure is seen, as availability-alert does for outages.
     if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [build, links, test, viewport, redirects]
+    needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -426,7 +836,7 @@ jobs:
             gh issue comment "$number" --body "Still failing: $RUN_URL"
           else
             gh issue create --title "$title" \
-              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, and build shows the Jekyll error."
+              --body "The weekly scheduled link check failed: $RUN_URL. Open the run and read the failing job's log: the links job lists each broken link, test and redirects name the failing self-test or redirect page, build shows the Jekyll error, and gem-drift names the pinned and live github-pages versions when the CI build's gem pin has drifted from the Pages toolchain."
           fi
 
   weekly-recovered:
@@ -435,7 +845,7 @@ jobs:
     # exactly the jobs weekly-alert reports on. A no-op when no such issue is
     # open.
     if: success() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
-    needs: [build, links, test, viewport, redirects]
+    needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

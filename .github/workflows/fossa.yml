@@ -31,9 +31,24 @@ jobs:
 
       # Forks and repos without the secret skip the scan instead of failing
       # the check on a missing input; the scan activates once FOSSA_API_KEY is set.
+      # A push to main in the canonical repo is the license-compliance signal
+      # of record, so there a missing key fails the job instead of green-
+      # skipping (#501) — a revoked or rotated CNCF credential must not
+      # silently disable scanning on main. Fork PRs (which cannot read the
+      # secret) and fork pushes keep the silent skip below.
       - name: Skip when FOSSA_API_KEY is not configured
         if: env.FOSSA_API_KEY == ''
-        run: echo "FOSSA_API_KEY secret not set; skipping FOSSA scan." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          # Handed through env so the run block stays literal bash the
+          # workflow-run-blocks gate can bash -n / shellcheck (#457).
+          REQUIRE_KEY: ${{ github.repository == 'hivecommons/hivecommons.github.io' && github.event_name == 'push' }}
+        run: |
+          if [ "$REQUIRE_KEY" = "true" ]; then
+            echo "::error::FOSSA_API_KEY is not set on a push to main; the license scan did not run. Restore the CNCF FOSSA push-only key so scanning on main resumes (#501)."
+            echo "FOSSA_API_KEY secret not set; the scan was NOT run — this push to main failed instead of skipping." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "FOSSA_API_KEY secret not set; skipping FOSSA scan." >> "$GITHUB_STEP_SUMMARY"
 
       # The key must be a push-only token from the *CNCF* FOSSA organization so
       # the project lands in the CNCF instance (cncf/sandbox#545). `team` takes

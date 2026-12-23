@@ -185,7 +185,7 @@ p { margin: 0; }
 .hero-carousel::before {
   content: "";
   position: absolute; inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1l27 15.5v31L28 63 1 47.5v-31zM28 34l27 15.5v31L28 96 1 80.5v-31z' fill='none' stroke='%23e0a33a' stroke-opacity='.07'/%3E%3C/svg%3E");
+  background-image: url(/assets/honeycomb.svg);
   background-size: 56px 97px;
   mask-image: radial-gradient(70% 80% at 70% 40%, #000 20%, transparent 100%);
   -webkit-mask-image: radial-gradient(70% 80% at 70% 40%, #000 20%, transparent 100%);
@@ -550,6 +550,10 @@ h1 {
   }
 }
 
+.acmm-note { margin-top: 1.5rem; color: var(--ink-3); font-size: .9rem; }
+.acmm-note a { color: var(--ink-2); text-decoration-color: var(--honey-deep); text-underline-offset: 3px; }
+.acmm-note a:hover { color: var(--honey); }
+
 .agents-line { margin-top: clamp(2rem, 4vw, 3rem); color: var(--ink-2); font-size: .98rem; line-height: 2; }
 .agents-line span { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .7rem; margin-inline: .1rem; color: var(--ink); font-size: .9rem; }
 
@@ -683,7 +687,7 @@ h1 {
 .page-hero::before {
   content: "";
   position: absolute; inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1l27 15.5v31L28 63 1 47.5v-31zM28 34l27 15.5v31L28 96 1 80.5v-31z' fill='none' stroke='%23e0a33a' stroke-opacity='.07'/%3E%3C/svg%3E");
+  background-image: url(/assets/honeycomb.svg);
   background-size: 56px 97px;
   mask-image: radial-gradient(70% 80% at 70% 40%, #000 20%, transparent 100%);
   -webkit-mask-image: radial-gradient(70% 80% at 70% 40%, #000 20%, transparent 100%);
@@ -812,3 +816,9 @@ button.btn { cursor: pointer; font-family: inherit; }
 .benchmarks-copy h2 { max-width: 20ch; }
 .benchmarks-copy p:not(.kicker) { margin-top: 1rem; color: var(--ink-2); max-width: 62ch; }
 .benchmarks-stats { grid-template-columns: 1fr; gap: 1.25rem; padding: clamp(1.25rem, 3vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+/* The base two-column rule above comes after the 52rem stacking rule, so it
+overrode it: at 320px the stats sat in a 110px column and "15,000+" (115px)
+overflowed the page. Re-stack the band once it is narrow. */
+@media (max-width: 52rem) {
+  .benchmarks-grid { grid-template-columns: 1fr; }
+}
