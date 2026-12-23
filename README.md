@@ -1116,7 +1116,9 @@ as a probe failure.
 
 The apex is not the only origin the front door sends visitors to. The hosted-Hive app
 behind the primary "Request a Hive →" CTA, the docs site, spektacular.dev and dibs are
-served elsewhere, and before #508 only the weekly link check reached them. The
+served elsewhere, and before #508 the weekly link check was the only probe reaching
+them (the docs site's shortcut destination excepted, probed every 6 hours since #487),
+and nothing read their TLS certificates. The
 [web-origin map](runbooks/web-origins.md) lists every committed origin with a tier and
 sets the default rule for a new project's website: an apex path served by the project's
 own Pages repository, as /benchmarks/ is. On every scheduled run, the same job runs

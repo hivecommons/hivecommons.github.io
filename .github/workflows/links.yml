@@ -21,7 +21,14 @@ jobs:
   availability:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 15, not 5: the front-door origin step probes its rows serially and one
+    # row is worth up to ~115s in retries and TLS reads (~460s across the
+    # four rows), over the old 5-minute budget — and a job cancelled by its
+    # own timeout satisfies neither availability-alert's `if: failure()` nor
+    # availability-recovered's `if: success()`, so the cancel would open no
+    # tracking issue in exactly the multi-origin outage this step exists to
+    # catch (#508).
+    timeout-minutes: 15
     # Job-level (not top-level) so only this job can read the Pages deployment;
     # contents: read is re-stated because a job-level block replaces the
     # workflow's top-level grant, and the checkout above needs it.
@@ -429,7 +436,8 @@ jobs:
         # Every check above reads the apex. The origins the front door also
         # sends visitors to (the hosted-Hive app behind the primary "Request a
         # Hive" CTA, the docs site, spektacular.dev, dibs) were watched only as
-        # external URLs in the weekly link check, so an outage or a lapsed
+        # external URLs in the weekly link check (the docs site's shortcut
+        # destination excepted, #487), so an outage or a lapsed
         # certificate on the main conversion path surfaced a week late at best
         # (#508). runbooks/web-origins.md maps every origin to a tier: each
         # front-door row's probe URL must answer 200 within 10s over valid TLS

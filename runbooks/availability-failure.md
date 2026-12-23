@@ -60,7 +60,15 @@ lifetime. The same deploy check
 covers the sibling Pages project repos that serve the two project sites (issue
 #511): each sibling's newest `github-pages` deployment must have succeeded and be
 current against that sibling's own `main`, so a stalled sibling build serving the
-homepage hero's stale iframe content fails the job the same way. Use this runbook
+homepage hero's stale iframe content fails the job the same way. The job also
+probes the front-door origins outside the apex — the origins the committed pages
+and `llms.txt` send visitors to that this repository does not serve, each mapped
+with a tier in [the web-origin map](web-origins.md): the hosted-Hive app behind
+the primary "Request a Hive →" CTA, the docs site, spektacular.dev and dibs — and
+fails unless each front-door row's probe URL answers HTTP 200 within 10 seconds
+over valid TLS and its certificate keeps 14 days of validity, so an outage or a
+lapsed certificate on the main conversion path shows red in one 6-hour probe
+instead of a week (#508). Use this runbook
 when that
 job is red and no recent
 deploy explains it; for a bad commit, use the [rollback runbook](release-rollback.md).

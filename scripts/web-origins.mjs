@@ -3,7 +3,8 @@
 // links.yml watches the apex origin closely: pages, bodies, assets, the
 // insecure and www redirects, certificate expiry and deploy freshness. The
 // other origins the front door sends visitors to were watched only as
-// external URLs in the weekly link check. That includes the hosted-Hive app
+// external URLs in the weekly link check (the docs site's shortcut
+// destination excepted, #487). That includes the hosted-Hive app
 // behind the homepage's primary "Request a Hive →" CTA, so an outage or a
 // lapsed certificate on the main conversion path would show up a week late
 // at best. runbooks/web-origins.md maps every committed origin to a tier.
@@ -89,7 +90,7 @@ export function probeProblems({ origin, probe, status, seconds, error }) {
   if (status !== 200) {
     return [`front-door origin ${origin}: ${probe} returned HTTP ${status || "000"}${error ? ` (${error})` : ""} (expected 200) — follow runbooks/availability-failure.md`];
   }
-  if (seconds > SLOW_SECONDS) {
+  if (seconds >= SLOW_SECONDS) {
     return [`front-door origin ${origin}: ${probe} answered 200 in ${seconds.toFixed(1)}s, over the ${SLOW_SECONDS}-second slow-origin threshold`];
   }
   return [];
