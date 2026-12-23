@@ -137,7 +137,7 @@ export function pinnedPlaywrightVersion(packageJsonText) {
 // pages' stylesheet and nav — an invariant viewport-layout.test.mjs enforces
 // against the tree (#459): every committed non-redirect page must be listed
 // here, so a new content page fails the fast suite until it joins this list.
-export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "404.html"];
+export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "404.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px
 // the tablet width #408 was reported at, 1280px a common desktop width.
@@ -175,7 +175,7 @@ export const SCHEMES = ["dark", "light"];
 // `:root` block in style.css; `body` is the element the browser's computed
 // style is read from.
 export const SCHEME_MARKER = {
-  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
+  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html"],
   token: "--bg",
   body: "body",
 };
@@ -417,7 +417,7 @@ export const MOTION = {
 export const NO_JS = {
   engine: "chromium",
   htmlClass: "no-js",
-  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
+  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html"],
   heroPage: HERO.page,
   heroSlide: HERO.slide,
   heroControls: ".hero-controls",
