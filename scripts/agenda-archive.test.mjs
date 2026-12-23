@@ -116,6 +116,21 @@ test("fixture: the index page itself is never a notes page, and loose files are 
   assert.deepEqual(notesPages(AGENDA_DIR, fs), ["2026-12-03"]);
 });
 
+// Meeting notes are transcribed from a shared document and can carry a
+// person's email address. The site publishes names, never personal addresses:
+// the only addresses allowed on a notes page are the project's own
+// (@hivecommons.dev, the footer's security contact).
+export function personalEmails(html) {
+  const found = html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || [];
+  return found.filter((a) => !a.toLowerCase().endsWith("@hivecommons.dev"));
+}
+
+test("fixture: personalEmails reports addresses outside hivecommons.dev only", () => {
+  assert.deepEqual(personalEmails("<p>Security contact: security@hivecommons.dev.</p>"), []);
+  assert.deepEqual(personalEmails("<li>topic (jane.doe@us.example.com)</li>"), ["jane.doe@us.example.com"]);
+  assert.deepEqual(personalEmails("<p>no address here</p>"), []);
+});
+
 // --- live checks -------------------------------------------------------------
 
 const indexHtml = readFileSync(INDEX, "utf8");
@@ -153,6 +168,18 @@ test("every dated notes page links back to the archive index and the site styles
     assert.ok(
       /<link\s+rel="stylesheet"\s+href="\/style\.css">/.test(html),
       `agenda/${name}/index.html does not link /style.css`,
+    );
+  }
+});
+
+test("no dated notes page publishes a personal email address", () => {
+  for (const name of notesPages()) {
+    const html = readFileSync(join(AGENDA_DIR, name, "index.html"), "utf8");
+    const count = personalEmails(html).length;
+    assert.equal(
+      count,
+      0,
+      `agenda/${name}/index.html publishes ${count} email address(es) outside hivecommons.dev: remove them, the notes name people and never give an address`,
     );
   }
 });
