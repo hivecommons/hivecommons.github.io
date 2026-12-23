@@ -5,13 +5,19 @@
 // from expiry, because GitHub's roughly-monthly renewal of the Pages
 // certificate is invisible to them — a renewal that stalls surfaced only as
 // the probe failing with HTTP 000 after visitors were already getting
-// browser errors. Fixtures cover each verdict — a certificate with time
-// left, one exactly at the threshold, one below it, one already expired, an
-// unreadable expiry, no certificate served — the wiring of the step into
-// links.yml, the runbook's triage row, the certificate fetch itself (a local
-// TLS server with a fixture certificate, a refused connection, a stalled
-// handshake) and the CLI end to end against that local server. Zero
-// dependencies.
+// browser errors. The www origin's certificate is provisioned separately
+// from the apex's, and once its renewal stalled past expiry the Pages edge
+// fell back to serving `*.github.io` there (#566): the gate therefore also
+// reads that origin, and requires the served certificate to cover the
+// hostname before counting its expiry as the hostname's. Fixtures cover each
+// verdict — a certificate with time left, one exactly at the threshold, one
+// below it, one already expired, an unreadable expiry, no certificate
+// served, a foreign certificate served to the www origin — the
+// name-attribution rule, the host list the default run reads, the wiring of
+// the step into links.yml, the runbook's triage rows, and the certificate
+// fetch itself (a local TLS server with a fixture certificate, a refused
+// connection, a stalled handshake) and the CLI end to end against that local
+// server. Zero dependencies.
 // Usage: node --test scripts/cert-expiry.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +27,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { DEFAULT_HOST, DEFAULT_MIN_DAYS, daysRemaining, certificateProblems, fetchCertificate, wiringProblems, runbookCertProblems } from "./cert-expiry.mjs";
+import { DEFAULT_HOST, DEFAULT_MIN_DAYS, WWW_HOST, daysRemaining, certificateProblems, certificateCoversHost, hostCertificateProblems, checkedHosts, fetchCertificate, wiringProblems, runbookCertProblems } from "./cert-expiry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -121,6 +127,63 @@ test("fixture: certificateProblems returns each verdict", () => {
     ["hivecommons.dev served no certificate the check could read the expiry of"]);
 });
 
+test("fixture: certificateCoversHost matches the names a certificate is for", () => {
+  const apex = { subject: { CN: "hivecommons.dev" }, subjectaltname: "DNS:hivecommons.dev" };
+  const both = { subject: { CN: "hivecommons.dev" }, subjectaltname: "DNS:hivecommons.dev,DNS:www.hivecommons.dev" };
+  const dotted = { subject: { CN: "www.hivecommons.dev" }, subjectaltname: "DNS:www.hivecommons.dev." };
+  const githubio = { subject: { CN: "*.github.io" }, subjectaltname: "DNS:*.github.io,DNS:*.github.io." };
+  const wildcard = { subject: { CN: "*.hivecommons.dev" }, subjectaltname: "DNS:*.hivecommons.dev" };
+  const cnOnly = { subject: { CN: "www.hivecommons.dev" } };
+  const cnWildcard = { subject: { CN: "*.github.io" } };
+  assert.equal(certificateCoversHost(apex, "hivecommons.dev"), true, "an exact SAN entry covers the host");
+  assert.equal(certificateCoversHost(both, "www.hivecommons.dev"), true, "a listed www SAN entry covers the www host");
+  assert.equal(certificateCoversHost(both, "other.hivecommons.dev"), false, "a SAN entry for another host covers nothing");
+  assert.equal(certificateCoversHost(dotted, "www.hivecommons.dev"), true, "a trailing-dot SAN entry covers the host");
+  assert.equal(certificateCoversHost(githubio, "www.hivecommons.dev"), false, "*.github.io does not cover www.hivecommons.dev — the #566 fallback shape the edge serves");
+  assert.equal(certificateCoversHost(githubio, "dash.github.io"), true, "a wildcard covers its own domain's subdomains");
+  assert.equal(certificateCoversHost(wildcard, "www.hivecommons.dev"), true, "a one-label wildcard covers the www host");
+  assert.equal(certificateCoversHost(wildcard, "a.b.hivecommons.dev"), false, "a wildcard covers exactly one extra label");
+  assert.equal(certificateCoversHost(wildcard, "hivecommons.dev"), false, "a wildcard does not cover the domain it is rooted at");
+  assert.equal(certificateCoversHost(cnOnly, "www.hivecommons.dev"), true, "the CN is read when the certificate carries no SAN");
+  assert.equal(certificateCoversHost(cnWildcard, "www.hivecommons.dev"), false, "a wildcard CN does not cover another domain's host");
+  assert.equal(certificateCoversHost({ subject: {} }, "www.hivecommons.dev"), false, "a certificate with no SAN and no CN covers nothing");
+  assert.equal(certificateCoversHost(null, "www.hivecommons.dev"), false, "no certificate covers nothing");
+});
+
+test("fixture: hostCertificateProblems applies the www attribution rule and the shared threshold", () => {
+  const at = (days) => new Date(NOW.getTime() + days * 86400000).toUTCString();
+  const wwwCert = (validTo) => ({ subject: { CN: "www.hivecommons.dev" }, subjectaltname: "DNS:www.hivecommons.dev", valid_to: validTo });
+  const githubio = { subject: { CN: "*.github.io" }, subjectaltname: "DNS:*.github.io", valid_to: "Mar 10 00:00:00 2027 GMT" };
+  // A certificate that does not cover the www hostname is not that host's
+  // certificate: the #566 shape, named with its recovery action instead of
+  // being read as the hostname's remaining lifetime.
+  assert.deepEqual(hostCertificateProblems({ cert: githubio, host: WWW_HOST, requireCovered: true, now: NOW }),
+    ["www.hivecommons.dev is served a certificate that does not cover it (subject CN=*.github.io): the hostname's Pages certificate is not provisioned or has lapsed — re-save the custom domain (Settings → Pages) to re-trigger certificate provisioning, per runbooks/availability-failure.md"]);
+  // A covering certificate gets the same verdicts as the apex's (#497).
+  assert.deepEqual(hostCertificateProblems({ cert: wwwCert(at(30)), host: WWW_HOST, requireCovered: true, now: NOW }), []);
+  assert.deepEqual(hostCertificateProblems({ cert: wwwCert(at(9)), host: WWW_HOST, requireCovered: true, now: NOW }),
+    ["www.hivecommons.dev's TLS certificate expires in 9 day(s) (" + at(9) + "), below the 14-day minimum: GitHub's automatic renewal of the Pages certificate for the custom domain has not completed — re-trigger it before visitors see browser errors"]);
+  assert.deepEqual(hostCertificateProblems({ cert: wwwCert(at(-2)), host: WWW_HOST, requireCovered: true, now: NOW }),
+    ["www.hivecommons.dev's TLS certificate expired 2 day(s) ago (" + at(-2) + "): visitors are already getting browser errors — follow runbooks/availability-failure.md"]);
+  assert.deepEqual(hostCertificateProblems({ cert: null, host: WWW_HOST, requireCovered: true, now: NOW }),
+    ["www.hivecommons.dev served no certificate the check could read the expiry of"]);
+  // The apex read keeps its own semantics (#497): read whatever is served.
+  assert.deepEqual(hostCertificateProblems({ cert: githubio, host: DEFAULT_HOST, now: NOW }), []);
+});
+
+test("fixture: checkedHosts reads the apex and www origins, or one override host", () => {
+  assert.deepEqual(checkedHosts({}), [
+    { host: DEFAULT_HOST, port: 443, requireCovered: false },
+    { host: WWW_HOST, port: 443, requireCovered: true },
+  ], "the default run must keep reading the www origin's certificate (#566): its renewal once stalled past expiry unwatched");
+  assert.deepEqual(checkedHosts({ CERT_HOST: "fixture.hivecommons.test", CERT_PORT: "9443" }),
+    [{ host: "fixture.hivecommons.test", port: 9443, requireCovered: false }], "CERT_HOST replaces the list with one host read the apex way");
+  assert.deepEqual(checkedHosts({ CERT_PORT: "9443" }), [
+    { host: DEFAULT_HOST, port: 9443, requireCovered: false },
+    { host: WWW_HOST, port: 9443, requireCovered: true },
+  ], "CERT_PORT applies to every host in the run");
+});
+
 const WIRED_YAML = `name: Link check
 
 on:
@@ -155,19 +218,28 @@ test("fixture: a wired availability job passes; a dropped step is reported", () 
     ["the availability job does not run scripts/cert-expiry.mjs: a stalled Pages certificate renewal keeps every 200-and-body check green until the certificate expires (#497)"]);
 });
 
-test("fixture: the runbook must carry a triage row for the certificate threshold symptom", () => {
-  const RUNBOOK_WITH_ROW = `| Symptom | Cause | Action |
+test("fixture: the runbook must carry triage rows for the certificate threshold and www symptoms", () => {
+  const RUNBOOK_WITH_ROWS = `| Symptom | Cause | Action |
+|---------|-------|--------|
+| Custom domain fails, default host works | expired/unprovisioned certificate | re-trigger certificate provisioning |
+| Certificate check fails: below the 14-day expiry threshold | renewal of the Pages certificate has stalled | re-trigger certificate provisioning |
+| Certificate check fails: the www origin's certificate is below the threshold, expired, or the check names a certificate that does not cover it | renewal of the separately provisioned www certificate stalled, or it was never (re-)provisioned | re-trigger certificate provisioning |
+`;
+  assert.deepEqual(runbookCertProblems(RUNBOOK_WITH_ROWS), []);
+  const RUNBOOK_WITHOUT_ROWS = `| Symptom | Cause | Action |
 |---------|-------|--------|
 | Custom domain fails, default host works | expired/unprovisioned certificate | re-trigger certificate provisioning |
 | Certificate check fails: below the 14-day expiry threshold | renewal of the Pages certificate has stalled | re-trigger certificate provisioning |
 `;
-  assert.deepEqual(runbookCertProblems(RUNBOOK_WITH_ROW), []);
-  const RUNBOOK_WITHOUT_ROW = `| Symptom | Cause | Action |
+  assert.deepEqual(runbookCertProblems(RUNBOOK_WITHOUT_ROWS),
+    ["runbooks/availability-failure.md has no triage row for the www origin's certificate symptom (the certificate-expiry check now reads that origin too, #566)"]);
+  const RUNBOOK_WITHOUT_ANY = `| Symptom | Cause | Action |
 |---------|-------|--------|
 | Custom domain fails, default host works | expired/unprovisioned certificate | re-trigger certificate provisioning |
 `;
-  assert.deepEqual(runbookCertProblems(RUNBOOK_WITHOUT_ROW),
-    ["runbooks/availability-failure.md has no triage row for the certificate-expiry threshold symptom (the availability job now fails on it)"]);
+  assert.deepEqual(runbookCertProblems(RUNBOOK_WITHOUT_ANY),
+    ["runbooks/availability-failure.md has no triage row for the certificate-expiry threshold symptom (the availability job now fails on it)",
+      "runbooks/availability-failure.md has no triage row for the www origin's certificate symptom (the certificate-expiry check now reads that origin too, #566)"]);
 });
 
 test("live: links.yml runs the certificate-expiry step and the runbook triages its symptom", () => {
@@ -182,6 +254,8 @@ test("fetchCertificate reads the served certificate from a real TLS handshake", 
       assert.equal(cert.subject?.CN, "fixture.hivecommons.test", host);
       assert.match(cert.valid_to, /GMT$/);
       assert.ok(daysRemaining(cert.valid_to) > 1000, `${host}: the fixture certificate must still be far from expiry (got ${cert.valid_to})`);
+      assert.equal(certificateCoversHost(cert, "fixture.hivecommons.test"), true, `${host}: a certificate read over TLS still covers the name it was issued for`);
+      assert.equal(certificateCoversHost(cert, WWW_HOST), false, `${host}: the fixture certificate does not cover the live www origin`);
     }
   });
 });
