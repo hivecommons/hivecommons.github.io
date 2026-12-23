@@ -100,6 +100,7 @@ jobs:
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
                      https://hivecommons.dev/projects/ https://hivecommons.dev/integrations/ \
+                     https://hivecommons.dev/accessibility/ \
                      https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
                      https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
                      https://hivecommons.dev/llms.txt https://hivecommons.dev/sitemap.xml \
@@ -232,6 +233,106 @@ jobs:
             echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
           done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
             --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          # Shortcut destinations (#487): /docs/, /code/, /discord/ and /join/
+          # (like every other shortcut) are zero-second meta-refresh redirect
+          # pages — the page a visitor actually lands on is the refresh
+          # target, an external service none of the probes above requests.
+          # Destination reachability was checked only by
+          # scripts/check-links.sh, which runs on push/PR (where external
+          # breakage only warns) and on the weekly schedule: a detection
+          # window of up to 7 days, versus 6 hours for the site's own pages.
+          # Derive every committed redirect page's target from the checkout —
+          # the same anti-rot derivation as expected_title and the
+          # rendering-asset list; reading the committed page rather than
+          # make-redirects.sh's MAP also catches a page whose target drifted
+          # from the MAP — deduplicate them, and probe each destination the
+          # same way. DEST_STATUS_ALLOW declares, per destination, the
+          # statuses a plain curl (no cookies, no JavaScript) legitimately
+          # gets from that service; anything else — a 404 from an expired
+          # Discord invite, a 5xx outage, a 000 from a dead DNS name — fails
+          # the probe and reaches availability-alert like any page failure.
+          # A destination with no entry fails too, so a new shortcut must
+          # declare its destination's expected statuses here rather than be
+          # silently skipped; scripts/availability-probes.test.mjs pins the
+          # allowlist to the committed redirect pages, so the declaration is
+          # enforced on the PR, not by a red scheduled run.
+          declare -A DEST_STATUS_ALLOW=(
+            # 301 to the www.youtube.com canonical host; consent routing can
+            # answer 302. Serves the /tv/ and /youtube/ shortcuts.
+            ["https://youtube.com/@hivecommons"]="200 301 302"
+            # A live channel answers 200; a deleted or renamed channel 404s.
+            ["https://www.twitch.tv/hivecommons"]="200"
+            # discord.gg 301s to the discord.com invite page; an expired
+            # invite answers 404.
+            ["https://discord.gg/kQbCKGySvp"]="200 301 302"
+            # The docs site is this org's own deployment.
+            ["https://docs.hivecommons.dev/docs/community/what-is-hive-commons"]="200"
+            # A live org answers 200; a renamed or deleted org 404s.
+            ["https://github.com/hivecommons"]="200"
+            # A public group's page answers 200.
+            ["https://groups.google.com/g/hivecommons-dev"]="200"
+            # The shared agenda document answers 200 to a plain curl.
+            ["https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0/edit?usp=sharing"]="200"
+            # The embedded public calendar answers 200.
+            ["https://calendar.google.com/calendar/embed?src=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com"]="200"
+            # The meeting-invite template answers 200.
+            ["https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=MGU0cmRlbjZvbXZpZTljZTRqZWg5ZTJlbmMgYjQzZGMyOGE4ODhkMzE2YWExZmU0YTQ3YmYzMDM4Y2QxYmNhN2JiYjJiNWNkYmY1ZTdlY2I5Y2MxMDY3MmE5NUBn&tmsrc=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com&scp=ALL"]="200"
+          )
+          declare -A dest_shortcuts=()
+          while IFS= read -r page; do
+            shortcut="${page#./}"
+            shortcut="${shortcut%/index.html}"
+            # Same two-stage extraction as scripts/check-links.sh: the meta
+            # tag first, then the URL out of its content, HTML-unescaped
+            # (make-redirects.sh escapes &, <, > and " into the page).
+            meta="$(grep -Eoi '<meta[^>]+http-equiv[[:space:]]*=[[:space:]]*"refresh"[^>]*>' "$shortcut/index.html" | head -n 1 || true)"
+            target="$(printf '%s\n' "$meta" | sed -En 's/.*content[[:space:]]*=[[:space:]]*"[^"]*[Uu][Rr][Ll][[:space:]]*=[[:space:]]*([^"]+).*/\1/p' | sed -e 's/[[:space:]]*$//' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g')"
+            if [[ -z "$target" ]]; then
+              echo "::error::$shortcut/index.html carries a meta refresh but no refresh URL could be extracted for the destination probe (#487)"
+              failed=$((failed + 1))
+              continue
+            fi
+            if [[ -n "${dest_shortcuts[$target]}" ]]; then
+              dest_shortcuts["$target"]="${dest_shortcuts[$target]}, /$shortcut/"
+            else
+              dest_shortcuts["$target"]="/$shortcut/"
+            fi
+          done < <(grep -rl 'http-equiv="refresh"' --include='index.html' --exclude-dir=.git . | sort)
+          dest_probed=0
+          if (( ${#dest_shortcuts[@]} == 0 )); then
+            echo "::error::No shortcut redirect pages found in the checkout: the destination probe would pass vacuously (#487)"
+            failed=$((failed + 1))
+          fi
+          for dest in "${!dest_shortcuts[@]}"; do
+            allowed="${DEST_STATUS_ALLOW[$dest]-}"
+            dest_probed=$((dest_probed + 1))
+            if [[ -z "$allowed" ]]; then
+              echo "::error::Shortcut destination $dest (from ${dest_shortcuts[$dest]}) has no DEST_STATUS_ALLOW entry: declare the statuses this service legitimately answers so the probe cannot silently skip it (#487)"
+              failed=$((failed + 1))
+              continue
+            fi
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$dest" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
+            if [[ " $allowed " != *" $status "* ]]; then
+              echo "::error::Shortcut destination $dest (from ${dest_shortcuts[$dest]}) returned HTTP $status (expected one of: $allowed)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
+              failed=$((failed + 1))
+              continue
+            fi
+            # No slow-origin threshold here: the destination's latency
+            # measures the external service, not this site's origin. A
+            # masked retry is still worth a warning.
+            if [[ -s "$err" ]]; then
+              echo "::warning::Shortcut destination $dest answered an accepted status only after curl retried past a transient fault (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "Shortcut destination $dest (from ${dest_shortcuts[$dest]}) returned HTTP $status in ${duration}s"
+          done
           # Insecure-origin enforcement (#502): every probe above speaks TLS, so
           # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
           # over plain HTTP to any visitor arriving on the insecure scheme while
@@ -303,7 +404,7 @@ jobs:
             echo "https://www.hivecommons.dev/ returned HTTP $www_status to $www_location in ${duration}s"
           fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed + redirect_probed)) probed pages, rendering assets, featured talks and the origin redirects (insecure and www) did not return HTTP 200, the right content, a timely response or the expected https redirect"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed)) probed pages, rendering assets, featured talks, shortcut destinations and the origin redirects (insecure and www) did not return HTTP 200, the right content, a timely response or the expected https redirect"
             exit 1
           fi
       - name: Check the custom domain's TLS certificate expiry
@@ -314,8 +415,14 @@ jobs:
         # is the probe going red with HTTP 000 after the certificate has
         # already expired and browsers are already warning visitors (#497).
         # Read the served certificate's notAfter and fail while there is still
-        # time to re-trigger provisioning. One TLS connection, nothing beyond
-        # the handshake leaves the runner; a failure reaches
+        # time to re-trigger provisioning. The read covers both origins the
+        # job speaks TLS to: the apex, and the www origin, whose separately
+        # provisioned certificate once stalled past expiry unwatched while
+        # the apex's renewed (#566) — for the www origin the certificate must
+        # also cover the hostname, because the edge answers a missing www
+        # certificate with `*.github.io`, whose expiry is not that host's.
+        # One TLS connection per origin, nothing beyond the handshake leaves
+        # the runner; a failure reaches
         # availability-alert like any probe failure.
         run: node scripts/cert-expiry.mjs
       - name: Check the front-door origins outside the apex
@@ -527,6 +634,17 @@ jobs:
         # the run so link rot is actually surfaced.
         # The non-empty value must be on the `&&` side: `''` is falsy in Actions expressions.
         run: scripts/check-links.sh ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--external-warn' || '' }}
+      - name: Check the adopters band against hive's ADOPTERS.md
+        # The homepage adopters band, its production note and llms.txt's adopters
+        # sentence are hand-copied from hive's ADOPTERS.md (#499), a file adopters
+        # edit by direct PR without this repository hearing about it, so the site's
+        # strongest social-proof claim can silently go stale. PR/push: drift is a
+        # warning (an out-of-band adopter PR must not block contributors, the
+        # check-links.sh --external-warn split). Weekly schedule / manual dispatch:
+        # drift fails the run so it is surfaced, flowing into the weekly-alert
+        # tracking issue like link rot.
+        # The non-empty value must be on the `&&` side: `''` is falsy in Actions expressions.
+        run: node scripts/check-adopters.mjs ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--warn' || '' }}
 
   test:
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'

@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Static gate over the workflow-embedded bash that runs only when something is
 // already broken (#457): the `availability-alert` and `weekly-alert` jobs in
-// .github/workflows/links.yml and the `analysis-alert` / `analysis-recovered`
-// pair in .github/workflows/scorecard.yml — a red scheduled run is emailed only
-// to whoever last edited the cron, so the tracking issue those jobs open or
+// .github/workflows/links.yml, the `analysis-alert` / `analysis-recovered`
+// pair in .github/workflows/scorecard.yml and the `close-linked-issues-alert` /
+// `close-linked-issues-recovered` pair in
+// .github/workflows/close-linked-issues.yml — a red scheduled run is emailed
+// only to whoever last edited the cron, and a red close-linked-issues run is
+// attached to an already-merged PR, so the tracking issue those jobs open or
 // comment on is
 // the only reliable outage signal — and the FOSSA policy-test fallback in
 // .github/workflows/fossa.yml (the `fossa test` re-run without --diff for a
@@ -27,13 +30,21 @@
 //   `permissions: issues: write`, gh authenticating as the job's own token,
 //   and both branches — comment on the open tracking issue, create it when
 //   none exists, found through the quoted `--search` and exact-title `--jq`
-//   match, where a slip comments on the wrong issue or finds none;
+//   match, where a slip comments on the wrong issue or finds none. The
+//   event-name guard is what the `event` option pins: `event: null` for a
+//   single-trigger workflow whose every failing run is the automation failing
+//   (close-linked-issues.yml runs only on pull_request closed), which instead
+//   pins a same-repo guard (`notFork`) because a fork's pull_request token is
+//   read-only and the alert could not write the tracking issue there;
 // - pins each recovery job's contract (#485): `if: success() &&
 //   github.event_name == 'schedule'` (plus its own cron for weekly-recovered),
 //   its `needs:` list mirroring the alert's, and the close — comment the
 //   recovering run on the open tracking issue and close it, a no-op when none
 //   is open, found through the same quoted `--search` and exact-title `--jq`
-//   match, so the outage signal actually clears when a run goes green;
+//   match, so the outage signal actually clears when a run goes green. The
+//   PR-driven shape also pins `merged` — the watched job is skipped when a PR
+//   closes without merging, and a skipped run is not a recovery — and the same
+//   `notFork` guard;
 // - pins the FOSSA fallback's contract: `set +e` before the diff test (GitHub
 //   runs bash with -e, so without it the failing diff test ends the step
 //   before the fallback can inspect its output), the diff test against
@@ -144,8 +155,15 @@ export function bashSyntaxProblems(workflows, parseError = bashParseError, tool 
 // `issues: write` and authenticate gh with the job's own token, and keep both
 // branches: comment on the already-open tracking issue, create it when none
 // exists, found through the quoted `--search` and the exact-title `--jq` match
-// (a slip in either comments on the wrong issue or finds none).
-export function alertJobProblems(yaml, { job, needs, cron }) {
+// (a slip in either comments on the wrong issue or finds none). `event`
+// (default 'schedule') is the event-name guard; `event: null` is the
+// single-trigger shape (#519): close-linked-issues.yml runs only on
+// pull_request closed, so every failing run of it is the automation failing
+// and there is no contributor-run shape to exclude — but a fork's
+// pull_request token is read-only, so `notFork` pins the same-repo guard
+// instead: without it the alert could not write the tracking issue on a fork
+// run and would only add a second red job to a run that is red already.
+export function alertJobProblems(yaml, { job, needs, cron, event = "schedule", notFork = false }) {
   const problems = [];
   const found = workflowJobs(yaml).find((j) => j.name === job);
   if (!found) return [`links.yml has no \`${job}\` job`];
@@ -156,8 +174,11 @@ export function alertJobProblems(yaml, { job, needs, cron }) {
   if (!cond.includes("failure()")) {
     problems.push(`\`${job}\`: its \`if:\` must include failure() — the job exists to report a failed run`);
   }
-  if (!cond.includes("github.event_name == 'schedule'")) {
-    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == 'schedule' — a red pull request must not file issues`);
+  if (event && !cond.includes(`github.event_name == '${event}'`)) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == '${event}' — a red pull request must not file issues`);
+  }
+  if (notFork && !cond.includes("github.event.pull_request.head.repo.fork == false")) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event.pull_request.head.repo.fork == false — a fork's pull_request run holds a read-only token, so the alert could not open or comment on the tracking issue there and would only add a second red job to a run that is red already`);
   }
   if (cron) {
     if (!cond.includes(`github.event.schedule == '${cron}'`)) {
@@ -211,8 +232,11 @@ export function alertJobProblems(yaml, { job, needs, cron }) {
 // authenticate gh with the job's own token, find the open tracking issue
 // through the same quoted `--search` and exact-title `--jq` match, and close
 // it with a comment carrying the recovering run URL — guarded so a green run
-// with no open issue is a no-op.
-export function recoveryJobProblems(yaml, { job, needs, cron }) {
+// with no open issue is a no-op. The PR-driven shape (#519) replaces the
+// event-name guard with `merged` and `notFork`: the watched job is skipped
+// when a PR closes without merging, and a skipped run is not a recovery, while
+// a fork's pull_request token is read-only and could not close the issue.
+export function recoveryJobProblems(yaml, { job, needs, cron, event = "schedule", merged = false, notFork = false }) {
   const problems = [];
   const found = workflowJobs(yaml).find((j) => j.name === job);
   if (!found) return [`links.yml has no \`${job}\` job`];
@@ -223,8 +247,14 @@ export function recoveryJobProblems(yaml, { job, needs, cron }) {
   if (!cond.includes("success()")) {
     problems.push(`\`${job}\`: its \`if:\` must include success() — the job exists to report a recovered run`);
   }
-  if (!cond.includes("github.event_name == 'schedule'")) {
-    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == 'schedule' — only a scheduled run may close the tracking issue a scheduled failure opened`);
+  if (event && !cond.includes(`github.event_name == '${event}'`)) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == '${event}' — only a scheduled run may close the tracking issue a scheduled failure opened`);
+  }
+  if (merged && !cond.includes("github.event.pull_request.merged == true")) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event.pull_request.merged == true — the watched job is skipped when a PR closes without merging, and a skipped run is not a recovery; only a green run of the automation itself may close the tracking issue`);
+  }
+  if (notFork && !cond.includes("github.event.pull_request.head.repo.fork == false")) {
+    problems.push(`\`${job}\`: its \`if:\` must include github.event.pull_request.head.repo.fork == false — a fork's pull_request run holds a read-only token, so the job could not close the tracking issue there and would only turn an otherwise green run red`);
   }
   if (cron) {
     if (!cond.includes(`github.event.schedule == '${cron}'`)) {
@@ -479,6 +509,72 @@ jobs:
           fi
 `;
 
+// The PR-driven alert shape (#519): a single-trigger workflow whose watched
+// job is a reusable-workflow call, so the alert fires on failure alone (no
+// event guard to hold) but only where the run's token can write, and the
+// recovery only counts a green run of the automation itself, not a skipped one.
+const CLOSE_YAML = `name: Close linked issues
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  close-linked-issue:
+    uses: hivecommons/infra/.github/workflows/reusable-close-linked-issues.yml@7eaab83306d9246052a49e1cbfc44a0e527e5980
+
+  close-linked-issues-alert:
+    if: failure() && github.event.pull_request.head.repo.fork == false
+    needs: [close-linked-issue]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the close-linked-issues tracking issue
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+          RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+        run: |
+          title="close-linked-issues: automation failing"
+          number=$(gh issue list --state open --search "\\"$title\\" in:title" --json number,title \\
+            --jq "[.[] | select(.title == \\"$title\\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \\
+              --body "The close-linked-issues automation failed on merged PR #\${PR_NUMBER}: $RUN_URL"
+          fi
+
+  close-linked-issues-recovered:
+    if: success() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.fork == false
+    needs: [close-linked-issue]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close the close-linked-issues tracking issue on recovery
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPO: \${{ github.repository }}
+          RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+        run: |
+          title="close-linked-issues: automation failing"
+          number=$(gh issue list --state open --search "\\"$title\\" in:title" --json number,title \\
+            --jq "[.[] | select(.title == \\"$title\\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the close-linked-issues automation passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi
+`;
+
 test("fixture: run blocks are extracted per job, shell included, YAML indent stripped", () => {
   const entries = runBlockEntries(ALERT_YAML);
   assert.deepEqual(entries.map((e) => e.job), ["availability-alert", "weekly-alert"]);
@@ -700,6 +796,32 @@ test("fixture: each broken piece of the recovery contract is reported", () => {
   }
 });
 
+test("fixture: the close-linked-issues pair holds the PR-driven contracts", () => {
+  const ALERT = { job: "close-linked-issues-alert", needs: ["close-linked-issue"], event: null, notFork: true };
+  const RECOVERED = { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true };
+  assert.deepEqual(alertJobProblems(CLOSE_YAML, ALERT), []);
+  assert.deepEqual(recoveryJobProblems(CLOSE_YAML, RECOVERED), []);
+  // event: null is what drops the schedule guard: the same plain `if: failure()`
+  // is reported when the workflow is still expected to fire on scheduled runs
+  // only, so the option cannot silently disable the event check for everyone.
+  const scheduled = alertJobProblems(CLOSE_YAML, { ...ALERT, event: undefined });
+  assert.deepEqual(scheduled, ["`close-linked-issues-alert`: its `if:` must include github.event_name == 'schedule' — a red pull request must not file issues"]);
+});
+
+test("fixture: a missing fork guard or merged guard on the close-linked-issues pair is reported", () => {
+  const noFork = CLOSE_YAML.replaceAll(" && github.event.pull_request.head.repo.fork == false", "");
+  assert.deepEqual(alertJobProblems(noFork, { job: "close-linked-issues-alert", needs: ["close-linked-issue"], event: null, notFork: true }), [
+    "`close-linked-issues-alert`: its `if:` must include github.event.pull_request.head.repo.fork == false — a fork's pull_request run holds a read-only token, so the alert could not open or comment on the tracking issue there and would only add a second red job to a run that is red already",
+  ]);
+  assert.deepEqual(recoveryJobProblems(noFork, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), [
+    "`close-linked-issues-recovered`: its `if:` must include github.event.pull_request.head.repo.fork == false — a fork's pull_request run holds a read-only token, so the job could not close the tracking issue there and would only turn an otherwise green run red",
+  ]);
+  const noMerged = CLOSE_YAML.replace(" && github.event.pull_request.merged == true", "");
+  assert.deepEqual(recoveryJobProblems(noMerged, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), [
+    "`close-linked-issues-recovered`: its `if:` must include github.event.pull_request.merged == true — the watched job is skipped when a PR closes without merging, and a skipped run is not a recovery; only a green run of the automation itself may close the tracking issue",
+  ]);
+});
+
 test("fixture: the fossa fallback holding its contract passes", () => {
   assert.deepEqual(fossaFallbackProblems(FOSSA_YAML), []);
   assert.deepEqual(fossaFallbackProblems(ALERT_YAML), ["fossa.yml has no run block running `fossa test --diff` (the policy-test fallback lives there)"]);
@@ -740,6 +862,7 @@ const workflows = readdirSync(WORKFLOWS_DIR).filter((n) => /\.ya?ml$/.test(n)).s
 const linksYaml = readFileSync(join(WORKFLOWS_DIR, "links.yml"), "utf8");
 const scorecardYaml = readFileSync(join(WORKFLOWS_DIR, "scorecard.yml"), "utf8");
 const fossaYaml = readFileSync(join(WORKFLOWS_DIR, "fossa.yml"), "utf8");
+const closeLinkedYaml = readFileSync(join(WORKFLOWS_DIR, "close-linked-issues.yml"), "utf8");
 
 test("every run: | block in every workflow parses as bash", () => {
   assert.deepEqual(bashSyntaxProblems(workflows), [], "a run block bash rejects executes only when something is already broken, so nothing else would ever catch it (#457)");
@@ -777,4 +900,12 @@ test("scorecard.yml analysis-recovered holds the alert-recovery contract", () =>
 
 test("fossa.yml policy-test fallback holds its contract", () => {
   assert.deepEqual(fossaFallbackProblems(fossaYaml), []);
+});
+
+test("close-linked-issues.yml alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(closeLinkedYaml, { job: "close-linked-issues-alert", needs: ["close-linked-issue"], event: null, notFork: true }), []);
+});
+
+test("close-linked-issues.yml recovered holds the alert-recovery contract", () => {
+  assert.deepEqual(recoveryJobProblems(closeLinkedYaml, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), []);
 });

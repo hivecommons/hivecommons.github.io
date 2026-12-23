@@ -108,6 +108,83 @@ export function agentCliChipNames(html) {
   return chipsIn(sectionByHeading(html, "agent-cli-title")).map((c) => c.name);
 }
 
+// backend id from a chip note ("Anthropic · backend: claude" -> "claude"),
+// tolerating status words around it; null when the note names none.
+export function backendIdFromNote(note) {
+  const m = note.match(/backend:\s*([a-z0-9][a-z0-9-]*)/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+// The Agent CLIs band as { chip name: backend id }.
+export function agentCliBackends(html) {
+  const out = {};
+  for (const chip of chipsIn(sectionByHeading(html, "agent-cli-title"))) {
+    out[chip.name] = backendIdFromNote(chip.note);
+  }
+  return out;
+}
+
+// --- docs integrations snapshot ------------------------------------------------
+
+// The band's inclusion rule (#498): the Agent CLIs section mirrors the agent
+// CLI backends the docs integrations page lists, status word included — a
+// backend the docs mark experimental or partial still gets a chip, with that
+// maturity in its note (Forgejo "partial, in progress", OpenHands
+// "experimental, headless-only"), because what the band omits is read as what
+// Hive lacks. The page is not fetchable offline, so its agent CLI table is
+// snapshotted here as name -> backend id (fetched 2026-12-22, re-cited 2026-12-23 from
+// https://docs.hivecommons.dev/docs/hive/integrations). "Claude Code via
+// LiteLLM" and "Goose (local)" are deployment variants of chips the band
+// already lists (LiteLLM has its own chip under inference engines), not
+// separate agents. When hive ships, renames or drops a backend, update this
+// snapshot and the band — integrations/index.html chip, index.html JSON-LD keywords, llms.txt
+// sentence — in the same change.
+const DOCS_AGENT_CLIS = {
+  "Claude Code": "claude",
+  "GitHub Copilot CLI": "copilot",
+  "OpenAI Codex CLI": "codex",
+  "Goose": "goose",
+  "Muse Code": "muse",
+  "OpenCode": "opencode",
+  "Google Antigravity CLI": "agy",
+  "IBM Bob": "bob",
+  "Pi": "pi",
+  "Aider": "aider",
+  "Kilo Code": "kilo",
+  "Oh My Pi": "omp",
+  "OpenHands": "openhands",
+  "Gemini CLI": "gemini",
+};
+
+// Drift between the Agent CLIs band ({ name: backendId }) and the docs
+// snapshot: every docs-listed agent CLI must have a chip naming the same
+// backend id, and every chip must be a docs-listed backend. Returns one
+// problem string per drift, so a failure names what to add or drop.
+export function docsAgentCliProblems(band, snapshot) {
+  const problems = [];
+  for (const [name, id] of Object.entries(snapshot)) {
+    if (!(name in band)) {
+      problems.push(
+        `docs list agent CLI ${JSON.stringify(name)} (backend: ${id}) but the Agent CLIs band has no chip for it — add it with its status word, or update the DOCS_AGENT_CLIS snapshot if the docs page changed`,
+      );
+    } else if (band[name] !== id) {
+      problems.push(
+        `Agent CLIs chip ${JSON.stringify(name)} notes backend: ${band[name]} but the docs page lists backend: ${id}`,
+      );
+    }
+  }
+  for (const name of Object.keys(band)) {
+    if (!(name in snapshot)) {
+      problems.push(
+        `Agent CLIs chip ${JSON.stringify(name)} is not in the DOCS_AGENT_CLIS snapshot of the docs integrations page — cite the docs entry and add it to the snapshot, or drop the chip`,
+      );
+    } else if (!band[name]) {
+      problems.push(`Agent CLIs chip ${JSON.stringify(name)} has no "backend: <id>" note for the snapshot to compare`);
+    }
+  }
+  return problems;
+}
+
 // --- project list -------------------------------------------------------------
 
 // llms.txt "## Projects" bullets: "- [Name](url): blurb" -> "Name". Names drop
@@ -263,6 +340,40 @@ test("inferenceChipNames unions engines and gateways but drops classifier chips"
   assert.deepEqual(inferenceChipNames(FIXTURE_HTML), ["Engine", "Gateway"]);
 });
 
+test("backendIdFromNote reads the backend id from a chip note, past status words, and names none as null", () => {
+  assert.equal(backendIdFromNote("Anthropic · backend: claude"), "claude");
+  assert.equal(backendIdFromNote("Open source · backend: openhands · experimental, headless-only"), "openhands");
+  assert.equal(backendIdFromNote("self-hosted or Codeberg · project.forge: forgejo · partial, in progress"), null);
+  assert.equal(backendIdFromNote(""), null);
+});
+
+test("agentCliBackends reads the Agent CLIs band as chip name -> backend id", () => {
+  const html = `<section><h3 id="agent-cli-title">Agent CLIs</h3><ul class="integration-list">
+    <li><a href="#"><span class="integration-chip">Alpha</span><span>Vendor · backend: alpha</span></a></li>
+    <li><a href="#"><span class="integration-chip">Beta</span><span>Open source · backend: beta · experimental</span></a></li>
+  </ul></section>`;
+  assert.deepEqual(agentCliBackends(html), { Alpha: "alpha", Beta: "beta" });
+  // A page without an Agent CLIs section reads as {}.
+  assert.deepEqual(agentCliBackends("<p>no band</p>"), {});
+});
+
+test("docsAgentCliProblems flags drift in every direction and stays quiet in step", () => {
+  assert.deepEqual(docsAgentCliProblems({ Alpha: "alpha" }, { Alpha: "alpha" }), []);
+  const msgs = docsAgentCliProblems(
+    { Alpha: "alpha", Ghost: "ghost", "No Id": null },
+    { Alpha: "alpha", Beta: "beta", "No Id": "noid" },
+  ).join("\n");
+  // Docs-listed backend with no chip (the OpenHands shape).
+  assert.match(msgs, /"Beta" \(backend: beta\).*no chip for it/);
+  // Chip the snapshot does not know (a band inventing a backend).
+  assert.match(msgs, /"Ghost".*not in the DOCS_AGENT_CLIS snapshot/);
+  // Same chip name, different backend id than the docs list.
+  assert.match(msgs, /"No Id" notes backend: null but the docs page lists backend: noid/);
+  // Chip present in the snapshot but with no backend id to compare.
+  assert.match(msgs, /"No Id" has no "backend: <id>" note/);
+  assert.equal(docsAgentCliProblems({ Alpha: "alpha" }, { Alpha: "alpha" }).length, 0);
+});
+
 test("infraLabels reads every infra-logo-label", () => {
   assert.deepEqual(infraLabels(FIXTURE_HTML), ["Host One", "Host Two"]);
 });
@@ -357,6 +468,13 @@ test("integrations/index.html integration groups the gate reads are present and 
   assert.ok(chipsIn(sectionByHeading(INTEGRATIONS_HTML, "inference-title")).length > 0, "no chips under #inference-title");
   assert.ok(chipsIn(sectionByHeading(INTEGRATIONS_HTML, "gateway-title")).length > 0, "no chips under #gateway-title");
   assert.ok(infraLabels(INDEX_HTML).length > 0, "no .infra-logo-label elements");
+});
+
+test("the Agent CLIs band mirrors the docs integrations page snapshot, backend ids included", () => {
+  const band = agentCliBackends(INTEGRATIONS_HTML);
+  assert.ok(Object.keys(band).length > 0, "no chips under #agent-cli-title");
+  const problems = docsAgentCliProblems(band, DOCS_AGENT_CLIS);
+  assert.deepEqual(problems, [], problems.join("\n"));
 });
 
 test("llms.txt agent CLI list matches the Agent CLIs chips on integrations/index.html", () => {

@@ -47,6 +47,7 @@ ROOT_ARTIFACTS=(
   stories/index.html       # the stories page
   projects/index.html      # the project family catalog (#517)
   integrations/index.html  # the integration catalog (#517)
+  accessibility/index.html # the accessibility statement
   404.html                 # Pages serves this for every unknown path
   sitemap.xml              # listed by search engines
   robots.txt

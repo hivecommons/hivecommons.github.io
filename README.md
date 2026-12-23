@@ -10,6 +10,17 @@ status, ACMM, the hosted offering and the canonical surfaces), and `sitemap.xml`
 canonical top-level pages (not every shortcut redirect) for `robots.txt`'s `Sitemap:`
 entry — when adding a new top-level page, add it to `sitemap.xml` too.
 
+The Agent CLIs section of `integrations/index.html` has one inclusion rule: it mirrors the
+agent CLI backends the [docs integrations
+page](https://docs.hivecommons.dev/docs/hive/integrations) lists, status word included —
+a backend the docs mark experimental or partial still gets a chip, with that maturity in
+its note (Forgejo "partial, in progress", OpenHands "experimental, headless-only"), because
+the chips and `llms.txt` are the surfaces LLM crawlers read and what they omit is read as
+what Hive lacks. `scripts/llms-txt.test.mjs` pins the docs page's agent CLI list as a
+snapshot (`DOCS_AGENT_CLIS`), so a chip drifting from the recorded docs list fails CI;
+when hive ships, renames or drops a backend, update the snapshot and the band (chip,
+`index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
+
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
 most a year out, so bump it once a year. GitHub Pages builds the site with Jekyll, which
@@ -55,10 +66,18 @@ A new top-level page is not free, but its whole cost is enumerated: add it to
 `sitemap.xml`, the viewport gate's `PAGES` list (and `SCHEME_MARKER` pages) in
 `scripts/viewport-layout.mjs`, `llms.txt`, the availability probe's URL list in
 `.github/workflows/links.yml`, the probed-paths sentence in
-`runbooks/availability-failure.md`, and `ROOT_ARTIFACTS` in
-`scripts/check-build-output.sh` — the gates fail until each is done.
+`runbooks/availability-failure.md`, `ROOT_ARTIFACTS` in
+`scripts/check-build-output.sh`, `NO_JS.classPages` in `scripts/viewport-layout.mjs`
+(exactly the pages that ship the `no-js` class), the artifact-count fixtures in
+`scripts/check-build-output.test.sh`, and the footer nav link copied into every
+existing page (`scripts/site-nav.test.mjs` requires identical menus) — the gates
+fail until each is done.
 
 ## Checks
+
+The suite is complete unless a failure has actually been observed: a new gate must cite
+the regression or failure class that motivates it (#505). See
+[When to add a new check](CONTRIBUTING.md#when-to-add-a-new-check).
 
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `build`, `links`,
 `test`, `viewport` and `redirects` jobs on every pull request and on every push to
@@ -117,6 +136,33 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   Paths listed in its `PROJECT_SITES` array (currently /software-factory/ and /benchmarks/, served on
   hivecommons.dev by the sibling `hivecommons/software-factory` and `hivecommons/benchmarks` Pages repos) have no file in
   this tree and are probed live instead of being resolved against it.
+- `node --test scripts/check-adopters.test.mjs` — self-test of
+  `scripts/check-adopters.mjs`, the adopters-drift step the `links` job runs after
+  the link check: the homepage adopters band, the production/pre-production note
+  under it and llms.txt's matching sentence are hand-copied from hive's
+  ADOPTERS.md (#499), a file adopters edit by direct PR without this repository
+  hearing about it, so the site's strongest social-proof claim could silently go
+  stale while `scripts/llms-txt.test.mjs` only kept the copies equal to each
+  other. The step fetches ADOPTERS.md's adopter table (the documented
+  `| Organization | Description | Maturity Level | Further Information |`
+  schema) and reports drift both ways — an adopter, rename or tier change merged
+  into ADOPTERS.md without the band following, or a band edit that no longer
+  matches the list — for the band's names and for its production set. A tier
+  kept with its dated "(until …)" qualifier, which ADOPTERS.md's "Adopter
+  Tiers" section documents for deployments that have ended or moved off Hive,
+  still counts as listed (the band may keep the logo) but not as running Hive
+  in production (the note and llms.txt must not claim it). CI runs it
+  with `--warn` on PRs and pushes (an out-of-band adopter PR must not block
+  contributors, the same split as `check-links.sh --external-warn`); the weekly
+  scheduled run and manual dispatch hard-fail, so drift flows into the
+  `weekly-alert` tracking issue like link rot. Fixtures cover the ADOPTERS.md
+  table reader (linked and plain organization cells, the three documented tiers
+  — plain and kept with a dated qualifier — and an unknown one, a row that lost
+  the 4-column shape, a missing table, a
+  header without its separator), the band, note and llms.txt readers, every
+  drift verdict in both directions, the wiring of the step into `links.yml` (the
+  step and its warn-vs-fail flag), and the CLI end to end against a local server
+  serving a table derived from the committed band. Zero dependencies.
 - `shellcheck make-redirects.sh scripts/*.sh` — static analysis of every shell script in
   the repository (#468). The self-tests execute only the paths their fixtures reach, so an
   unquoted expansion or a masked exit code elsewhere would merge green. It runs in the
@@ -145,7 +191,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html` and the self-styled `404.html` in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -526,7 +572,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `integrations/index.html`; classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
-  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`,
+  fails CI. The Agent CLIs chips must also match the `DOCS_AGENT_CLIS` snapshot of the
+  docs integrations page, backend ids included (#498). Also requires the "See all
+  integrations" docs URL to appear in `llms.txt`,
   and enforces the completeness contract (#507): the summary must carry the CNCF
   Sandbox status, ACMM (the AI-native Capability Maturity Model), the hosted offering,
   and a pointer to every canonical surface the home page links (docs, benchmarks,
@@ -548,7 +596,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   describe the same set of projects — every card (its `<h3>` minus the `tag` badge) has a
   node of that name whose `codeRepository` is the card's GitHub link, and every node has a
   card. Each rule has a fixture self-test. Zero dependencies.
-- `node --test scripts/availability-probes.test.mjs` — static gate over the URL list the
+- `node --test scripts/availability-probes*.test.mjs` — static gate over the URL list the
   scheduled `availability` job in `links.yml` probes: every probed URL is `https`, under
   `hivecommons.dev`, carries its trailing slash when it is a directory page (GitHub Pages
   answers `301` for `/docs`, which `curl` without `-L` reports as a failure) and resolves
@@ -568,7 +616,15 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   committed pages embed (the homepage's featured talks), because the embed endpoint itself
   answers HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
   for an available video and 400 for a nonexistent id, sees playability — with the video
-  ids derived from the checkout so the list cannot rot (#510); the probe also times
+  ids derived from the checkout so the list cannot rot (#510); the probe also
+  derives every committed shortcut redirect page's meta-refresh target from the
+  checkout (reading the committed page, not the generator's MAP, so a page that
+  drifted from it is caught too) and probes each distinct destination, failing
+  unless it answers one of the statuses the workflow's per-destination
+  `DEST_STATUS_ALLOW` entry declares — a destination with no entry fails rather
+  than being silently skipped, the allowlist must cover exactly the committed
+  destinations with 2xx/3xx codes, and the runbook covers the symptom (#487); the
+  probe also times
   every request (`%{time_total}` in the curl write-out, the duration in each per-URL
   log line), fails any page or rendering asset that answers 200 slower than a bounded
   10-second slow-origin threshold, and reports a 200 that arrived only after a retry
@@ -585,10 +641,16 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk, insecure-origin and www-origin symptoms, so
+  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and www-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
-  Each rule has a fixture self-test. Zero dependencies.
+  Each rule has a fixture self-test. Zero dependencies. One gate in four files, split so
+  concurrent PRs stop colliding on a single file (#561): the probe-list and runbook-naming
+  rules in `scripts/availability-probes.test.mjs`, the response-body checks in
+  `scripts/availability-probes-content.test.mjs`, the rendering-asset and featured-talk
+  probes in `scripts/availability-probes-assets.test.mjs`, and the origin-level checks
+  (insecure origin, www origin, slow origins, shortcut destinations) in
+  `scripts/availability-probes-origins.test.mjs`.
 - `node --test scripts/deploy-freshness.test.mjs` — self-test of
   `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
   `availability` job runs after the live probe (see
@@ -612,11 +674,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   [Availability monitoring](#availability-monitoring)): every 200-and-body check
   passes while the custom domain's certificate is days from expiry, because GitHub
   renews the Pages certificate roughly monthly and a stalled renewal surfaced only
-  as the probe failing after visitors were already getting browser errors. Fixtures
+  as the probe failing after visitors were already getting browser errors. The
+  `www` origin's certificate is provisioned separately, and once its renewal
+  stalled past expiry the Pages edge served `*.github.io` there (#566), so the
+  gate also reads that origin and requires the served certificate to cover the
+  hostname before counting its expiry. Fixtures
   cover each verdict — a certificate with time left, one exactly at the threshold,
-  one below it, one already expired, an unreadable expiry, no certificate served —
-  plus the wiring of the step into `links.yml`, the runbook's triage row for the
-  symptom, the certificate fetch itself (a local TLS server with a fixture
+  one below it, one already expired, an unreadable expiry, no certificate served,
+  a foreign certificate served to the `www` origin —
+  plus the name-attribution rule, the host list the default run reads, the wiring
+  of the step into `links.yml`, the runbook's triage rows for the
+  symptoms, the certificate fetch itself (a local TLS server with a fixture
   certificate, a refused connection, a handshake that never completes) and the CLI
   end to end against that local server. Zero dependencies.
 - `node --test scripts/web-origins.test.mjs` — gate over the web-origin map in
@@ -710,7 +778,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
@@ -907,7 +975,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   GitHub links from the new-issue and new-PR pages (without it GitHub shows the org-wide
   guide, whose `v4`/`v5` branch rules are hive's): it must name `main` as the PR target and
   link the `good first issue` and `help wanted` labels, the Website problem form, Discord and
-  the community meeting. Each rule has a fixture self-test. Zero dependencies.
+  the community meeting, and keep its "When to add a new check" section, the suite's
+  completion criterion (#505). Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/artifact-registry.test.mjs` — registry check: every tracked file
   must be covered by a page/asset/script class gate or named literally in a
   `scripts/*.test.mjs` or `scripts/check-*.sh`; unregistered files fail the run. Add a file
@@ -947,14 +1016,14 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
-pages, a sample of the shortcut redirects, `/404.html` and the /software-factory/ and
-/benchmarks/ project sites (served from the sibling
+pages, `/accessibility/`, a sample of the shortcut redirects, `/404.html` and the
+/software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern
 `scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
 page served with 200 fails the probe (the list and the body checks are
-kept in step with the committed pages by `scripts/availability-probes.test.mjs`).
+kept in step with the committed pages by `scripts/availability-probes*.test.mjs`).
 The same job also fetches the homepage's rendering assets — the stylesheet `index.html`
 links and the self-hosted fonts that stylesheet references, both derived from the
 committed tree — and fails unless each returns HTTP 200 with a non-empty, non-error-page
@@ -969,6 +1038,15 @@ video that was deleted or made private, so a removed talk would otherwise keep e
 scheduled check green while visitors see YouTube's "Video unavailable" frame in the
 section that carries the org's external proof points (issue #510; oEmbed answers 200 for
 an available video and 400 for a nonexistent one).
+The same job also probes each shortcut redirect's destination — the external URL the
+committed redirect page's meta-refresh sends visitors to (the docs site, the GitHub org,
+the Discord invite, the Google Group, the meeting agenda and calendar), derived from the
+committed pages so a retargeted shortcut cannot rot the list — and fails unless that
+destination answers one of the statuses the workflow's `DEST_STATUS_ALLOW` allowlist
+declares for it, so an expired Discord invite or a moved Google document shows red
+within one 6-hour probe instead of waiting for the weekly link check, which is the only
+place destination reachability was checked before (and only as a warning on PRs)
+(issue #487).
 The job also fetches the insecure origin `http://hivecommons.dev/`
 and fails unless it answers with the 301/308 redirect to the https site that Pages gives
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
@@ -1022,9 +1100,17 @@ renews the Pages certificate for the custom domain roughly monthly, and a renewa
 that stalls passes every 200-and-body marker until the certificate is invalid and
 the probe fails with HTTP 000 — after visitors are already getting browser errors
 (issue #497). So the same job also runs `node scripts/cert-expiry.mjs`, which opens
-one TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
+a TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
 fails when fewer than 14 days of validity remain, so a stalled renewal is visible
-while the site is still up. It sends nothing beyond the handshake, and a
+while the site is still up. The read also covers the `www` origin
+`https://www.hivecommons.dev/` (issue #566): GitHub provisions that hostname's
+certificate separately from the apex's, and once its renewal stalled past expiry
+— unwatched, because the apex's own certificate had renewed and nothing read the
+`www` one — the Pages edge served the `*.github.io` certificate there, whose
+expiry is not that hostname's. The `www` certificate is held to the same 14-day
+threshold, and a certificate that does not cover the hostname is reported as the
+unprovisioned shape instead of being read as the hostname's remaining lifetime.
+It sends nothing beyond the handshake, and a
 certificate-expiry failure flows into the same `availability-alert` tracking issue
 as a probe failure.
 
@@ -1125,7 +1211,7 @@ shipping filter and the job's `links.yml` contract.
 
 **FOSSA license scan** (`.github/workflows/fossa.yml`) — Uploads the repository to the CNCF FOSSA instance on every push to `main` and every pull request targeting `main`, and on manual dispatch from the Actions tab. Pull requests also run a license policy test. The scan is skipped when the `FOSSA_API_KEY` secret is not configured — on pull requests, where forks cannot read the secret. A push to `main` without the key fails the scan instead of skipping it, so a revoked key cannot silently disable license scanning ([#501](https://github.com/hivecommons/hivecommons.github.io/issues/501)).
 
-**Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`.
+**Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`. When the automation itself fails, which otherwise shows only as a red run on the already-merged PR that triggered it, the workflow opens (or comments on) one tracking issue, `close-linked-issues: automation failing`, and closes that issue again on the first green run on a merged PR, mirroring the Link check workflow's alert and recovery behaviour; see the [close-linked-issues runbook](runbooks/close-linked-issues-failure.md).
 
 **Incident response** — When a bad deploy or incident impacts visitors of `hivecommons.dev` (broken pages, dead redirects, domain issues), use the [postmortem template](runbooks/postmortem-template.md) to document it blamelessly and fact-based. Coordinate recovery using the [release-rollback runbook](runbooks/release-rollback.md).
 

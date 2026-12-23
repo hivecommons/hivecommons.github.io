@@ -1791,12 +1791,14 @@ test("live tree: CI's viewport job installs exactly the engines the gate renders
 test("CLI without Playwright installed prints the install hint and fails", () => {
   const dir = mkdtempSync(join(tmpdir(), "viewport-layout-"));
   try {
-    // A copy, so the spawned process (which inherits NODE_V8_COVERAGE from the
-    // suite) reports its coverage against the copy, not against scripts/ —
-    // the same trick update-csp-hashes.test.mjs uses.
-    const copy = join(dir, "viewport-layout.mjs");
-    copyFileSync(join(ROOT, "scripts", "viewport-layout.mjs"), copy);
-    const result = spawnSync(process.execPath, [copy], { encoding: "utf8" });
+    // A copy of the entry and the three modules it imports (#553), so the
+    // spawned process (which inherits NODE_V8_COVERAGE from the suite)
+    // reports its coverage against the copy, not against scripts/ — the same
+    // trick update-csp-hashes.test.mjs uses.
+    for (const name of ["viewport-layout.mjs", "viewport-layout_carousel.mjs", "viewport-layout_engines.mjs", "viewport-layout_hero.mjs"]) {
+      copyFileSync(join(ROOT, "scripts", name), join(dir, name));
+    }
+    const result = spawnSync(process.execPath, [join(dir, "viewport-layout.mjs")], { encoding: "utf8" });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /playwright/);
     assert.match(result.stderr, /npm ci/);
