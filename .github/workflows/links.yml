@@ -623,6 +623,17 @@ jobs:
         # the run so link rot is actually surfaced.
         # The non-empty value must be on the `&&` side: `''` is falsy in Actions expressions.
         run: scripts/check-links.sh ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--external-warn' || '' }}
+      - name: Check the adopters band against hive's ADOPTERS.md
+        # The homepage adopters band, its production note and llms.txt's adopters
+        # sentence are hand-copied from hive's ADOPTERS.md (#499), a file adopters
+        # edit by direct PR without this repository hearing about it, so the site's
+        # strongest social-proof claim can silently go stale. PR/push: drift is a
+        # warning (an out-of-band adopter PR must not block contributors, the
+        # check-links.sh --external-warn split). Weekly schedule / manual dispatch:
+        # drift fails the run so it is surfaced, flowing into the weekly-alert
+        # tracking issue like link rot.
+        # The non-empty value must be on the `&&` side: `''` is falsy in Actions expressions.
+        run: node scripts/check-adopters.mjs ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--warn' || '' }}
 
   test:
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'

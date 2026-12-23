@@ -136,6 +136,33 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   Paths listed in its `PROJECT_SITES` array (currently /software-factory/ and /benchmarks/, served on
   hivecommons.dev by the sibling `hivecommons/software-factory` and `hivecommons/benchmarks` Pages repos) have no file in
   this tree and are probed live instead of being resolved against it.
+- `node --test scripts/check-adopters.test.mjs` — self-test of
+  `scripts/check-adopters.mjs`, the adopters-drift step the `links` job runs after
+  the link check: the homepage adopters band, the production/pre-production note
+  under it and llms.txt's matching sentence are hand-copied from hive's
+  ADOPTERS.md (#499), a file adopters edit by direct PR without this repository
+  hearing about it, so the site's strongest social-proof claim could silently go
+  stale while `scripts/llms-txt.test.mjs` only kept the copies equal to each
+  other. The step fetches ADOPTERS.md's adopter table (the documented
+  `| Organization | Description | Maturity Level | Further Information |`
+  schema) and reports drift both ways — an adopter, rename or tier change merged
+  into ADOPTERS.md without the band following, or a band edit that no longer
+  matches the list — for the band's names and for its production set. A tier
+  kept with its dated "(until …)" qualifier, which ADOPTERS.md's "Adopter
+  Tiers" section documents for deployments that have ended or moved off Hive,
+  still counts as listed (the band may keep the logo) but not as running Hive
+  in production (the note and llms.txt must not claim it). CI runs it
+  with `--warn` on PRs and pushes (an out-of-band adopter PR must not block
+  contributors, the same split as `check-links.sh --external-warn`); the weekly
+  scheduled run and manual dispatch hard-fail, so drift flows into the
+  `weekly-alert` tracking issue like link rot. Fixtures cover the ADOPTERS.md
+  table reader (linked and plain organization cells, the three documented tiers
+  — plain and kept with a dated qualifier — and an unknown one, a row that lost
+  the 4-column shape, a missing table, a
+  header without its separator), the band, note and llms.txt readers, every
+  drift verdict in both directions, the wiring of the step into `links.yml` (the
+  step and its warn-vs-fail flag), and the CLI end to end against a local server
+  serving a table derived from the committed band. Zero dependencies.
 - `shellcheck make-redirects.sh scripts/*.sh` — static analysis of every shell script in
   the repository (#468). The self-tests execute only the paths their fixtures reach, so an
   unquoted expansion or a masked exit code elsewhere would merge green. It runs in the
