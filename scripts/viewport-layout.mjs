@@ -417,7 +417,7 @@ export const MOTION = {
 export const NO_JS = {
   engine: "chromium",
   htmlClass: "no-js",
-  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
+  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html"],
   heroPage: HERO.page,
   heroSlide: HERO.slide,
   heroControls: ".hero-controls",
