@@ -71,6 +71,10 @@ A new top-level page is not free, but its whole cost is enumerated: add it to
 
 ## Checks
 
+The suite is complete unless a failure has actually been observed: a new gate must cite
+the regression or failure class that motivates it (#505). See
+[When to add a new check](CONTRIBUTING.md#when-to-add-a-new-check).
+
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `build`, `links`,
 `test`, `viewport` and `redirects` jobs on every pull request and on every push to
 `main`, so commits pushed straight to `main` are checked too and `main` carries a
@@ -917,7 +921,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   GitHub links from the new-issue and new-PR pages (without it GitHub shows the org-wide
   guide, whose `v4`/`v5` branch rules are hive's): it must name `main` as the PR target and
   link the `good first issue` and `help wanted` labels, the Website problem form, Discord and
-  the community meeting. Each rule has a fixture self-test. Zero dependencies.
+  the community meeting, and keep its "When to add a new check" section, the suite's
+  completion criterion (#505). Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/artifact-registry.test.mjs` — registry check: every tracked file
   must be covered by a page/asset/script class gate or named literally in a
   `scripts/*.test.mjs` or `scripts/check-*.sh`; unregistered files fail the run. Add a file

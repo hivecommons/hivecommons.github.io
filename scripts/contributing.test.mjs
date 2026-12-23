@@ -6,6 +6,8 @@
 //   2. It links the repository's starter labels (`good first issue`, `help wanted`)
 //      and the Website problem form.
 //   3. It links Discord and the community meeting, as the issue chooser does.
+//   4. It keeps the "When to add a new check" section, the checks suite's
+//      completion criterion (#505).
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/contributing.test.mjs
 import { test } from "node:test";
@@ -25,6 +27,7 @@ export const REQUIRED = [
   ["the Website problem form", `${REPO}/issues/new?template=site_problem.yml`],
   ["Discord", "https://hivecommons.dev/discord"],
   ["the community meeting", "https://docs.hivecommons.dev/docs/community/meetings"],
+  ["the bar for new checks", "## When to add a new check"],
 ];
 
 export function contributingProblems(text) {
