@@ -415,8 +415,14 @@ jobs:
         # is the probe going red with HTTP 000 after the certificate has
         # already expired and browsers are already warning visitors (#497).
         # Read the served certificate's notAfter and fail while there is still
-        # time to re-trigger provisioning. One TLS connection, nothing beyond
-        # the handshake leaves the runner; a failure reaches
+        # time to re-trigger provisioning. The read covers both origins the
+        # job speaks TLS to: the apex, and the www origin, whose separately
+        # provisioned certificate once stalled past expiry unwatched while
+        # the apex's renewed (#566) — for the www origin the certificate must
+        # also cover the hostname, because the edge answers a missing www
+        # certificate with `*.github.io`, whose expiry is not that host's.
+        # One TLS connection per origin, nothing beyond the handshake leaves
+        # the runner; a failure reaches
         # availability-alert like any probe failure.
         run: node scripts/cert-expiry.mjs
       - name: Check the Pages deployment is current

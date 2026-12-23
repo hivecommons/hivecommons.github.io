@@ -647,11 +647,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   [Availability monitoring](#availability-monitoring)): every 200-and-body check
   passes while the custom domain's certificate is days from expiry, because GitHub
   renews the Pages certificate roughly monthly and a stalled renewal surfaced only
-  as the probe failing after visitors were already getting browser errors. Fixtures
+  as the probe failing after visitors were already getting browser errors. The
+  `www` origin's certificate is provisioned separately, and once its renewal
+  stalled past expiry the Pages edge served `*.github.io` there (#566), so the
+  gate also reads that origin and requires the served certificate to cover the
+  hostname before counting its expiry. Fixtures
   cover each verdict — a certificate with time left, one exactly at the threshold,
-  one below it, one already expired, an unreadable expiry, no certificate served —
-  plus the wiring of the step into `links.yml`, the runbook's triage row for the
-  symptom, the certificate fetch itself (a local TLS server with a fixture
+  one below it, one already expired, an unreadable expiry, no certificate served,
+  a foreign certificate served to the `www` origin —
+  plus the name-attribution rule, the host list the default run reads, the wiring
+  of the step into `links.yml`, the runbook's triage rows for the
+  symptoms, the certificate fetch itself (a local TLS server with a fixture
   certificate, a refused connection, a handshake that never completes) and the CLI
   end to end against that local server. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
@@ -1056,9 +1062,17 @@ renews the Pages certificate for the custom domain roughly monthly, and a renewa
 that stalls passes every 200-and-body marker until the certificate is invalid and
 the probe fails with HTTP 000 — after visitors are already getting browser errors
 (issue #497). So the same job also runs `node scripts/cert-expiry.mjs`, which opens
-one TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
+a TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
 fails when fewer than 14 days of validity remain, so a stalled renewal is visible
-while the site is still up. It sends nothing beyond the handshake, and a
+while the site is still up. The read also covers the `www` origin
+`https://www.hivecommons.dev/` (issue #566): GitHub provisions that hostname's
+certificate separately from the apex's, and once its renewal stalled past expiry
+— unwatched, because the apex's own certificate had renewed and nothing read the
+`www` one — the Pages edge served the `*.github.io` certificate there, whose
+expiry is not that hostname's. The `www` certificate is held to the same 14-day
+threshold, and a certificate that does not cover the hostname is reported as the
+unprovisioned shape instead of being read as the hostname's remaining lifetime.
+It sends nothing beyond the handshake, and a
 certificate-expiry failure flows into the same `availability-alert` tracking issue
 as a probe failure.
 
