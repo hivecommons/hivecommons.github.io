@@ -54,12 +54,28 @@
 // rot when a talk is added, moved or replaced, an unavailable video
 // counting into the job's failure summary, and the runbook saying the job
 // probes the talks and covering the unavailable-talk symptom.
+// The probe still stops at the shortcut redirect pages (#487): a visitor
+// following a shortcut lands on the page's meta-refresh target — an external
+// service none of the probes above requests — so an expired Discord invite
+// or a moved Google document kept every 6-hourly check green for up to a
+// week (destination reachability was checked only by the weekly, or
+// warning-only PR, link check). The job must therefore derive every
+// committed redirect page's refresh target from the checkout (reading the
+// committed page, not make-redirects.sh's MAP, so a page that drifted from
+// the MAP is caught too), HTML-unescape it (the generator escapes & into the
+// page), probe each distinct destination, and fail unless it answers one of
+// the statuses the workflow's DEST_STATUS_ALLOW entry declares for it — a
+// destination with no entry failing rather than being silently skipped, the
+// allowlist covering exactly the committed destinations (no stale entries,
+// and only 2xx/3xx codes: allowlisting a 4xx or 5xx would allowlist away the
+// outage the probe exists to catch), and the runbook saying the job probes
+// destinations and covering the failing-destination symptom.
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/availability-probes.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -489,10 +505,11 @@ export function httpsEnforcementProblems(yaml) {
   if (!lines.some((l) => l.includes("::error::") && l.includes("http://hivecommons.dev"))) {
     problems.push("the probe reports no insecure-origin errors: a plain-HTTP 200 or a non-https redirect on http://hivecommons.dev/ would pass silently");
   }
-  // The video probe (#510) sits between the assets and the redirect in the
-  // summary count, so the rule accepts it in between rather than pinning
-  // the two sides' counters adjacent.
-  if (!/probed \+ asset_probed \+ (video_probed \+ )?redirect_probed/.test(script)) {
+  // The video probe (#510) and the shortcut-destination probe (#487) sit
+  // between the assets and the redirect in the summary count, so the rule
+  // accepts them in between rather than pinning the two sides' counters
+  // adjacent.
+  if (!/probed \+ asset_probed \+ (video_probed \+ )?(dest_probed \+ )?redirect_probed/.test(script)) {
     problems.push("the final failure summary does not count the insecure-origin redirect alongside the pages, rendering assets and featured talks");
   }
   return problems;
@@ -510,6 +527,160 @@ export function runbookHttpsProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   if (!rows.some((l) => /Enforce HTTPS/i.test(l))) {
     problems.push('runbooks/availability-failure.md has no triage row for the insecure origin not redirecting to https (Pages "Enforce HTTPS" off; the probe now fails on it)');
+  }
+  return problems;
+}
+
+// --- shortcut destinations (#487) ---------------------------------------------
+
+// The refresh target of a redirect page: the URL half of its
+// http-equiv="refresh" meta's content, HTML-unescaped the way the workflow's
+// derivation and check-links.sh's html_unescape do (&amp; last), or null when
+// the page carries no refresh meta or its content has no URL.
+export function refreshTarget(html) {
+  const meta = /<meta[^>]+http-equiv\s*=\s*["']refresh["'][^>]*>/i.exec(html);
+  if (!meta) return null;
+  const content = /\bcontent\s*=\s*"([^"]*)"/i.exec(meta[0]);
+  if (!content) return null;
+  const url = /[Uu][Rr][Ll]\s*=\s*(.*)$/.exec(content[1]);
+  if (!url) return null;
+  return url[1].trim()
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+// Every committed redirect page's destination: each index.html in the tree
+// carrying a meta refresh (the pages make-redirects.sh generates), with its
+// target extracted and the shortcuts that point at it aggregated. Returns a
+// Map: destination -> "/tv/, /youtube/" (a null key for a redirect page whose
+// target could not be parsed), mirroring the derivation the availability job
+// runs so the two cannot drift.
+export function committedRedirectDestinations(root = ROOT) {
+  const dests = new Map();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name === "index.html") {
+        const html = readFileSync(full, "utf8");
+        if (!isRedirectPage(html)) continue;
+        const shortcut = "/" + relative(root, dir) + "/";
+        const target = refreshTarget(html);
+        const list = dests.get(target);
+        dests.set(target, list ? `${list}, ${shortcut}` : shortcut);
+      }
+    }
+  };
+  walk(root);
+  return dests;
+}
+
+// The DEST_STATUS_ALLOW block of the availability script: destination ->
+// accepted HTTP statuses. Null when the block is absent.
+export function destStatusAllow(script) {
+  const block = /declare -A DEST_STATUS_ALLOW=\(\s*([\s\S]*?)^\s*\)/m.exec(script);
+  if (!block) return null;
+  const entries = new Map();
+  for (const m of block[1].matchAll(/\["([^"]+)"\]="([0-9][0-9 ]*)"/g)) {
+    entries.set(m[1], m[2].trim().split(/\s+/).filter(Boolean));
+  }
+  return entries;
+}
+
+// The allowlist is a contract, not a suggestion: every committed redirect
+// page's destination must have an entry declaring the statuses it
+// legitimately answers (so a new shortcut fails here, on its PR, instead of
+// being silently skipped by the 6-hourly probe), every entry must name a
+// current destination (so a retargeted shortcut cannot leave a stale entry
+// behind), and the declared statuses must be distinct 2xx/3xx HTTP codes —
+// the "reachable" answers; allowlisting a 4xx or 5xx would allowlist away
+// the very outage the probe exists to catch.
+export function destAllowlistProblems(script, destinations) {
+  const problems = [];
+  const allow = destStatusAllow(script);
+  if (allow === null) return ["the availability script declares no DEST_STATUS_ALLOW block"];
+  for (const [dest, shortcuts] of destinations) {
+    if (dest === null) {
+      problems.push(`a committed redirect page (${shortcuts}) carries a meta refresh whose target could not be parsed: the probe cannot know what to check`);
+      continue;
+    }
+    if (!allow.has(dest)) {
+      problems.push(`shortcut destination ${dest} (from ${shortcuts}) has no DEST_STATUS_ALLOW entry: declare the statuses it legitimately answers, or the probe silently skips it (#487)`);
+    }
+  }
+  const derived = [...destinations.keys()].filter((d) => d !== null);
+  for (const [dest, statuses] of allow) {
+    if (!derived.includes(dest)) {
+      problems.push(`DEST_STATUS_ALLOW entry ${dest} matches no committed redirect page's target: a stale entry hides a retargeted or removed shortcut`);
+    }
+    if (!statuses.length || statuses.some((s) => !/^[23][0-9]{2}$/.test(s))) {
+      problems.push(`DEST_STATUS_ALLOW entry ${dest} declares "${statuses.join(" ")}": entries are space-separated 2xx/3xx HTTP codes`);
+    } else if (new Set(statuses).size !== statuses.length) {
+      problems.push(`DEST_STATUS_ALLOW entry ${dest} declares a status twice`);
+    }
+  }
+  return problems;
+}
+
+// The availability probe stops at the shortcut redirect pages (#487): a
+// visitor following a shortcut lands on the page's meta-refresh target — an
+// external service none of the page, asset, talk or redirect probes request —
+// so an expired Discord invite or a moved Google document kept every
+// 6-hourly check green for up to a week. The job must therefore derive every
+// committed redirect page's target from the checkout (the same anti-rot
+// derivation as the body markers and the asset list), HTML-unescape it (the
+// generator escapes & into the page, and the calendar and meeting URLs carry
+// query strings), probe each distinct destination, and fail unless it answers
+// one of the statuses its DEST_STATUS_ALLOW entry declares — with a
+// destination that has no entry failing rather than being silently skipped,
+// an empty derivation failing rather than passing vacuously, and the probed
+// destinations counted into the job's failure summary. With destinations set
+// (the committed tree's), the allowlist is cross-checked against them.
+export function destinationProbeProblems(yaml, { destinations = null } = {}) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  if (!/declare -A DEST_STATUS_ALLOW=\(/.test(script)) {
+    problems.push("the probe declares no DEST_STATUS_ALLOW per-destination status allowlist: a destination that legitimately answers something other than 200 has nowhere to be documented");
+  }
+  const lines = script.split("\n");
+  // Backslash continuations joined so the multi-line curl over a destination
+  // is one line.
+  const joined = script.replace(/\\\r?\n/g, " ").split("\n");
+  if (!lines.some((l) => l.includes("grep") && l.includes('http-equiv="refresh"'))) {
+    problems.push('the probe does not discover the committed redirect pages (grep -rl \'http-equiv="refresh"\'): a hardcoded destination list rots when a shortcut is added, retargeted or removed');
+  }
+  if (!lines.some((l) => l.includes("sed") && l.includes("&amp;"))) {
+    problems.push("the destination derivation does not HTML-unescape the refresh target (make-redirects.sh escapes & into &amp;): the probe would curl a URL that is not the one visitors land on");
+  }
+  if (!lines.some((l) => l.includes("DEST_STATUS_ALLOW[$dest]-"))) {
+    problems.push("the destination probe does not look up its DEST_STATUS_ALLOW entry with a missing-entry default: a new shortcut's destination would be silently skipped or crash the probe");
+  }
+  if (!lines.some((l) => l.includes("-z") && l.includes('"$allowed"'))) {
+    problems.push('the destination probe does not fail a destination with no DEST_STATUS_ALLOW entry ([[ -z "$allowed" ]]): a new shortcut must declare its statuses, not pass unprobed');
+  }
+  if (!joined.some((l) => l.includes("curl") && l.includes('"$dest"'))) {
+    problems.push('the destination probe never curls the derived destinations ("$dest")');
+  }
+  if (!lines.some((l) => l.includes('" $allowed "') && l.includes("$status"))) {
+    problems.push('the destination probe does not compare the answered status against the entry\'s declared statuses (" $allowed " vs *" $status "*): a 404 from an expired invite would pass');
+  }
+  if (!lines.some((l) => l.includes("::error::Shortcut destination"))) {
+    problems.push("the probe reports no shortcut-destination errors: a dead or expired destination would pass silently");
+  }
+  if (!lines.some((l) => l.includes("${#dest_shortcuts[@]}"))) {
+    problems.push("the destination probe has no empty-derivation guard: with no redirect pages found it would pass vacuously");
+  }
+  if (!/asset_probed \+ video_probed \+ dest_probed/.test(script)) {
+    problems.push("the final failure summary does not count the probed shortcut destinations alongside the pages, rendering assets and featured talks");
+  }
+  if (destinations !== null) {
+    problems.push(...destAllowlistProblems(script, destinations));
   }
   return problems;
 }
@@ -553,6 +724,24 @@ export function wwwProbeProblems(yaml) {
   }
   if (!lines.some((l) => l.includes("failed=$((failed + 1))") && /www/.test(l))) {
     problems.push("the www-origin probe failure does not count into the job's failure summary (failed=$((failed + 1)))");
+  }
+  return problems;
+}
+
+// The probe can now fail on a shortcut destination answering a status its
+// entry does not declare; the runbook intro must say the job probes the
+// destinations (not only pages, assets, talks and the insecure origin), and
+// its triage table must cover the symptom, pointing at the external service
+// rather than this repo's Pages deploy.
+export function runbookDestinationProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/destination/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also probes the shortcut redirects' destinations (the external services visitors land on)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /destination/i.test(l) && /shortcut|redirect/i.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for a failing shortcut destination (the probe now fails on it)");
   }
   return problems;
 }
@@ -1619,6 +1808,177 @@ test("fixture: a runbook without the timing intro, the retry note or the slow ro
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a slow-but-200 response (the probe now fails on it)"], noRow.join("\n"));
 });
 
+// --- shortcut destination fixtures (#487) --------------------------------------
+
+const DEST_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          declare -A DEST_STATUS_ALLOW=(
+            ["https://discord.gg/invite"]="200 301"
+            ["https://example.com/"]="200"
+          )
+          declare -A dest_shortcuts=()
+          while IFS= read -r page; do
+            shortcut="\${page#./}"
+            meta="$(grep -Eoi '<meta[^>]+http-equiv[[:space:]]*=[[:space:]]*"refresh"[^>]*>' "$shortcut/index.html" | head -n 1 || true)"
+            target="$(printf '%s\\n' "$meta" | sed -En 's/.*content[[:space:]]*=[[:space:]]*"[^"]*[Uu][Rr][Ll][[:space:]]*=[[:space:]]*([^"]+).*/\\1/p' | sed -e 's/&amp;/\\&/g')"
+            if [[ -n "\${dest_shortcuts[$target]}" ]]; then
+              dest_shortcuts["$target"]="\${dest_shortcuts[$target]}, /$shortcut/"
+            else
+              dest_shortcuts["$target"]="/$shortcut/"
+            fi
+          done < <(grep -rl 'http-equiv="refresh"' --include='index.html' --exclude-dir=.git . | sort)
+          dest_probed=0
+          if (( \${#dest_shortcuts[@]} == 0 )); then
+            failed=$((failed + 1))
+          fi
+          for dest in "\${!dest_shortcuts[@]}"; do
+            allowed="\${DEST_STATUS_ALLOW[$dest]-}"
+            dest_probed=$((dest_probed + 1))
+            if [[ -z "$allowed" ]]; then
+              echo "::error::Shortcut destination $dest (from \${dest_shortcuts[$dest]}) has no DEST_STATUS_ALLOW entry"
+              failed=$((failed + 1))
+              continue
+            fi
+            status_time=$(curl --silent --show-error --fail --output "$body" \\
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \\
+              --retry 2 --retry-delay 5 "$dest" 2>"$err" || true)
+            status="\${status_time%% *}"
+            if [[ " $allowed " != *" $status "* ]]; then
+              echo "::error::Shortcut destination $dest (from \${dest_shortcuts[$dest]}) returned HTTP $status (expected one of: $allowed)"
+              failed=$((failed + 1))
+              continue
+            fi
+            echo "Shortcut destination $dest (from \${dest_shortcuts[$dest]}) returned HTTP $status in \${duration}s"
+          done
+          echo "$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed)) probed"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+const FIXTURE_DESTS = new Map([
+  ["https://discord.gg/invite", "/discord/"],
+  ["https://example.com/", "/example/"],
+]);
+
+test("fixture: refreshTarget extracts the URL from a generated redirect page, unescaping entities", () => {
+  assert.equal(refreshTarget('<meta http-equiv="refresh" content="0; url=https://discord.gg/kQbCKGySvp">'), "https://discord.gg/kQbCKGySvp");
+  // The meeting-invite URL carries a query string; make-redirects.sh escapes
+  // each & into the page, and the derivation must put them back.
+  assert.equal(
+    refreshTarget('<meta http-equiv="refresh" content="0; url=https://calendar.google.com/calendar/event?action=TEMPLATE&amp;tmeid=x&amp;tmsrc=y&amp;scp=ALL">'),
+    "https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=x&tmsrc=y&scp=ALL",
+  );
+  assert.equal(refreshTarget('<meta http-equiv="refresh" content="0; url=https://example.com/ ">'), "https://example.com/");
+  assert.equal(refreshTarget('<meta name="viewport" content="width=device-width">'), null, "no refresh meta");
+  assert.equal(refreshTarget('<meta http-equiv="refresh" content="5">'), null, "no url= in the content");
+  assert.equal(refreshTarget('<meta http-equiv="refresh">'), null, "no content attribute");
+});
+
+test("fixture: destStatusAllow parses the allowlist block, or reports it absent", () => {
+  const script = availabilityScript(DEST_CHECK_YAML);
+  assert.deepEqual([...destStatusAllow(script)], [
+    ["https://discord.gg/invite", ["200", "301"]],
+    ["https://example.com/", ["200"]],
+  ]);
+  assert.equal(destStatusAllow(script.replace("declare -A DEST_STATUS_ALLOW=(", "declare -A OTHER=(")), null);
+});
+
+test("fixture: an allowlist covering exactly the derived destinations passes", () => {
+  const script = availabilityScript(DEST_CHECK_YAML);
+  assert.deepEqual(destAllowlistProblems(script, FIXTURE_DESTS), []);
+});
+
+test("fixture: a destination without an entry, an unparseable target, a stale or malformed entry is reported", () => {
+  const script = availabilityScript(DEST_CHECK_YAML);
+  const missing = destAllowlistProblems(script, new Map([...FIXTURE_DESTS, ["https://twitch.tv/hivecommons", "/twitch/"]]));
+  assert.deepEqual(missing, ["shortcut destination https://twitch.tv/hivecommons (from /twitch/) has no DEST_STATUS_ALLOW entry: declare the statuses it legitimately answers, or the probe silently skips it (#487)"], missing.join("\n"));
+  const unparseable = destAllowlistProblems(script, new Map([[null, "/weird/"], ...FIXTURE_DESTS]));
+  assert.deepEqual(unparseable, ["a committed redirect page (/weird/) carries a meta refresh whose target could not be parsed: the probe cannot know what to check"], unparseable.join("\n"));
+  const stale = destAllowlistProblems(script.replace('["https://example.com/"]="200"', '["https://example.com/"]="200"\n            ["https://gone.example/"]="200"'), FIXTURE_DESTS);
+  assert.deepEqual(stale, ["DEST_STATUS_ALLOW entry https://gone.example/ matches no committed redirect page's target: a stale entry hides a retargeted or removed shortcut"], stale.join("\n"));
+  const notCode = destAllowlistProblems(script.replace('="200 301"', '="200 404"'), FIXTURE_DESTS);
+  assert.deepEqual(notCode, ['DEST_STATUS_ALLOW entry https://discord.gg/invite declares "200 404": entries are space-separated 2xx/3xx HTTP codes'], notCode.join("\n"));
+  const twice = destAllowlistProblems(script.replace('="200 301"', '="200 200"'), FIXTURE_DESTS);
+  assert.deepEqual(twice, ["DEST_STATUS_ALLOW entry https://discord.gg/invite declares a status twice"], twice.join("\n"));
+  assert.deepEqual(destAllowlistProblems("echo hi\n", FIXTURE_DESTS), ["the availability script declares no DEST_STATUS_ALLOW block"]);
+});
+
+test("fixture: a probe that discovers, unescapes, allowlists and curls the destinations passes", () => {
+  assert.deepEqual(destinationProbeProblems(DEST_CHECK_YAML, { destinations: FIXTURE_DESTS }), []);
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(destinationProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = DEST_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(destinationProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+test("fixture: an undeclared allowlist, an undiscovered page list or a dropped unescape is reported", () => {
+  const undeclared = destinationProbeProblems(DEST_CHECK_YAML.replace("declare -A DEST_STATUS_ALLOW=(", "declare -A OTHER=("));
+  assert.deepEqual(undeclared, [
+    "the probe declares no DEST_STATUS_ALLOW per-destination status allowlist: a destination that legitimately answers something other than 200 has nowhere to be documented",
+  ], undeclared.join("\n"));
+  const hardcoded = destinationProbeProblems(DEST_CHECK_YAML.replace("done < <(grep -rl 'http-equiv=\"refresh\"' --include='index.html' --exclude-dir=.git . | sort)", "done < <(printf '%s\\n' ./discord/index.html)"));
+  assert.deepEqual(hardcoded, ['the probe does not discover the committed redirect pages (grep -rl \'http-equiv="refresh"\'): a hardcoded destination list rots when a shortcut is added, retargeted or removed'], hardcoded.join("\n"));
+  const noUnescape = destinationProbeProblems(DEST_CHECK_YAML.split("\n").filter((l) => !l.includes("&amp;")).join("\n"));
+  assert.deepEqual(noUnescape, ["the destination derivation does not HTML-unescape the refresh target (make-redirects.sh escapes & into &amp;): the probe would curl a URL that is not the one visitors land on"], noUnescape.join("\n"));
+});
+
+test("fixture: a missing-entry default, a missing-entry failure, a dropped curl or status comparison is reported", () => {
+  const noDefault = destinationProbeProblems(DEST_CHECK_YAML.replace('allowed="${DEST_STATUS_ALLOW[$dest]-}"', 'allowed="${DEST_STATUS_ALLOW[$dest]}"'));
+  assert.deepEqual(noDefault, ["the destination probe does not look up its DEST_STATUS_ALLOW entry with a missing-entry default: a new shortcut's destination would be silently skipped or crash the probe"], noDefault.join("\n"));
+  const noEntryFailure = destinationProbeProblems(DEST_CHECK_YAML.replace('if [[ -z "$allowed" ]]; then', "if false; then"));
+  assert.deepEqual(noEntryFailure, ['the destination probe does not fail a destination with no DEST_STATUS_ALLOW entry ([[ -z "$allowed" ]]): a new shortcut must declare its statuses, not pass unprobed'], noEntryFailure.join("\n"));
+  const noCurl = destinationProbeProblems(DEST_CHECK_YAML.replace('5 "$dest" 2>"$err"', '5 "$url" 2>"$err"'));
+  assert.deepEqual(noCurl, ['the destination probe never curls the derived destinations ("$dest")'], noCurl.join("\n"));
+  const noCompare = destinationProbeProblems(DEST_CHECK_YAML.replace('if [[ " $allowed " != *" $status "* ]]; then', 'if [[ "$status" != 200 ]]; then'));
+  assert.deepEqual(noCompare, ['the destination probe does not compare the answered status against the entry\'s declared statuses (" $allowed " vs *" $status "*): a 404 from an expired invite would pass'], noCompare.join("\n"));
+});
+
+test("fixture: a silent probe, a vacuous pass or a failure summary that drops the destinations is reported", () => {
+  const silent = destinationProbeProblems(DEST_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Shortcut destination")).join("\n"));
+  assert.deepEqual(silent, ["the probe reports no shortcut-destination errors: a dead or expired destination would pass silently"], silent.join("\n"));
+  const vacuous = destinationProbeProblems(DEST_CHECK_YAML.split("\n").filter((l) => !l.includes("${#dest_shortcuts[@]}")).join("\n"));
+  assert.deepEqual(vacuous, ["the destination probe has no empty-derivation guard: with no redirect pages found it would pass vacuously"], vacuous.join("\n"));
+  const noSummary = destinationProbeProblems(DEST_CHECK_YAML.replace("video_probed + dest_probed", "video_probed"));
+  assert.deepEqual(noSummary, ["the final failure summary does not count the probed shortcut destinations alongside the pages, rendering assets and featured talks"], noSummary.join("\n"));
+});
+
+const DEST_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and fails unless it returns
+HTTP 200 with the site's bytes. It also probes each shortcut redirect's
+destination — the external URL the committed redirect page's meta-refresh
+sends visitors to — and fails unless it answers one of the statuses declared
+for it.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| A shortcut destination fails: the redirect's target answers a status not declared for it | the external service moved or expired | fix the MAP in make-redirects.sh, not the Pages deploy |
+`;
+
+test("fixture: a runbook that mentions destination probing in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookDestinationProblems(DEST_RUNBOOK), []);
+  const noIntro = runbookDestinationProblems(DEST_RUNBOOK.replace(/ It also probes[\s\S]*?declared\nfor it\./, ""));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the shortcut redirects' destinations (the external services visitors land on)"], noIntro.join("\n"));
+  const noRow = runbookDestinationProblems(DEST_RUNBOOK.replace("| A shortcut destination fails: the redirect's target answers a status not declared for it | the external service moved or expired | fix the MAP in make-redirects.sh, not the Pages deploy |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a failing shortcut destination (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow -----------------------------------------------------
 
 test("check-links.sh declares at least one PROJECT_SITES prefix and each is a /-delimited directory path", () => {
@@ -1751,4 +2111,28 @@ test("links.yml availability probe covers the non-apex www origin", () => {
 
 test("runbooks/availability-failure.md names the www probe and covers the www TLS symptom", () => {
   assert.deepEqual(runbookWwwProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe derives the shortcut redirects' destinations from the committed tree and checks them against the declared allowlist", () => {
+  assert.deepEqual(
+    destinationProbeProblems(readFileSync(WORKFLOW, "utf8"), { destinations: committedRedirectDestinations() }),
+    [],
+    "the availability probe in .github/workflows/links.yml no longer probes the shortcut redirects' destinations: an expired Discord invite or a moved Google document keeps every 6-hourly check green for up to a week while every visitor clicking the shortcut hits a dead end (#487)",
+  );
+});
+
+test("the committed redirect pages yield https destinations the derivation can parse, with their entities unescaped", () => {
+  const dests = committedRedirectDestinations();
+  assert.ok(dests.size >= 1, "no redirect pages found in the tree: the destination probe would pass vacuously");
+  for (const [dest, shortcuts] of dests) {
+    assert.ok(dest && dest.startsWith("https://"), `${shortcuts} has a refresh target that is not an https URL: ${dest}`);
+    assert.ok(!dest.includes("&amp;"), `${shortcuts} still carries an escaped entity: ${dest}`);
+  }
+  // The meeting-invite and calendar URLs carry query strings, so at least one
+  // derived destination must contain a raw & — the unescape really ran.
+  assert.ok([...dests.keys()].some((d) => d.includes("&")), "no derived destination carries a query string: the fixture pages no longer exercise the unescape");
+});
+
+test("runbooks/availability-failure.md says the job probes the shortcut destinations and covers the destination-failure symptom", () => {
+  assert.deepEqual(runbookDestinationProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

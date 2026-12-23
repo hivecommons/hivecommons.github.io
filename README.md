@@ -568,7 +568,15 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   committed pages embed (the homepage's featured talks), because the embed endpoint itself
   answers HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
   for an available video and 400 for a nonexistent id, sees playability — with the video
-  ids derived from the checkout so the list cannot rot (#510); the probe also times
+  ids derived from the checkout so the list cannot rot (#510); the probe also
+  derives every committed shortcut redirect page's meta-refresh target from the
+  checkout (reading the committed page, not the generator's MAP, so a page that
+  drifted from it is caught too) and probes each distinct destination, failing
+  unless it answers one of the statuses the workflow's per-destination
+  `DEST_STATUS_ALLOW` entry declares — a destination with no entry fails rather
+  than being silently skipped, the allowlist must cover exactly the committed
+  destinations with 2xx/3xx codes, and the runbook covers the symptom (#487); the
+  probe also times
   every request (`%{time_total}` in the curl write-out, the duration in each per-URL
   log line), fails any page or rendering asset that answers 200 slower than a bounded
   10-second slow-origin threshold, and reports a 200 that arrived only after a retry
@@ -585,7 +593,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk, insecure-origin and www-origin symptoms, so
+  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and www-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -958,6 +966,15 @@ video that was deleted or made private, so a removed talk would otherwise keep e
 scheduled check green while visitors see YouTube's "Video unavailable" frame in the
 section that carries the org's external proof points (issue #510; oEmbed answers 200 for
 an available video and 400 for a nonexistent one).
+The same job also probes each shortcut redirect's destination — the external URL the
+committed redirect page's meta-refresh sends visitors to (the docs site, the GitHub org,
+the Discord invite, the Google Group, the meeting agenda and calendar), derived from the
+committed pages so a retargeted shortcut cannot rot the list — and fails unless that
+destination answers one of the statuses the workflow's `DEST_STATUS_ALLOW` allowlist
+declares for it, so an expired Discord invite or a moved Google document shows red
+within one 6-hour probe instead of waiting for the weekly link check, which is the only
+place destination reachability was checked before (and only as a warning on PRs)
+(issue #487).
 The job also fetches the insecure origin `http://hivecommons.dev/`
 and fails unless it answers with the 301/308 redirect to the https site that Pages gives
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
