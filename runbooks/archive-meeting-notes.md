@@ -57,6 +57,11 @@ call.
    (`page-meta`, `page-csp`, `page-structure`, `page-markup`, `site-nav`, …) cover
    the new page like any other; `scripts/check-build-output.sh` (CI's `build` job)
    picks the page up from `agenda/` automatically, with no gate edit needed.
+
+   The viewport gate is the exception: add the new page's path
+   (`agenda/<date>/index.html`) to both `PAGES` and `SCHEME_MARKER.pages` in
+   `scripts/viewport-layout_engines.mjs`. `scripts/viewport-layout.test.mjs` fails
+   until every committed content page is listed in each.
 5. Open a pull request against `main`, sign off the commit (`git commit -s`), and
    link the recording in the PR body so a reviewer can spot-check the transcript.
 
