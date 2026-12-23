@@ -22,7 +22,7 @@ when hive ships, renames or drops a backend, update the snapshot and the band (c
 `index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
 
 The community meeting record lives at `/agenda` — `agenda/index.html` plus one dated
-notes page per meeting (`agenda/<date>.html`). The Google Doc stays the live-editing
+notes page per meeting (`agenda/<date>/index.html`). The Google Doc stays the live-editing
 surface for the next meeting's agenda; after each meeting the notes are archived to a
 permanent page, following `runbooks/archive-meeting-notes.md`.
 
@@ -439,7 +439,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   on the document itself) naming a heading that file renders, slugged as GitHub does.
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/agenda-archive.test.mjs` — static gate over the meeting-record
-  archive: every committed `agenda/*.html` notes page follows the `YYYY-MM-DD.html`
+  archive: every committed `agenda/*/index.html` notes page follows the `agenda/YYYY-MM-DD/`
   permalink scheme, every notes page is listed on `agenda/index.html` and every
   archive entry on that page resolves to a committed notes page (so a meeting
   archived without its index entry — or an index entry pointing at nothing — fails
