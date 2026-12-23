@@ -816,3 +816,9 @@ button.btn { cursor: pointer; font-family: inherit; }
 .benchmarks-copy h2 { max-width: 20ch; }
 .benchmarks-copy p:not(.kicker) { margin-top: 1rem; color: var(--ink-2); max-width: 62ch; }
 .benchmarks-stats { grid-template-columns: 1fr; gap: 1.25rem; padding: clamp(1.25rem, 3vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+/* The base two-column rule above comes after the 52rem stacking rule, so it
+overrode it: at 320px the stats sat in a 110px column and "15,000+" (115px)
+overflowed the page. Re-stack the band once it is narrow. */
+@media (max-width: 52rem) {
+  .benchmarks-grid { grid-template-columns: 1fr; }
+}

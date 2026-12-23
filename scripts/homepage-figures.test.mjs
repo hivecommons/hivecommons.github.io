@@ -263,6 +263,20 @@ test("fixture: the benchmarks teaser must match its recorded cells", () => {
   }
 });
 
+test("fixture: a missing <dd> or a lost runbook pointer is reported by name, not crashed on", () => {
+  const proof = proofBandProblems({ comment: PROOF_COMMENT, stats: {}, now: NOW }).join("\n");
+  assert.match(proof, /"merged pull requests" must display a floor claim.*undefined/);
+  assert.match(proof, /"median issue close time" must display a whole-hour claim/);
+  assert.match(proof, /"counting since" must display a "Month YYYY"/);
+  // A median that rounds differently from the recorded one is the same drift as the merged count.
+  assert.match(proofBandProblems({ comment: PROOF_COMMENT.replace("-> 2.00 hours", "-> 3.40 hours"), stats: PROOF_STATS, now: NOW }).join("\n"), /displays 2 hours but the comment records 3.40/);
+  const bench = benchmarksBandProblems({ comment: BENCH_COMMENT, stats: {}, now: NOW }).join("\n");
+  assert.match(bench, /"agent pull requests measured" must display a floor claim/);
+  assert.match(bench, /"merged" must display a whole-percent claim/);
+  assert.match(bench, /"hives reporting" must display a whole number/);
+  assert.match(benchmarksBandProblems({ comment: BENCH_COMMENT.replace(RUNBOOK, "nowhere"), stats: BENCH_STATS, now: NOW }).join("\n"), new RegExp(`does not point at ${RUNBOOK.replace("/", "\\/")}`));
+});
+
 // --- live check --------------------------------------------------------------
 
 test("the homepage's two stats bands are found, fresh and consistent with their recorded measurements", () => {
