@@ -1,7 +1,8 @@
 # Runbook: archiving a community meeting's notes
 
 The Hive Commons community meets every other week at 10:00 AM ET (the community
-calendar at hivecommons.dev/meet carries the exact dates). The agenda and
+calendar at hivecommons.dev/calendar carries the exact dates; hivecommons.dev/meet
+links the single-event invite). The agenda and
 notes are edited live in a shared Google Doc; that doc is the working surface between
 meetings, not the record. After each meeting, the notes are archived on
 [hivecommons.dev](https://hivecommons.dev/agenda/) as a dated page with a permanent

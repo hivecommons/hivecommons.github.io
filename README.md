@@ -1069,13 +1069,15 @@ section that carries the org's external proof points (issue #510; oEmbed answers
 an available video and 400 for a nonexistent one).
 The same job also probes each shortcut redirect's destination — the external URL the
 committed redirect page's meta-refresh sends visitors to (the docs site, the GitHub org,
-the Discord invite, the Google Group, the meeting agenda and calendar), derived from the
+the Discord invite, the Google Group, the meeting invite and calendar), derived from the
 committed pages so a retargeted shortcut cannot rot the list — and fails unless that
 destination answers one of the statuses the workflow's `DEST_STATUS_ALLOW` allowlist
-declares for it, so an expired Discord invite or a moved Google document shows red
+declares for it, so an expired Discord invite or a renamed YouTube channel shows red
 within one 6-hour probe instead of waiting for the weekly link check, which is the only
 place destination reachability was checked before (and only as a warning on PRs)
-(issue #487).
+(issue #487). The live meeting doc is no longer a shortcut destination — `/agenda` is a
+content page — so the doc's own reachability is checked only by the weekly link check,
+through the live-doc links on `/agenda/`.
 The job also fetches the insecure origin `http://hivecommons.dev/`
 and fails unless it answers with the 301/308 redirect to the https site that Pages gives
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
