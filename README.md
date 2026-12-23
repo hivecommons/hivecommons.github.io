@@ -751,8 +751,9 @@ which carries the deferred analytics half of
 [issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73);
 until it is made, the outreach surfaces — the homepage benchmarks and talk
 publicity, the Share-your-story flow and the shortcut redirects — land
-unmeasured, and the availability probe above stays the repository's only
+unmeasured, and the availability monitoring above stays the repository's only
 signal about the live site.
+
 An operator who wants an aggregate, no-cookie signal can make the change:
 pick a backend and property (e.g. Cloudflare Web Analytics, already among the
 infrastructure thanked in [llms.txt](llms.txt)), settle the privacy and consent
