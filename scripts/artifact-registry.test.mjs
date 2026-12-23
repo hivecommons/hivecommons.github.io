@@ -22,6 +22,8 @@ export const UNGATED_OK = new Set([
   ".github/preview/",
   // Prose template for incident write-ups; no structure worth gating.
   "runbooks/postmortem-template.md",
+  // Prose runbook for the monthly contributor-story solicitation; no structure worth gating.
+  "runbooks/story-solicitation.md",
 ]);
 
 // Literal path prefixes/extensions covered by an existing gate.
