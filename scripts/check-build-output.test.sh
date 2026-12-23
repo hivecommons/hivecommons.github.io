@@ -43,9 +43,10 @@ new_tree() {
 # output are seeded from it, so the two start byte-identical — exactly the
 # invariant the real build must preserve — until a case changes one side.
 write_pages() {
-  mkdir -p "$1/stories" "$1/projects" "$1/integrations" "$1/accessibility" "$1/.well-known" "$1/tv" "$1/discord"
+  mkdir -p "$1/stories" "$1/news" "$1/projects" "$1/integrations" "$1/accessibility" "$1/.well-known" "$1/tv" "$1/discord"
   echo '<p>home</p>'              > "$1/index.html"
   echo '<p>stories</p>'           > "$1/stories/index.html"
+  echo '<p>news</p>'              > "$1/news/index.html"
   echo '<p>projects</p>'          > "$1/projects/index.html"
   echo '<p>integrations</p>'      > "$1/integrations/index.html"
   echo '<p>accessibility</p>'     > "$1/accessibility/index.html"

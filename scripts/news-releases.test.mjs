@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { END_MARKER, ENTRY_LIMIT, NAME_RE, ORG, START_MARKER, formatDate, renderRegion } from "./update-news.mjs";
+import { END_MARKER, ENTRY_LIMIT, NAME_RE, ORG, START_MARKER, formatDate, releaseEntry, renderRegion } from "./update-news.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -108,10 +108,12 @@ const ENTRY = {
   published_at: "2026-12-15T01:31:36Z",
 };
 const FIXTURE_NOW = new Date("2026-12-24T12:00:00Z");
+// The fixtures are raw API release objects; the generator renders only what releaseEntry validated.
+const render = (releases, generatedAt) => renderRegion(releases.map((release) => releaseEntry(release)), generatedAt);
 const page = (region) => `<html><body>\n${START_MARKER}\n${region}\n${END_MARKER}\n</body></html>\n`;
 
 test("fixture: a freshly generated region passes", () => {
-  assert.deepEqual(newsProblems(page(renderRegion([ENTRY], FRESH)), FIXTURE_NOW), []);
+  assert.deepEqual(newsProblems(page(render([ENTRY], FRESH)), FIXTURE_NOW), []);
 });
 
 test("fixture: markers missing, doubled or outside the page are reported", () => {
@@ -120,36 +122,36 @@ test("fixture: markers missing, doubled or outside the page are reported", () =>
 });
 
 test("fixture: a hand-edited list shape is reported", () => {
-  const bad = page(renderRegion([ENTRY], FRESH))
+  const bad = page(render([ENTRY], FRESH))
     .replace('<ol class="news-list" data-news-releases data-generated-at=', '<ol class="news-list">');
   assert.ok(newsProblems(bad, FIXTURE_NOW).some((p) => p.includes("no `<ol class=\"news-list\"")));
-  const stray = page(renderRegion([ENTRY], FRESH)).replace('<li class="news-item">', '<li class="news-item news-item-x"');
+  const stray = page(render([ENTRY], FRESH)).replace('<li class="news-item">', '<li class="news-item news-item-x"');
   assert.ok(newsProblems(stray, FIXTURE_NOW).some((p) => p.includes("news-item element(s) but")), stray);
 });
 
 test("fixture: an entry whose links do not match its repository and tag is reported", () => {
-  const swapped = page(renderRegion([ENTRY], FRESH)).replace('href="https://github.com/hivecommons/crux/releases/tag/v0.5.0"', 'href="https://github.com/hivecommons/crux/releases/tag/v0.9.9"');
+  const swapped = page(render([ENTRY], FRESH)).replace('href="https://github.com/hivecommons/crux/releases/tag/v0.5.0"', 'href="https://github.com/hivecommons/crux/releases/tag/v0.9.9"');
   assert.ok(newsProblems(swapped, FIXTURE_NOW).some((p) => p.includes("is not that release's URL")));
-  const offOrg = page(renderRegion([ENTRY], FRESH)).replace('href="https://github.com/hivecommons/crux"', 'href="https://github.com/other/crux"');
+  const offOrg = page(render([ENTRY], FRESH)).replace('href="https://github.com/hivecommons/crux"', 'href="https://github.com/other/crux"');
   assert.ok(newsProblems(offOrg, FIXTURE_NOW).some((p) => p.includes("is not the repository's URL")));
 });
 
 test("fixture: a wrong date rendering and a non-descending list are reported", () => {
-  const misdated = page(renderRegion([ENTRY], FRESH)).replace(">December 15, 2026<", ">Dec 15 2026<");
+  const misdated = page(render([ENTRY], FRESH)).replace(">December 15, 2026<", ">Dec 15 2026<");
   assert.ok(newsProblems(misdated, FIXTURE_NOW).some((p) => p.includes("is not the site's rendering")));
   const older = { ...ENTRY, tag_name: "v0.4.0", html_url: `https://github.com/${ORG}/crux/releases/tag/v0.4.0`, published_at: "2026-12-10T00:00:00Z" };
   const newer = { ...ENTRY, tag_name: "v0.6.0", html_url: `https://github.com/${ORG}/crux/releases/tag/v0.6.0`, published_at: "2026-12-20T00:00:00Z" };
-  assert.ok(newsProblems(page(renderRegion([older, newer], FRESH)), FIXTURE_NOW).some((p) => p.includes("not newer than the previous entry's")));
+  assert.ok(newsProblems(page(render([older, newer], FRESH)), FIXTURE_NOW).some((p) => p.includes("not newer than the previous entry's")));
 });
 
 test("fixture: an empty list and a stamp older than the newest entry are reported", () => {
-  assert.ok(newsProblems(page(renderRegion([], FRESH)), FIXTURE_NOW).some((p) => p.includes("the releases list is empty")));
+  assert.ok(newsProblems(page(render([], FRESH)), FIXTURE_NOW).some((p) => p.includes("the releases list is empty")));
   const future = { ...ENTRY, published_at: "2026-12-31T00:00:00Z" };
-  assert.ok(newsProblems(page(renderRegion([future], FRESH)), FIXTURE_NOW).some((p) => p.includes("predates the newest entry's")));
+  assert.ok(newsProblems(page(render([future], FRESH)), FIXTURE_NOW).some((p) => p.includes("predates the newest entry's")));
 });
 
 test("fixture: a note that drifted from the list's stamp is reported", () => {
-  const drifted = page(renderRegion([ENTRY], FRESH)).replace('<p class="news-note">Generated on <time datetime="2026-12-22T16:00:00.000Z">', '<p class="news-note">Generated on <time datetime="2026-12-01T00:00:00.000Z">');
+  const drifted = page(render([ENTRY], FRESH)).replace('<p class="news-note">Generated on <time datetime="2026-12-22T16:00:00.000Z">', '<p class="news-note">Generated on <time datetime="2026-12-01T00:00:00.000Z">');
   assert.ok(newsProblems(drifted, FIXTURE_NOW).some((p) => p.includes("does not match the list's data-generated-at")));
 });
 
@@ -157,12 +159,37 @@ test(`fixture: a region generated more than ${MAX_STALE_DAYS} days ago fails the
   // An older release, so the fixtures' stamps postdate their newest entry
   // (the stamp rule below is not what these fixtures exercise).
   const older = { ...ENTRY, tag_name: "v0.4.0", html_url: `https://github.com/${ORG}/crux/releases/tag/v0.4.0`, published_at: "2026-10-01T00:00:00Z" };
-  const stale = renderRegion([older], "2026-11-01T00:00:00.000Z");
+  const stale = render([older], "2026-11-01T00:00:00.000Z");
   assert.ok(newsProblems(page(stale), FIXTURE_NOW).some((p) => p.includes("past the 14-day staleness bound")));
   // A day short of the bound still passes: one missed weekly cycle is
   // tolerated, the second is not.
-  const nearly = renderRegion([older], "2026-12-10T12:00:00.000Z");
+  const nearly = render([older], "2026-12-10T12:00:00.000Z");
   assert.deepEqual(newsProblems(page(nearly), FIXTURE_NOW), []);
+});
+
+test("fixture: an unparseable stamp, an oversized list and a malformed entry are reported", () => {
+  const stamp = page(render([ENTRY], FRESH)).replace(`data-generated-at="${FRESH}"`, 'data-generated-at="yesterday"');
+  assert.ok(newsProblems(stamp, FIXTURE_NOW).some((p) => p.includes("is not an ISO-8601 UTC timestamp")));
+  const many = Array.from({ length: ENTRY_LIMIT + 1 }, (_, i) => ({
+    ...ENTRY,
+    tag_name: `v1.${i}.0`,
+    html_url: `https://github.com/${ORG}/crux/releases/tag/v1.${i}.0`,
+    published_at: new Date(Date.parse("2026-12-20T00:00:00Z") - i * 86400000).toISOString(),
+  }));
+  assert.ok(newsProblems(page(render(many, FRESH)), FIXTURE_NOW).some((p) => p.includes("exceed the")));
+  const fresh = page(render([ENTRY], FRESH));
+  const badRepo = fresh.replace(">crux</a>", ">cr ux</a>");
+  assert.ok(newsProblems(badRepo, FIXTURE_NOW).some((p) => p.includes("is not a plain name")));
+  const noRepo = fresh.replace(">crux</a>", "></a>");
+  assert.ok(newsProblems(noRepo, FIXTURE_NOW).some((p) => p.includes("(no repository)")));
+  const badTag = fresh.replace(">v0.5.0</a>", ">v0 5</a>");
+  assert.ok(newsProblems(badTag, FIXTURE_NOW).some((p) => p.includes("is not a plain tag")));
+  const noTag = fresh.replace(">v0.5.0</a>", "></a>");
+  assert.ok(newsProblems(noTag, FIXTURE_NOW).some((p) => p.includes("(no tag)")));
+  const badDate = fresh.replace('datetime="2026-12-15T01:31:36Z"', 'datetime="soon"');
+  assert.ok(newsProblems(badDate, FIXTURE_NOW).some((p) => p.includes("is not an ISO-8601 UTC timestamp")));
+  const noNote = fresh.replace('<p class="news-note">', '<p class="aside">');
+  assert.ok(newsProblems(noNote, FIXTURE_NOW).some((p) => p.includes("carries no `<p class=\"news-note\">")));
 });
 
 // --- live tree ---------------------------------------------------------------

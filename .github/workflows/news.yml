@@ -2,7 +2,8 @@ name: News refresh
 
 on:
   schedule:
-    - cron: "31 7 * * 1" # weekly: regenerate the /news/ releases list before the Monday link check
+    # weekly: regenerate the /news/ releases list before the Monday link check
+    - cron: "31 7 * * 1"
   workflow_dispatch:
 
 permissions:

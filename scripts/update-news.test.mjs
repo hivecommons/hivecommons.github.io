@@ -8,6 +8,9 @@
 // Usage: node --test scripts/update-news.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ENTRY_LIMIT,
   END_MARKER,
@@ -73,7 +76,7 @@ test("collectReleases takes each repository's newest release, sorts newest first
       // returns), the second the remainder, so the pagination loop ends.
       const repo = (name) => ({ name, fork: false });
       const page1 = Array.from({ length: 100 }, (_, i) => repo(`repo-${i}`));
-      const page2 = [repo("alpha"), { name: "a-fork", fork: true }, { name: "homebrew-hive", fork: false }, repo("beta")];
+      const page2 = [repo("repo-alpha"), { name: "a-fork", fork: true }, { name: "homebrew-hive", fork: false }, repo("repo-beta")];
       return path.endsWith("page=1") ? page1 : page2;
     }
     if (path.includes("/repo-alpha/releases")) return [{ ...RELEASE, tag_name: "v1.0.0", published_at: "2026-12-01T00:00:00Z", html_url: `https://github.com/${ORG}/repo-alpha/releases/tag/v1.0.0` }];
@@ -137,16 +140,16 @@ test("spliceRegion replaces only the bytes between the markers", () => {
   const page = `<section>\n  ${START_MARKER}\nold region\n  ${END_MARKER}\n</section>\n`;
   const spliced = spliceRegion(page, renderRegion([releaseEntry(RELEASE)], "2026-12-22T16:00:00.000Z"));
   assert.ok(spliced.startsWith(`<section>\n  ${START_MARKER}\n`));
-  assert.ok(spliced.endsWith(`\n  ${END_MARKER}\n</section>\n`));
+  assert.ok(spliced.endsWith(`\n${END_MARKER}\n</section>\n`));
   assert.ok(spliced.includes('class="news-list"'));
   assert.equal(spliced.includes("old region"), false);
 });
 
 test("spliceRegion refuses a page whose markers are missing, doubled or reversed", async () => {
   const region = renderRegion([], "2026-12-22T16:00:00.000Z");
-  await assert.rejects(() => spliceRegion(`no markers here`, region), /expected exactly one .*start.* found 0/);
-  await assert.rejects(() => spliceRegion(`${START_MARKER}${START_MARKER}${END_MARKER}`, region), /expected exactly one .*start.* found 2/);
-  await assert.rejects(() => spliceRegion(`${END_MARKER}${START_MARKER}`, region), /appears before/);
+  await assert.rejects(async () => spliceRegion(`no markers here`, region), /expected exactly one .*start.* found 0/);
+  await assert.rejects(async () => spliceRegion(`${START_MARKER}${START_MARKER}${END_MARKER}`, region), /expected exactly one .*start.* found 2/);
+  await assert.rejects(async () => spliceRegion(`${END_MARKER}${START_MARKER}`, region), /appears before/);
 });
 
 test("run writes the regenerated page and reports the entry count", async () => {
@@ -214,5 +217,28 @@ test("defaultFetchJson authenticates with GH_TOKEN when present and fails loudly
     globalThis.fetch = originalFetch;
     if (originalToken === undefined) delete process.env.GH_TOKEN;
     else process.env.GH_TOKEN = originalToken;
+  }
+});
+
+test("releaseEntry rejects a release with no html_url", () => {
+  assert.equal(releaseEntry({ tag_name: "v1.0.0", published_at: "2026-12-15T01:31:36Z" }), null);
+});
+
+test("spliceRegion refuses a page with a start marker but no end marker", () => {
+  assert.throws(() => spliceRegion(`${START_MARKER}\nold`, "<ol></ol>"), /expected exactly one .*end.* found 0/);
+});
+
+test("run reads, writes and stamps through the real file system and clock by default", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "update-news-"));
+  try {
+    const pagePath = join(dir, "index.html");
+    writeFileSync(pagePath, `<section>\n  ${START_MARKER}\nold\n${END_MARKER}\n</section>\n`);
+    const result = await run({ fetchJson: async () => [], pagePath });
+    assert.deepEqual(result, { entries: 0, changed: true });
+    const written = readFileSync(pagePath, "utf8");
+    assert.match(written, /data-generated-at="\d{4}-\d{2}-\d{2}T[^"]*Z"/);
+    assert.equal(written.includes("\nold\n"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
