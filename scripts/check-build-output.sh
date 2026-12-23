@@ -45,6 +45,7 @@ cd "$ROOT" || exit 1
 ROOT_ARTIFACTS=(
   index.html               # homepage
   stories/index.html       # the stories page
+  news/index.html          # the release-feed recency page
   projects/index.html      # the project family catalog (#517)
   integrations/index.html  # the integration catalog (#517)
   accessibility/index.html # the accessibility statement

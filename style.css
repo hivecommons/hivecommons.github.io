@@ -711,6 +711,19 @@ h1 {
 .story-avatar { display: block; width: 2.75rem; height: 2.75rem; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg-2); border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
 .story-card-muted { background: var(--bg-2); }
 .story-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* /news/ — the releases region between the news-releases markers is generated
+   by scripts/update-news.mjs, so these classes are the contract the generator
+   renders, the markup gate (news-releases.test.mjs) checks and nothing else
+   may reshape. */
+.news-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.news-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .9rem; padding: .85rem .25rem; border-bottom: 1px solid var(--line); }
+.news-repo { color: var(--ink); font-weight: 600; font-size: 1.02rem; text-decoration: none; }
+.news-repo:hover, .news-tag:hover { color: var(--honey); }
+.news-tag { color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; text-decoration: none; border: 1px solid var(--line); border-radius: var(--radius); padding: .1rem .5rem; background: var(--bg); }
+.news-date { margin-left: auto; color: var(--ink-3); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.news-note { margin-top: 1rem; color: var(--ink-3); font-size: .88rem; }
+.news-note code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; color: var(--ink-2); }
 @media (prefers-color-scheme: light) {
   .page-hero { background-image: radial-gradient(900px 520px at 78% 10%, #ecdcb4 0%, transparent 62%); }
 }

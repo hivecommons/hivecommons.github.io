@@ -113,7 +113,7 @@ export const HERO = {
 export const NO_JS = {
   engine: "chromium",
   htmlClass: "no-js",
-  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html"],
+  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "accessibility/index.html", "news/index.html"],
   heroPage: HERO.page,
   heroSlide: HERO.slide,
   heroControls: ".hero-controls",
