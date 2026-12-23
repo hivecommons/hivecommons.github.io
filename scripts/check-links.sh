@@ -68,7 +68,13 @@ has_id() {
 }
 
 is_site_url() {
-  [[ "$1" =~ ^https?://(www\.)?hivecommons\.dev(/|$) ]]
+  [[ "$1" =~ ^https?://hivecommons\.dev(/|$) ]]
+}
+
+# The www hostname is retired (#566): the apex is the site's only supported
+# address, and a www URL no longer reaches the site.
+is_retired_www_url() {
+  [[ "$1" =~ ^https?://www\.hivecommons\.dev(/|:|$) ]]
 }
 
 normalize_internal_path() {
@@ -76,8 +82,6 @@ normalize_internal_path() {
   if is_site_url "$url"; then
     url="${url#http://hivecommons.dev}"
     url="${url#https://hivecommons.dev}"
-    url="${url#http://www.hivecommons.dev}"
-    url="${url#https://www.hivecommons.dev}"
   fi
   printf '%s\n' "$url"
 }
@@ -259,6 +263,12 @@ while IFS=$'\t' read -r source url; do
 
   if [[ "$url" == //* ]]; then
     url="https:$url"
+  fi
+
+  if is_retired_www_url "$url"; then
+    echo "ERROR retired www host: $source -> $url (the www hostname is retired; link https://hivecommons.dev/ instead, #566)"
+    ((internal_errors++))
+    continue
   fi
 
   if [[ "$url" == /* ]] || is_site_url "$url"; then
