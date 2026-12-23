@@ -561,7 +561,7 @@ export function refreshTarget(html) {
 export function committedRedirectDestinations(root = ROOT) {
   const dests = new Map();
   const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name === ".git" || entry.name === "node_modules") continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
@@ -1882,6 +1882,7 @@ test("fixture: refreshTarget extracts the URL from a generated redirect page, un
   assert.equal(refreshTarget('<meta http-equiv="refresh" content="0; url=https://example.com/ ">'), "https://example.com/");
   assert.equal(refreshTarget('<meta name="viewport" content="width=device-width">'), null, "no refresh meta");
   assert.equal(refreshTarget('<meta http-equiv="refresh" content="5">'), null, "no url= in the content");
+  assert.equal(refreshTarget('<meta http-equiv="refresh">'), null, "no content attribute");
 });
 
 test("fixture: destStatusAllow parses the allowlist block, or reports it absent", () => {

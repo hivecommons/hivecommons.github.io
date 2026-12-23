@@ -26,7 +26,7 @@ derived from the checkout so a retargeted shortcut cannot rot the list — and f
 that destination answers one of the statuses the workflow's per-destination allowlist
 (`DEST_STATUS_ALLOW` in the availability job) declares for it, so an expired Discord invite
 or a moved Google document shows red within one 6-hour probe instead of waiting for the
-weekly link check (#487). Every request is also timed: the job records how long each page,
+full link-rot check (#487). Every request is also timed: the job records how long each page,
 asset and talk answer took, fails any page or rendering asset that returns 200 slower than
 a 10-second slow-origin threshold — a degraded origin that is slow but alive now shows red
 in the run history instead of waiting to cross the 30-second timeout and become an outage —
