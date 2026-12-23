@@ -83,6 +83,24 @@ required status checks as well (repository Settings → Branches → the rule fo
 names every such job, so the workflow, this list and the rule cannot drift
 apart silently.
 
+## When to add a new check
+
+The checks suite is complete unless a failure has actually been observed. A new gate
+must cite the regression or failure class that motivates it: an issue, a broken
+deployment or a merged change that shipped the defect. The strongest gates in the suite
+follow this pattern: the viewport gate's hero-clip and carousel assertions (#364, #408),
+the real-Jekyll `build` job and the deploy-freshness check (#428), and the byte-identical
+build compare (#475). Finding a state, branch or document that no gate covers yet is not
+enough on its own. Uncovered-state enumeration and coverage-of-coverage gates do not meet
+the bar.
+
+This site is a few hand-written pages. Every gate is permanent maintenance surface:
+pinned toolchains, the three-engine browser matrix, and hand-maintained baselines that
+every later edit must keep step with. Extending an existing gate to catch an observed
+failure is preferred to adding a new one. When no failure is in hand, spend the
+capacity on the site's content: its accuracy, its stories and its listings
+([open issues](#finding-something-to-work-on)).
+
 ## Finding something to work on
 
 - [`good first issue`](https://github.com/hivecommons/hivecommons.github.io/labels/good%20first%20issue)
