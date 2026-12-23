@@ -19,6 +19,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 
 const INDEX_HTML = readFileSync(join(ROOT, "index.html"), "utf8");
+// #517 graduated the two stable catalogs off the front door: the project family
+// cards now live on projects/index.html and the integration chips on
+// integrations/index.html. llms.txt enumerates both, so the gate reads the page
+// that carries each list; the sponsor, community and adopter lists stayed on
+// index.html and are still read from it.
+const PROJECTS_HTML = readFileSync(join(ROOT, "projects", "index.html"), "utf8");
+const INTEGRATIONS_HTML = readFileSync(join(ROOT, "integrations", "index.html"), "utf8");
 const LLMS_TXT = readFileSync(join(ROOT, "llms.txt"), "utf8");
 
 // --- llms.txt parsing --------------------------------------------------------
@@ -114,7 +121,7 @@ export function parseLlmsProjects(text) {
   return [...m[1].matchAll(/^- \[([^\]]+)\]\([^)]+\)/gm)].map((b) => decode(b[1]).replace(/\s*\([^)]*\)\s*$/, ""));
 }
 
-// Project carousel card names on index.html: each card's <h3> text without its
+// Project carousel card names on projects/index.html: each card's <h3> text without its
 // <span class="tag"> badge, in carousel order. Anchor cards and div cards
 // (buttons inside) are both read; slides without an <h3> are not projects.
 export function projectCards(html) {
@@ -128,17 +135,28 @@ export function projectCards(html) {
   return cards;
 }
 
-// --- version gates -----------------------------------------------------------
+// --- release-link gates --------------------------------------------------------
 
-// Extract the Crux version tag from the project carousel: "<h3>Crux ... <span...>vX.Y.Z</span></h3>"
-export function cruxVersionFromHtml(html) {
-  const m = html.match(/<h3>Crux\s*<span[^>]*>([^<]*)<\/span><\/h3>/);
-  return m ? m[1] : null;
+// A copied version pin drifts the moment the project ships (#495's shape); the
+// catalog card and llms.txt link the project's canonical releases page instead,
+// and this gate keeps the two links identical. The href of the card-link whose
+// text is "Releases" on the carousel card named `name`, or null when the card
+// or the link is absent.
+export function releasesLinkFromHtml(html, name) {
+  for (const li of html.matchAll(/<li class="slide" data-slide>([\s\S]*?)<\/li>/g)) {
+    if (!new RegExp(`<h3>${name}\\b[\s\S]*?<\/h3>`).test(li[1])) continue;
+    const link = li[1].match(/<a class="card-link" href="([^"]+)">Releases<\/a>/);
+    return link ? decode(link[1]) : null;
+  }
+  return null;
 }
 
-// Extract the Crux version from llms.txt: "First release vX.Y.Z" or "Latest release vX.Y.Z"
-export function cruxVersionFromLlms(text) {
-  const m = text.match(/\[Crux\].*?(?:First|Latest) release (v\d+\.\d+\.\d+)/);
+// The releases URL llms.txt's bullet for `name` carries ("releases: <url>" or
+// "current release: <url>"), or null when the bullet or the URL is absent.
+export function releasesLinkFromLlms(text, name) {
+  const bullet = text.match(new RegExp(`^- \\[${name}\\]\\([^)]+\\): ([^\\n]+)$`, "m"));
+  if (!bullet) return null;
+  const m = /[Rr]elease(?:s)?: (https:\/\/\S+?)\.?(?:\s|$)/.exec(bullet[1]);
   return m ? m[1] : null;
 }
 
@@ -303,20 +321,23 @@ test("projectCards reads each carousel card's badge-free name from anchor and di
   assert.deepEqual(projectCards("<p>nothing</p>"), []);
 });
 
-test("fixture: cruxVersionFromHtml extracts version from Crux carousel tag or returns null when absent", () => {
-  assert.equal(cruxVersionFromHtml('<h3>Crux <span class="tag tag-new">v0.2.0</span></h3>'), "v0.2.0");
-  assert.equal(cruxVersionFromHtml('<h3>Crux <span class="tag">v1.0.0</span></h3>'), "v1.0.0");
-  assert.equal(cruxVersionFromHtml("<h3>Other <span>v1.0.0</span></h3>"), null);
-  assert.equal(cruxVersionFromHtml("<h3>Crux</h3>"), null);
-  assert.equal(cruxVersionFromHtml(""), null);
+test("fixture: releasesLinkFromHtml reads the Releases card-link of the named card, or null when absent", () => {
+  const cards = `<ul><li class="slide" data-slide><div class="card"><h3>Crux</h3><div class="card-actions">
+  <a class="card-link" href="https://github.com/hivecommons/crux">Source</a>
+  <a class="card-link" href="https://github.com/hivecommons/crux/releases">Releases</a></div></div></li>
+  <li class="slide" data-slide><a class="card" href="https://x.example"><h3>hotshot</h3><span class="card-link">x.example</span></a></li></ul>`;
+  assert.equal(releasesLinkFromHtml(cards, "Crux"), "https://github.com/hivecommons/crux/releases");
+  assert.equal(releasesLinkFromHtml(cards, "hotshot"), null, "a card without a Releases link is null, not its card href");
+  assert.equal(releasesLinkFromHtml(cards, "pluk"), null, "a name with no card is null");
+  assert.equal(releasesLinkFromHtml("<p>nothing</p>", "Crux"), null);
 });
 
-test("fixture: cruxVersionFromLlms extracts version from llms.txt or returns null when absent", () => {
-  assert.equal(cruxVersionFromLlms("- [Crux](https://github.com/hivecommons/crux): ... Latest release v0.2.0 (early software)."), "v0.2.0");
-  assert.equal(cruxVersionFromLlms("- [Crux](https://github.com/hivecommons/crux): ... First release v0.1.0 (early software)."), "v0.1.0");
-  assert.equal(cruxVersionFromLlms("- [Other](https://github.com/hivecommons/other): ... Latest release v1.0.0."), null);
-  assert.equal(cruxVersionFromLlms("- [Crux](https://github.com/hivecommons/crux): ... No version here."), null);
-  assert.equal(cruxVersionFromLlms(""), null);
+test("fixture: releasesLinkFromLlms reads the bullet's release URL or returns null when absent", () => {
+  assert.equal(releasesLinkFromLlms("- [Crux](https://github.com/hivecommons/crux): Early software; current release: https://github.com/hivecommons/crux/releases. Docs: https://x", "Crux"), "https://github.com/hivecommons/crux/releases");
+  assert.equal(releasesLinkFromLlms("- [buzzsaw](https://github.com/hivecommons/buzzsaw): CI maximizer. Releases: https://github.com/hivecommons/buzzsaw/releases.", "buzzsaw"), "https://github.com/hivecommons/buzzsaw/releases");
+  assert.equal(releasesLinkFromLlms("- [Other](https://github.com/hivecommons/other): No URL here.", "Other"), null);
+  assert.equal(releasesLinkFromLlms("- [Crux](https://github.com/hivecommons/crux): Latest release v0.2.0 (early software).", "Crux"), null, "a pinned version is not a releases URL");
+  assert.equal(releasesLinkFromLlms("", "Crux"), null);
 });
 
 // --- live checks -------------------------------------------------------------
@@ -331,19 +352,19 @@ test("llms.txt still carries the three enumerating sentences the gate relies on"
   }
 });
 
-test("index.html integration groups the gate reads are present and non-empty", () => {
-  assert.ok(agentCliChipNames(INDEX_HTML).length > 0, "no chips under #agent-cli-title");
-  assert.ok(chipsIn(sectionByHeading(INDEX_HTML, "inference-title")).length > 0, "no chips under #inference-title");
-  assert.ok(chipsIn(sectionByHeading(INDEX_HTML, "gateway-title")).length > 0, "no chips under #gateway-title");
+test("integrations/index.html integration groups the gate reads are present and non-empty", () => {
+  assert.ok(agentCliChipNames(INTEGRATIONS_HTML).length > 0, "no chips under #agent-cli-title");
+  assert.ok(chipsIn(sectionByHeading(INTEGRATIONS_HTML, "inference-title")).length > 0, "no chips under #inference-title");
+  assert.ok(chipsIn(sectionByHeading(INTEGRATIONS_HTML, "gateway-title")).length > 0, "no chips under #gateway-title");
   assert.ok(infraLabels(INDEX_HTML).length > 0, "no .infra-logo-label elements");
 });
 
-test("llms.txt agent CLI list matches the Agent CLIs chips on index.html", () => {
-  assertSameSet(agentCliChipNames(INDEX_HTML), live.agentClis ?? [], "agent CLIs");
+test("llms.txt agent CLI list matches the Agent CLIs chips on integrations/index.html", () => {
+  assertSameSet(agentCliChipNames(INTEGRATIONS_HTML), live.agentClis ?? [], "agent CLIs");
 });
 
-test("llms.txt inference engines/gateways list matches the engine and gateway chips on index.html", () => {
-  assertSameSet(inferenceChipNames(INDEX_HTML), live.inference ?? [], "inference engines and gateways");
+test("llms.txt inference engines/gateways list matches the engine and gateway chips on integrations/index.html", () => {
+  assertSameSet(inferenceChipNames(INTEGRATIONS_HTML), live.inference ?? [], "inference engines and gateways");
 });
 
 test("llms.txt infrastructure thanks match the infra-thanks logo labels on index.html", () => {
@@ -363,28 +384,31 @@ test("llms.txt names every project the home page lists as a Hive Commons product
   assert.match(LLMS_TXT, /Spektacular \(Spek\)/);
 });
 
-test("llms.txt Projects list names the project carousel cards on index.html, in the same order", () => {
-  const cards = projectCards(INDEX_HTML);
+test("llms.txt Projects list names the project carousel cards on projects/index.html, in the same order", () => {
+  const cards = projectCards(PROJECTS_HTML);
   assert.ok(cards.length > 0, "no project cards under #projects");
   const projects = parseLlmsProjects(LLMS_TXT);
   assert.ok(projects, "llms.txt lost its '## Projects' section — restore it or update this gate");
   assert.deepEqual(
     projects,
     cards,
-    "llms.txt '## Projects' must list the same projects as the index.html carousel, in carousel order",
+    "llms.txt '## Projects' must list the same projects as the projects/index.html carousel, in carousel order",
   );
 });
 
-test("Crux version in llms.txt matches the carousel tag in index.html and both are valid semver", () => {
-  const htmlVersion = cruxVersionFromHtml(INDEX_HTML);
-  const llmsVersion = cruxVersionFromLlms(LLMS_TXT);
-  const semverPattern = /^v\d+\.\d+\.\d+$/;
-  
-  assert.ok(htmlVersion, "Crux version tag not found in index.html carousel");
-  assert.ok(llmsVersion, "Crux version not found in llms.txt");
-  assert.match(htmlVersion, semverPattern, `index.html Crux tag '${htmlVersion}' is not valid semver`);
-  assert.match(llmsVersion, semverPattern, `llms.txt Crux version '${llmsVersion}' is not valid semver`);
-  assert.equal(htmlVersion, llmsVersion, `Crux version mismatch: index.html has '${htmlVersion}' but llms.txt has '${llmsVersion}' — keep them in sync`);
+test("the projects catalog links canonical releases pages instead of pinning versions, and llms.txt links the same URLs", () => {
+  // #495's drift class: a version number copied onto a marketing page rots the
+  // day the project ships. The catalog card and the llms.txt bullet each link
+  // the project's canonical releases page — a link cannot drift.
+  assert.doesNotMatch(PROJECTS_HTML, /<span class="tag[^"]*">v\d+\.\d+\.\d+<\/span>/, "projects/index.html pins a release version on a card — link the canonical releases page instead of copying the fact");
+  for (const name of ["Crux", "buzzsaw"]) {
+    const pageLink = releasesLinkFromHtml(PROJECTS_HTML, name);
+    const llmsLink = releasesLinkFromLlms(LLMS_TXT, name);
+    assert.ok(pageLink, `projects/index.html ${name} card has no Releases link`);
+    assert.ok(llmsLink, `llms.txt ${name} bullet carries no releases URL`);
+    assert.match(pageLink, /^https:\/\/github\.com\/hivecommons\/[a-z-]+\/releases$/, `${name}: ${pageLink} is not the project's canonical GitHub releases URL`);
+    assert.equal(pageLink, llmsLink, `${name}: projects/index.html links ${pageLink} but llms.txt links ${llmsLink} — keep them in sync`);
+  }
 });
 
 
@@ -393,10 +417,10 @@ test("Crux version in llms.txt matches the carousel tag in index.html and both a
 const PROMPTARGS_HOSTS = ["Claude Code", "Copilot", "Codex", "Gemini CLI", "Goose", "Bob"];
 
 test("promptargs card, JSON-LD featureList and llms.txt bullet name every released skill host", () => {
-  const card = INDEX_HTML.match(/<h3>promptargs<\/h3>\s*<p>([^<]+)<\/p>/);
+  const card = PROJECTS_HTML.match(/<h3>promptargs<\/h3>\s*<p>([^<]+)<\/p>/);
   const feature = INDEX_HTML.match(/"Works as a CLI and as a skill in ([^"]+)"/);
   const bullet = LLMS_TXT.match(/^- \[promptargs\]\([^)]+\): (.+)$/m);
-  const surfaces = { "index.html card": card, "index.html JSON-LD featureList": feature, "llms.txt Projects bullet": bullet };
+  const surfaces = { "projects/index.html card": card, "index.html JSON-LD featureList": feature, "llms.txt Projects bullet": bullet };
   for (const [where, m] of Object.entries(surfaces)) {
     assert.ok(m, `${where}: promptargs entry not found`);
     for (const host of PROMPTARGS_HOSTS) {

@@ -80,6 +80,23 @@
 //      leaked out of its `.js` scope, a `.no-js` rule that starts hiding
 //      content instead of dead controls) merged green while every check
 //      stayed green.
+//  10. the pages are keyboard-operable and show visible focus (#506) — every
+//      scripted flow above drives the pages with synthetic `.click()` calls,
+//      and the pages' keyboard affordances were exercised only by stub-DOM
+//      harnesses dispatching fake `keydown` events at a DOM whose geometry
+//      the test itself feeds in: no check anywhere pressed a real key in a
+//      real browser. So a CSS edit that breaks focus indication (a stray
+//      `outline: none`, a broken `:focus-visible` selector — the site's only
+//      visible-focus indication), or a script change that breaks the story
+//      dialog's focus trap or the ACMM tablist's roving tabindex, merged
+//      green while the site targets a developer audience with above-average
+//      keyboard use. Every matrix context now also drives real keys: a Tab
+//      walk per page asserts each keyboard-focused control computes a
+//      non-zero outline or a box-shadow; the story dialog is walked through
+//      with real Tab presses (focus must stay inside, wrap at both ends,
+//      Escape must close and restore focus to the opener); and the ACMM
+//      tablist must be reachable by Tab and operable with ArrowRight and
+//      Enter, no pointer involved.
 // The decision logic lives in the exported functions below and is tested
 // against a fake driver, zero dependencies, by scripts/viewport-layout.test.mjs.
 // The browser is the gate's single dependency: CI's `viewport` job installs
@@ -109,8 +126,9 @@ export function pinnedPlaywrightVersion(packageJsonText) {
   }
 }
 
-// The content pages the gate renders: the site's self-styled pages. index.html
-// and stories/index.html carry the site stylesheet and nav; 404.html carries
+// The content pages the gate renders: the site's self-styled pages. index.html,
+// the projects/ and integrations/ catalog pages (#517) and stories/index.html
+// carry the site stylesheet and nav; 404.html carries
 // its own inline <style> (page-404.test.mjs pins it as neither a redirect
 // shortcut nor a stylesheet-sharer), and GitHub Pages serves it for every
 // unknown path — the availability probe watches it on the live site too — so
@@ -119,7 +137,7 @@ export function pinnedPlaywrightVersion(packageJsonText) {
 // pages' stylesheet and nav — an invariant viewport-layout.test.mjs enforces
 // against the tree (#459): every committed non-redirect page must be listed
 // here, so a new content page fails the fast suite until it joins this list.
-export const PAGES = ["index.html", "stories/index.html", "404.html"];
+export const PAGES = ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html", "404.html"];
 
 // The width matrix. 320px is the viewport the #364 hero clip shipped on, 768px
 // the tablet width #408 was reported at, 1280px a common desktop width.
@@ -157,7 +175,7 @@ export const SCHEMES = ["dark", "light"];
 // `:root` block in style.css; `body` is the element the browser's computed
 // style is read from.
 export const SCHEME_MARKER = {
-  pages: ["index.html", "stories/index.html"],
+  pages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
   token: "--bg",
   body: "body",
 };
@@ -205,11 +223,13 @@ export const ENGINES = [
 export const PROJECT_SITE_PREFIXES = ["/software-factory/", "/benchmarks/"];
 
 // The projects carousel is asserted only on the page and at the widths where
-// #408 shipped: the widths at which its track actually scrolls. The selectors
-// are the ones the inline script queries (page-markup.test.mjs pins them to the
+// #408 shipped: the widths at which its track actually scrolls. #517 graduated
+// the family catalog to projects/index.html and the carousel moved with it, so
+// the reach assertions follow the page it renders on. The selectors are the
+// ones the inline script queries (page-markup.test.mjs pins them to the
 // markup, so a renamed attribute fails the fast suite before this gate runs).
 export const CAROUSEL = {
-  page: "index.html",
+  page: "projects/index.html",
   viewportNames: ["tablet", "desktop"],
   root: "[data-carousel]",
   track: "[data-car-track]",
@@ -335,8 +355,15 @@ export const HERO = {
 // is left out until a CI run shows its headless build animates the smooth
 // scroll; adding it is then a one-name change. The hero assertions need no
 // scrolling (its slides toggle `hidden`), so they run on every engine.
+//
+// #517 graduated the projects carousel to projects/index.html, so the two
+// carousels no longer share a page: the render is split per page. `page` is
+// the hero's page (index.html) and is rendered with the hero assertions only;
+// `projectsPage` is the projects carousel's page and is rendered, on the
+// engines `projectsEngines` names, with the projects assertions only.
 export const MOTION = {
   page: "index.html",
+  projectsPage: CAROUSEL.page,
   viewportName: "desktop",
   scheme: "dark",
   reducedMotion: "no-preference",
@@ -390,7 +417,7 @@ export const MOTION = {
 export const NO_JS = {
   engine: "chromium",
   htmlClass: "no-js",
-  classPages: ["index.html", "stories/index.html"],
+  classPages: ["index.html", "projects/index.html", "integrations/index.html", "stories/index.html"],
   heroPage: HERO.page,
   heroSlide: HERO.slide,
   heroControls: ".hero-controls",
@@ -398,6 +425,36 @@ export const NO_JS = {
   storyOpen: STORY_DIALOG.open,
   levelsPage: ACMM.page,
   levelPanel: ACMM.panel,
+};
+
+// The keyboard-interaction dimension (#506): every flow above drives the page
+// with synthetic `.click()` calls inside `tab.evaluate`, so the pages' keyboard
+// affordances — the story dialog's focus trap, the ACMM tablist's roving
+// tabindex and arrow-key navigation, the site's `:focus-visible` indication —
+// were exercised only against stub DOMs dispatching fake `keydown` events,
+// which by construction cannot see the real DOM's focus order, geometry
+// (`offsetParent`) or `:focus-visible` cascade. The three keyboard steps press
+// real keys through Playwright's `keyboard` API instead:
+//   - a Tab walk on every rendered page (any content page's focusables can
+//     regress, and 404.html's links carry only the UA's default focus ring,
+//     which a stray inline `outline: none` would erase): `walkMaxTabs` bounds
+//     the presses, and the walk stops early once focus reaches `body` again
+//     (past the page's last focusable) or stops moving;
+//   - the story dialog flow reuses STORY_DIALOG's selectors — it opens the
+//     dialog, waits for the script's focus-on-open, then walks forward with
+//     real Tab presses until focus wraps from the dialog's last focusable
+//     control back to its first (the walk is bounded by the focusable count
+//     the page reports, so it grows with the form), presses Shift+Tab for the
+//     backward wrap, and Escape for the close-and-restore contract;
+//   - the ACMM tablist flow reuses ACMM's selectors — `acmmMaxTabs` bounds the
+//     Tab presses it takes to reach a level button (the tablist's roving
+//     tabindex keeps exactly one tab in the tab order, index.html carries
+//     roughly forty focusables ahead of it), then ArrowRight must move the
+//     selection and the focus, and Enter must activate the focused level's
+//     panel — the tablist operated end-to-end without a pointer.
+export const KEYBOARD = {
+  walkMaxTabs: 8,
+  acmmMaxTabs: 60,
 };
 
 // One problem per overflowing page/viewport combination, none when the document
@@ -713,7 +770,8 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
   if (!flow.emulated) {
     problems.push(`${where}: matchMedia("(prefers-reduced-motion: reduce)") still matches — the motion emulation is not in effect (the #470 shape, one dimension over)`);
   }
-  if (flow.heroAdvances !== 1) {
+  const assessHero = flow.heroAssessed !== false;
+  if (assessHero && flow.heroAdvances !== 1) {
     if (flow.heroAdvances === 0) {
       problems.push(`${where}: the hero carousel did not auto-advance within ${motion.advanceTimeoutMs}ms — auto-advance never fires under default motion (the #491 shape)`);
     } else if (flow.heroAdvances > 1) {
@@ -722,7 +780,7 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
       problems.push(`${where}: the default-motion step cannot read the hero's current slide (${flow.heroAdvances}), so auto-advance cannot be measured`);
     }
   }
-  if (flow.heroAdvances === 1) {
+  if (assessHero && flow.heroAdvances === 1) {
     if (!flow.heroHeldOnHover) {
       problems.push(`${where}: the hero carousel advanced while the pointer was inside it — auto-advance does not pause on hover (the #271 shape)`);
     }
@@ -802,12 +860,145 @@ export function noJsProblems(page, viewport, flow, noJs = NO_JS) {
   return problems;
 }
 
+// Whether a keyboard-focused control's computed style shows a visible focus
+// indication (#506): a non-none outline with a positive width (the
+// `:focus-visible` rules paint `2px solid`, and the UA's default ring reports
+// `1px auto`), or a box-shadow (the carousel dots and ACMM cards replace the
+// outline with one). The same computed-style technique the scheme marker uses
+// for `--bg`, applied to the focus cascade no stub DOM can render.
+function focusIndicated(landing) {
+  const outlineWidth = parseFloat(landing?.outlineWidth);
+  return (
+    (landing?.outlineStyle !== "none" && Number.isFinite(outlineWidth) && outlineWidth > 0) ||
+    (typeof landing?.boxShadow === "string" && landing.boxShadow !== "none")
+  );
+}
+
+// One problem per keyboard-focused control that shows no visible focus
+// indication (#506). `walk` is what the browser reports after pressing Tab
+// through the page's focusables:
+//   { landings: [{ label, outlineWidth, outlineStyle, boxShadow }] }
+// one landing per press that moved focus onto an element (the walk stops once
+// focus reaches body again or stops moving), with the computed styles read
+// while the element holds keyboard focus — so a stray `outline: none` or a
+// broken `:focus-visible` selector in style.css, invisible to every markup-
+// and CSS-text gate, fails here instead of shipping.
+export function focusVisibilityProblems(page, viewport, walk) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  if (!walk.landings?.length) {
+    return [`${where}: Tab reaches no focusable control — the page is keyboard-dead (the #506 shape)`];
+  }
+  return walk.landings
+    .filter((landing) => !focusIndicated(landing))
+    .map((landing) => `${where}: ${landing.label} shows no visible focus indication when keyboard-focused (outline ${JSON.stringify(landing.outlineWidth)} ${JSON.stringify(landing.outlineStyle)}, no box-shadow) — the focus styles are broken (the #506 shape)`);
+}
+
+// One problem per way the Share-your-story dialog's keyboard operation can
+// fail in a real browser (#506). `flow` is what the browser reports after
+// opening the dialog, walking it with real Tab presses and pressing Escape:
+//   { missing, opened, focusedOnOpen, leaked, wrappedForward,
+//     wrappedBackward, escapeClosed, focusRestored, landings }
+// where `opened` means the opener click left `<dialog>` open (a dead opener
+// short-circuits the step the way dialogProblems short-circuits its own),
+// `focusedOnOpen` pins the script's focus-on-open contract (`#story-name`
+// focused after the open, the contract story-dialog.test.mjs stubs),
+// `leaked` lists the press numbers that moved focus outside the open dialog,
+// the wrap flags pin the trap's Tab wrap at both ends (real geometry the
+// stub DOM cannot see — the trap filters focusables by `offsetParent`),
+// `landings` carries each in-dialog focus landing's computed focus styles,
+// and the Escape flags pin the close-and-restore contract: the dialog must
+// close and focus must return to the opener.
+export function dialogKeyboardProblems(page, viewport, flow, dialog = STORY_DIALOG) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  const problems = [];
+  if (flow.missing?.length) {
+    problems.push(`${where}: the markup no longer carries ${flow.missing.join(", ")} — the keyboard dialog step cannot run`);
+    return problems;
+  }
+  if (!flow.opened) {
+    problems.push(`${where}: clicking ${dialog.open} does not open the story dialog — the keyboard step cannot run (the #216 dead-opener shape)`);
+    return problems;
+  }
+  if (!flow.focusedOnOpen) {
+    problems.push(`${where}: opening the story dialog does not focus ${dialog.fields.name} — the focus-on-open contract is broken`);
+  }
+  for (const press of flow.leaked ?? []) {
+    problems.push(`${where}: Tab ${press} moves focus outside the open story dialog — the focus trap is broken`);
+  }
+  if (!flow.wrappedForward) {
+    problems.push(`${where}: Tab from the dialog's last focusable control does not wrap to its first — the trap's forward wrap is broken`);
+  }
+  if (!flow.wrappedBackward) {
+    problems.push(`${where}: Shift+Tab from the dialog's first focusable control does not wrap to its last — the trap's backward wrap is broken`);
+  }
+  problems.push(
+    ...(flow.landings ?? [])
+      .filter((landing) => !focusIndicated(landing))
+      .map((landing) => `${where}: ${landing.label} shows no visible focus indication when keyboard-focused (outline ${JSON.stringify(landing.outlineWidth)} ${JSON.stringify(landing.outlineStyle)}, no box-shadow) — the focus styles are broken (the #506 shape)`),
+  );
+  if (!flow.escapeClosed) {
+    problems.push(`${where}: Escape does not close the story dialog`);
+  }
+  if (!flow.focusRestored) {
+    problems.push(`${where}: focus does not return to ${dialog.open} after Escape closes the dialog — the opener is not re-focused`);
+  }
+  return problems;
+}
+
+// One problem per way the ACMM tablist's keyboard operation can fail in a
+// real browser (#506). `flow` is what the browser reports after Tab-walking
+// to a level button and driving the tablist without a pointer:
+//   { missing, reached, tabs, focus, arrowMoved, arrowFocused, entered }
+// where `reached` means a real Tab walk landed focus on a level button (the
+// tablist's roving tabindex keeps exactly one tab in the tab order, so this
+// alone proves the tablist is keyboard-reachable), `tabs` counts the presses
+// it took, `focus` carries the focused tab's computed focus styles,
+// `arrowMoved`/`arrowFocused` pin ArrowRight moving the selection and the
+// focus (the roving tabindex), and `entered` — { selected, panelActive,
+// panelHidden } — pins Enter activating the focused level's panel, the same
+// composition contract acmmProblems asserts for a pointer click.
+export function acmmKeyboardProblems(page, viewport, flow, acmm = ACMM, keyboard = KEYBOARD) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  const problems = [];
+  if (flow.missing?.length) {
+    problems.push(`${where}: the markup no longer carries ${flow.missing.join(", ")} — the ACMM keyboard step cannot run`);
+    return problems;
+  }
+  if (!flow.reached) {
+    problems.push(`${where}: Tab never reaches an ACMM level button within ${keyboard.acmmMaxTabs} presses — the tablist is not keyboard-reachable (the #506 shape)`);
+    return problems;
+  }
+  if (!focusIndicated(flow.focus)) {
+    problems.push(`${where}: ${flow.focus?.label} shows no visible focus indication when keyboard-focused (outline ${JSON.stringify(flow.focus?.outlineWidth)} ${JSON.stringify(flow.focus?.outlineStyle)}, no box-shadow) — the focus styles are broken (the #506 shape)`);
+  }
+  if (!flow.arrowMoved) {
+    problems.push(`${where}: ArrowRight on a level button does not move the tablist's selection — the tablist's keyboard navigation is broken`);
+  }
+  if (!flow.arrowFocused) {
+    problems.push(`${where}: ArrowRight does not move focus to the newly selected level button — the roving tabindex is broken`);
+  }
+  if (!flow.entered?.selected) {
+    problems.push(`${where}: Enter on a level button does not select it — the tablist cannot be activated from the keyboard`);
+  }
+  if (!flow.entered?.panelActive || flow.entered?.panelHidden !== "false") {
+    problems.push(`${where}: Enter on a level button does not reveal its detail panel — the tablist cannot be activated from the keyboard (the #506 shape)`);
+  }
+  return problems;
+}
+
 // Renders every page at every viewport in every engine and color scheme
 // through `driver` and returns the list of layout problems (empty when the
 // layout is clean). `driver.openPage(page, viewport, engine, scheme)` resolves
 // to a handle with `schemeMarker()`, `overflowMetrics()`,
-// `carouselReach(carousel)`, `dialogFlow(storyDialog)`, `acmmTablist(acmm)`,
-// `heroVisibility(hero)`, `runtimeErrors()` and `close()`. After each engine's
+// `focusWalk(keyboard)`, `carouselReach(carousel)`,
+// `dialogKeyboardFlow(storyDialog)`, `dialogFlow(storyDialog)`,
+// `acmmTablist(acmm)`, `acmmKeyboardFlow(acmm, keyboard)`,
+// `heroVisibility(hero)`, `runtimeErrors()` and `close()` — the keyboard step
+// of a pair runs before its pointer twin: the pointer dialog flow leaves the
+// dialog open (a second showModal() would throw), and the pointer tablist
+// flow's synthetic click lands focus on the tab it activated, past which a
+// forward Tab walk cannot reach the tablist. The keyboard
+// steps are skipped entirely when `keyboard` is null. After each engine's
 // matrix, `driver.openMotionPage(page, viewport, engine, motion)` resolves to
 // a handle with `motionFlow(motion)`, `runtimeErrors()` and `close()` for the
 // default-motion render (#491) — skipped when the motion config's page,
@@ -825,7 +1016,7 @@ export function noJsProblems(page, viewport, flow, noJs = NO_JS) {
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
@@ -841,11 +1032,23 @@ export async function runGate(
               problems.push(...forEngine(schemeProblems(page, viewport, scheme, await handle.schemeMarker())));
             }
             problems.push(...forEngine(overflowProblems(page, viewport, await handle.overflowMetrics())));
+            // The Tab walk runs before the scripted flows mutate the page (the
+            // dialog flow leaves the dialog open), so it samples the focus
+            // order and focus styles of the settled page (#506).
+            if (keyboard) {
+              problems.push(...forEngine(focusVisibilityProblems(page, viewport, await handle.focusWalk(keyboard))));
+            }
             if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
               problems.push(...forEngine(carouselProblems(page, viewport, await handle.carouselReach(carousel))));
             }
+            if (keyboard && page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(dialogKeyboardProblems(page, viewport, await handle.dialogKeyboardFlow(storyDialog), storyDialog)));
+            }
             if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
               problems.push(...forEngine(dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog)));
+            }
+            if (keyboard && page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(acmmKeyboardProblems(page, viewport, await handle.acmmKeyboardFlow(acmm, keyboard), acmm, keyboard)));
             }
             if (page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
               problems.push(...forEngine(acmmProblems(page, viewport, await handle.acmmTablist(acmm), acmm)));
@@ -871,15 +1074,26 @@ export async function runGate(
     // ignores programmatic smooth scrolls, so its projects track never moves
     // and measuring reach or pause there would report the harness, not the
     // page — the hero assertions need no scrolling and run everywhere.
-    if (motion && pages.includes(motion.page) && schemes.includes(motion.scheme) && viewports.some((one) => one.name === motion.viewportName)) {
+    // The hero and the projects carousel live on different pages (#517), so
+    // the render is split: the hero page is rendered for the hero assertions on
+    // every engine, the projects page for the projects assertions on the
+    // engines that can measure them.
+    if (motion && schemes.includes(motion.scheme) && viewports.some((one) => one.name === motion.viewportName)) {
       const viewport = viewports.find((one) => one.name === motion.viewportName);
-      const engineMotion = { ...motion, projectsAssessed: motion.projectsEngines.includes(engine.name) };
-      const handle = await driver.openMotionPage(motion.page, viewport, engine, engineMotion);
-      try {
-        problems.push(...forEngine(motionProblems(motion.page, viewport, await handle.motionFlow(engineMotion), engineMotion)));
-        problems.push(...forEngine(runtimeErrorProblems(motion.page, viewport, await handle.runtimeErrors())));
-      } finally {
-        await handle.close();
+      const projectsHere = motion.projectsEngines.includes(engine.name);
+      const renders = [
+        { page: motion.page, heroAssessed: true, projectsAssessed: false },
+        { page: motion.projectsPage, heroAssessed: false, projectsAssessed: projectsHere },
+      ].filter((render) => pages.includes(render.page) && (render.heroAssessed || render.projectsAssessed));
+      for (const render of renders) {
+        const engineMotion = { ...motion, heroAssessed: render.heroAssessed, projectsAssessed: render.projectsAssessed };
+        const handle = await driver.openMotionPage(render.page, viewport, engine, engineMotion);
+        try {
+          problems.push(...forEngine(motionProblems(render.page, viewport, await handle.motionFlow(engineMotion), engineMotion)));
+          problems.push(...forEngine(runtimeErrorProblems(render.page, viewport, await handle.runtimeErrors())));
+        } finally {
+          await handle.close();
+        }
       }
     }
     // The no-JavaScript render (#489), still on the engine NO_JS names: one
@@ -1032,6 +1246,38 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             }
             return metrics;
           },
+          // The Tab walk (#506): presses real Tab keys and records every
+          // element focus lands on, with its computed focus styles — the
+          // real-DOM focus order and :focus-visible cascade no stub-DOM
+          // harness can render. The walk stops early once focus reaches body
+          // again (past the page's last focusable — 404.html carries only
+          // two) or stops moving, so short pages do not burn their press
+          // budget. `window.__hiveWalkPrev` carries the previous landing so
+          // "focus stopped moving" is detected by element identity, not by
+          // label (nav links share theirs).
+          async focusWalk(keyboard) {
+            const landings = [];
+            for (let i = 0; i < keyboard.walkMaxTabs; i++) {
+              await tab.keyboard.press("Tab");
+              const landing = await tab.evaluate(() => {
+                const el = document.activeElement;
+                const moved = el !== window.__hiveWalkPrev;
+                window.__hiveWalkPrev = el;
+                if (!el || el === document.body || !moved) return null;
+                const style = getComputedStyle(el);
+                return {
+                  label: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).join(".") : ""),
+                  outlineWidth: style.outlineWidth,
+                  outlineStyle: style.outlineStyle,
+                  boxShadow: style.boxShadow,
+                };
+              });
+              if (!landing) break;
+              landings.push(landing);
+            }
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: Tab walk focused ${landings.length} control(s)`);
+            return { landings };
+          },
           async carouselReach(carousel) {
             const reach = await tab.evaluate(async (car) => {
               const root = document.querySelector(car.root);
@@ -1052,6 +1298,87 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             }, carousel);
             console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
             return reach;
+          },
+          // The story dialog's keyboard operation (#506): opens the dialog,
+          // then drives it with real key presses — Tab through every
+          // focusable it traps, the wrap at both ends, and Escape's
+          // close-and-restore contract. The opener is focused before the
+          // click so the trap's restore target is deterministic (a synthetic
+          // el.click() moves no focus). The first/last focusable marks use
+          // the same selector and offsetParent filter the page script's
+          // trapFocus uses, so the wrap assertions test the ring the trap
+          // actually wraps; the selector is pinned to the markup by the
+          // self-test. If Escape fails to close the dialog, it is closed
+          // directly so the pointer dialog flow that follows can open it
+          // again (a second showModal() on an open dialog throws).
+          async dialogKeyboardFlow(dialog) {
+            const flow = { missing: [], opened: false, focusedOnOpen: false, leaked: [], wrappedForward: false, wrappedBackward: false, escapeClosed: false, focusRestored: false, landings: [] };
+            flow.missing = await tab.evaluate((dlg) => [dlg.open, dlg.dialog, dlg.fields.name].filter((selector) => !document.querySelector(selector)), dialog);
+            if (flow.missing.length) return flow;
+            await tab.evaluate((selector) => document.querySelector(selector).focus(), dialog.open);
+            await tab.evaluate((selector) => document.querySelector(selector).click(), dialog.open);
+            flow.opened = await tab.evaluate((selector) => document.querySelector(selector).open === true, dialog.dialog);
+            if (!flow.opened) return flow;
+            try {
+              // The script focuses #story-name from a setTimeout(0), so wait
+              // for it bounded rather than assuming the click's roundtrip
+              // was long enough.
+              await tab.waitForFunction((selector) => document.activeElement === document.querySelector(selector), dialog.fields.name, { timeout: 2000 });
+              flow.focusedOnOpen = true;
+            } catch {
+              // The verdict is flow.focusedOnOpen; the walk still runs.
+            }
+            const focusableCount = await tab.evaluate((dlg) => {
+              const modal = document.querySelector(dlg.dialog);
+              const selector = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+              const items = Array.from(modal.querySelectorAll(selector)).filter((el) => el.offsetParent !== null || el === document.activeElement);
+              window.__hiveDialogFirst = items[0] ?? null;
+              window.__hiveDialogLast = items[items.length - 1] ?? null;
+              return items.length;
+            }, dialog);
+            if (focusableCount > 0) {
+              // Walk forward until focus wraps from the last control back to
+              // the first; every landing must stay inside the dialog.
+              let sawLast = false;
+              for (let press = 1; press <= focusableCount + 2; press++) {
+                await tab.keyboard.press("Tab");
+                const landing = await tab.evaluate(() => {
+                  const el = document.activeElement;
+                  const style = getComputedStyle(el);
+                  return {
+                    inside: Boolean(el.closest("dialog")),
+                    onFirst: el === window.__hiveDialogFirst,
+                    onLast: el === window.__hiveDialogLast,
+                    label: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).join(".") : ""),
+                    outlineWidth: style.outlineWidth,
+                    outlineStyle: style.outlineStyle,
+                    boxShadow: style.boxShadow,
+                  };
+                });
+                if (!landing.inside) flow.leaked.push(press);
+                else flow.landings.push(landing);
+                if (landing.onLast) sawLast = true;
+                if (sawLast && landing.onFirst) {
+                  flow.wrappedForward = true;
+                  break;
+                }
+              }
+              if (flow.wrappedForward) {
+                await tab.keyboard.press("Shift+Tab");
+                flow.wrappedBackward = await tab.evaluate(() => document.activeElement === window.__hiveDialogLast);
+              }
+            }
+            await tab.keyboard.press("Escape");
+            const closed = await tab.evaluate((dlg) => {
+              const modal = document.querySelector(dlg.dialog);
+              const focusRestored = document.activeElement === document.querySelector(dlg.open);
+              if (modal.open) modal.close();
+              return { escapeClosed: !modal.open, focusRestored };
+            }, dialog);
+            flow.escapeClosed = closed.escapeClosed;
+            flow.focusRestored = closed.focusRestored;
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: story dialog keyboard ${flow.focusedOnOpen ? "focused on open" : "did not focus on open"}, ${flow.leaked.length ? "focus escaped the trap" : "focus trapped"}, forward wrap ${flow.wrappedForward ? "ok" : "broken"}, backward wrap ${flow.wrappedBackward ? "ok" : "broken"}, Escape ${flow.escapeClosed ? "closed" : "did not close"}${flow.focusRestored ? " and restored focus" : ""}`);
+            return flow;
           },
           async dialogFlow(dialog) {
             const flow = await tab.evaluate(async (dlg) => {
@@ -1152,6 +1479,74 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             );
             return tablist;
           },
+          // The ACMM tablist's keyboard operation (#506): Tab-walks to a
+          // level button (the roving tabindex keeps exactly the active tab
+          // in the tab order, so reaching one at all proves the tablist is
+          // keyboard-reachable), then drives it without a pointer —
+          // ArrowRight must move the selection and the focus, Enter must
+          // activate the focused level's panel. Runs BEFORE the pointer
+          // acmmTablist step: that step's synthetic click lands focus on the
+          // clicked tab (in Chromium), and a forward walk started on the
+          // tablist presses past it — the walk needs focus still ahead of
+          // the tablist, where the Tab-walk step above leaves it. The
+          // keyboard assertions are relative (selection moved, focused tab
+          // selected), so they hold from whichever level is active.
+          async acmmKeyboardFlow(acmm, keyboard) {
+            const flow = { missing: [], reached: false, tabs: 0, focus: null, arrowMoved: false, arrowFocused: false, entered: null };
+            flow.missing = await tab.evaluate((cfg) => [cfg.root, cfg.tab, cfg.panel].filter((selector) => !document.querySelector(selector)), acmm);
+            if (flow.missing.length) return flow;
+            for (let press = 1; press <= keyboard.acmmMaxTabs; press++) {
+              await tab.keyboard.press("Tab");
+              const step = await tab.evaluate((cfg) => {
+                const el = document.activeElement;
+                const moved = el !== window.__hiveWalkPrev;
+                window.__hiveWalkPrev = el;
+                if (!el || el === document.body || !moved) return null;
+                if (!el.closest(cfg.tab)) return { onTab: false };
+                const style = getComputedStyle(el);
+                return {
+                  onTab: true,
+                  label: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).join(".") : ""),
+                  outlineWidth: style.outlineWidth,
+                  outlineStyle: style.outlineStyle,
+                  boxShadow: style.boxShadow,
+                };
+              }, acmm);
+              flow.tabs = press;
+              if (!step) break;
+              if (step.onTab) {
+                flow.reached = true;
+                flow.focus = step;
+                break;
+              }
+            }
+            if (flow.reached) {
+              const before = await tab.evaluate((cfg) => document.querySelector(`${cfg.tab}[aria-selected='true']`)?.id ?? null, acmm);
+              await tab.keyboard.press("ArrowRight");
+              const after = await tab.evaluate((cfg) => {
+                const selected = document.querySelector(`${cfg.tab}[aria-selected='true']`);
+                return { selectedId: selected ? selected.id : null, focusIsSelected: document.activeElement === selected };
+              }, acmm);
+              flow.arrowMoved = Boolean(after.selectedId) && after.selectedId !== before;
+              flow.arrowFocused = after.focusIsSelected;
+              await tab.keyboard.press("Enter");
+              flow.entered = await tab.evaluate((cfg) => {
+                const el = document.activeElement;
+                const tab = el && el.closest ? el.closest(cfg.tab) : null;
+                if (!tab) return { selected: false, panelActive: false, panelHidden: null };
+                const tabs = Array.from(document.querySelectorAll(cfg.tab));
+                const panels = Array.from(document.querySelectorAll(cfg.panel));
+                const panel = panels[tabs.indexOf(tab)];
+                return {
+                  selected: tab.getAttribute("aria-selected") === "true",
+                  panelActive: Boolean(panel) && panel.classList.contains(cfg.activeClass),
+                  panelHidden: panel ? panel.getAttribute("aria-hidden") : null,
+                };
+              }, acmm);
+            }
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: ACMM tablist ${flow.reached ? `reached by Tab after ${flow.tabs} press(es), ArrowRight ${flow.arrowMoved ? "moved the selection" : "did not move the selection"}, Enter ${flow.entered?.panelActive ? "activated the panel" : "did not activate the panel"}` : `not reachable within ${keyboard.acmmMaxTabs} Tab presses`}`);
+            return flow;
+          },
           async heroVisibility(hero) {
             const visibility = await tab.evaluate((cfg) => {
               const flow = { missing: [], slideCount: 0, visible: [] };
@@ -1187,8 +1582,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           },
           async motionFlow(cfg) {
             const flow = await tab.evaluate(async (cfg) => {
-              const flow = { missing: [], emulated: false, heroAdvances: -1, heroHeldOnHover: false, projectsHeldOnHover: false, heroResumedAfterHover: false, projectsResumedAfterHover: false, reach: null, projectsAssessed: cfg.projectsAssessed !== false };
-              flow.missing = [cfg.heroRoot, cfg.heroSlide, cfg.carouselRoot, cfg.carouselTrack, cfg.carouselSlide, cfg.carouselNext, cfg.carouselControls].filter((selector) => !document.querySelector(selector));
+              const flow = { missing: [], emulated: false, heroAdvances: -1, heroHeldOnHover: false, projectsHeldOnHover: false, heroResumedAfterHover: false, projectsResumedAfterHover: false, reach: null, heroAssessed: cfg.heroAssessed !== false, projectsAssessed: cfg.projectsAssessed !== false };
+              const wanted = [];
+              if (flow.heroAssessed) wanted.push(cfg.heroRoot, cfg.heroSlide);
+              if (flow.projectsAssessed) wanted.push(cfg.carouselRoot, cfg.carouselTrack, cfg.carouselSlide, cfg.carouselNext, cfg.carouselControls);
+              flow.missing = wanted.filter((selector) => !document.querySelector(selector));
               if (flow.missing.length) return flow;
               // The marker that proves the motion emulation took effect: under
               // a no-preference context the reduce query must not match — a
@@ -1197,17 +1595,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               // plays for the palettes.
               flow.emulated = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
               const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-              const heroSlides = Array.from(document.querySelector(cfg.heroRoot).querySelectorAll(cfg.heroSlide));
+              const assessHero = flow.heroAssessed;
+              const assessProjects = flow.projectsAssessed;
+              const heroSlides = assessHero ? Array.from(document.querySelector(cfg.heroRoot).querySelectorAll(cfg.heroSlide)) : [];
               const heroIndex = () => heroSlides.findIndex((slide) => !slide.hidden);
-              const projectsSlides = Array.from(document.querySelector(cfg.carouselRoot).querySelectorAll(cfg.carouselSlide));
+              const projectsSlides = assessProjects ? Array.from(document.querySelector(cfg.carouselRoot).querySelectorAll(cfg.carouselSlide)) : [];
               const projectsIndex = () => projectsSlides.findIndex((slide) => slide.classList.contains(cfg.carouselCurrentClass));
-              const assessProjects = cfg.projectsAssessed !== false;
               // 1. The hero must auto-advance exactly one slide: wait, bounded,
               //    for the first advance, then guard a window short of one
               //    interval during which a second advance means the timer
               //    double-fires. A stalled timer fails the bounded wait.
               const start = heroIndex();
-              if (start !== -1) {
+              if (assessHero && start !== -1) {
                 let advanced = false;
                 let deadline = performance.now() + cfg.advanceTimeoutMs;
                 while (performance.now() < deadline) {
@@ -1233,19 +1632,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               //    interval of either carousel, and read whether either moved.
               const heroAtHover = heroIndex();
               const projectsAtHover = projectsIndex();
-              document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseenter"));
+              if (assessHero) document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseenter"));
               if (assessProjects) document.querySelector(cfg.carouselControls).dispatchEvent(new MouseEvent("mouseenter"));
               await wait(cfg.pauseProofMs);
-              flow.heroHeldOnHover = heroIndex() === heroAtHover;
+              if (assessHero) flow.heroHeldOnHover = heroIndex() === heroAtHover;
               if (assessProjects) flow.projectsHeldOnHover = projectsIndex() === projectsAtHover;
-              document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseleave"));
+              if (assessHero) document.querySelector(cfg.heroRoot).dispatchEvent(new MouseEvent("mouseleave"));
               if (assessProjects) document.querySelector(cfg.carouselControls).dispatchEvent(new MouseEvent("mouseleave"));
               // 3. ... and resume once the pointer leaves: the carousels
               //    restart their intervals, so each must advance again within
               //    the bounded wait.
               let deadline = performance.now() + cfg.advanceTimeoutMs;
-              while (performance.now() < deadline && (heroIndex() === heroAtHover || (assessProjects && projectsIndex() === projectsAtHover))) await wait(100);
-              flow.heroResumedAfterHover = heroIndex() !== heroAtHover;
+              while (performance.now() < deadline && ((assessHero && heroIndex() === heroAtHover) || (assessProjects && projectsIndex() === projectsAtHover))) await wait(100);
+              if (assessHero) flow.heroResumedAfterHover = heroIndex() !== heroAtHover;
               if (assessProjects) flow.projectsResumedAfterHover = projectsIndex() !== projectsAtHover;
               // 4. The projects carousel must still reach its last slide
               //    through the script's smooth-scroll path — the #408
@@ -1293,9 +1692,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               }
               return flow;
             }, motion);
-            console.log(
-              `[${engine.name}] ${page} at ${viewport.width}px in the ${motion.scheme} color scheme under default motion: hero advanced ${flow.heroAdvances} slide(s), held on hover ${flow.heroHeldOnHover ? "yes" : "no"}, resumed after hover ${flow.heroResumedAfterHover ? "yes" : "no"}${flow.projectsAssessed ? `, projects held on hover ${flow.projectsHeldOnHover ? "yes" : "no"}, resumed ${flow.projectsResumedAfterHover ? "yes" : "no"}, reached ${flow.reach && flow.reach.scrollable ? `${flow.reach.current + 1}/${flow.reach.slideCount}` : "an unscrollable track"}` : ", projects not assessed on this engine (MOTION.projectsEngines)"}`,
-            );
+            const heroLog = flow.heroAssessed ? `hero advanced ${flow.heroAdvances} slide(s), held on hover ${flow.heroHeldOnHover ? "yes" : "no"}, resumed after hover ${flow.heroResumedAfterHover ? "yes" : "no"}` : "";
+            const projectsLog = flow.projectsAssessed ? `projects held on hover ${flow.projectsHeldOnHover ? "yes" : "no"}, resumed ${flow.projectsResumedAfterHover ? "yes" : "no"}, reached ${flow.reach && flow.reach.scrollable ? `${flow.reach.current + 1}/${flow.reach.slideCount}` : "an unscrollable track"}` : "";
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${motion.scheme} color scheme under default motion: ${[heroLog, projectsLog].filter(Boolean).join(", ")}`);
             return flow;
           },
           async close() {

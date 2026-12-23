@@ -2,7 +2,8 @@
 
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `availability`
 job on a 6-hour schedule and on manual dispatch. It requests the live homepage,
-`/stories/`, `/docs/`, the `/code/`, `/discord/` and `/join/` shortcut redirects,
+`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/docs/`, the `/code/`,
+`/discord/` and `/join/` shortcut redirects,
 `/llms.txt`, `/sitemap.xml`, `/robots.txt`, `/.well-known/security.txt`, `/404.html`,
 the software-factory project site (/software-factory/) and the benchmarks project site
 (/benchmarks/) over HTTPS and fails unless every one returns HTTP 200 — and, because a
@@ -24,10 +25,25 @@ a 10-second slow-origin threshold — a degraded origin that is slow but alive n
 in the run history instead of waiting to cross the 30-second timeout and become an outage —
 and reports with a warning annotation when a 200 arrived only after curl retried past a
 transient fault, so an intermittent fault leaves a trace even on a green run (#518). The job
+also fetches the insecure origin `http://hivecommons.dev/` and fails unless it answers
+with a 301/308 redirect to the https site — the answer Pages gives while the repository's
+"Enforce HTTPS" setting is on; with it off, the insecure origin serves the site over
+plain HTTP to any visitor arriving on the insecure scheme and nothing else would notice
+(#502). The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
-last successful build with every content marker intact. Use this runbook when that
+last successful build with every content marker intact. The job also checks the
+custom domain's TLS certificate (issue #497): GitHub renews the Pages certificate
+for `hivecommons.dev` roughly monthly, and a renewal that stalls would pass every
+check above until the certificate is invalid and visitors get browser errors — so
+the job reads the served certificate's expiry and fails when fewer than 14 days of
+validity remain, while the site is still up. The same deploy check
+covers the sibling Pages project repos that serve the two project sites (issue
+#511): each sibling's newest `github-pages` deployment must have succeeded and be
+current against that sibling's own `main`, so a stalled sibling build serving the
+homepage hero's stale iframe content fails the job the same way. Use this runbook
+when that
 job is red and no recent
 deploy explains it; for a bad commit, use the [rollback runbook](release-rollback.md).
 
@@ -54,8 +70,8 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages, rendering assets and featured talks` line tells one path (or
-   asset, or talk) from every path directly.
+   `N of M probed pages, rendering assets, featured talks and the insecure-origin
+   redirect` line tells one path (or asset, or talk) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
@@ -77,15 +93,18 @@ incident, not two.
 |---------|-------|--------|
 | All paths fail, default `*.github.io` host also fails | GitHub Pages incident or failed Pages build | Check `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest`; wait for GitHub, or push a forward fix if the build error is ours |
 | Custom domain fails, default host works | `CNAME` missing or altered, DNS change, or expired/unprovisioned certificate | Confirm `CNAME` reads `hivecommons.dev`; review Settings → Pages for DNS or HTTPS warnings; re-save the custom domain to re-trigger certificate provisioning |
+| Certificate check fails: the apex certificate has fewer than 14 days of validity left (or is already expired) | GitHub's automatic renewal of the Pages certificate for the custom domain has stalled or failed (#497) | Review Settings → Pages for DNS or HTTPS warnings; confirm the custom domain's DNS records still point at Pages; re-save the custom domain to re-trigger certificate provisioning — the site stays up until the certificate actually expires, so act before it does |
 | One or two paths return 404 | Redirect page or top-level page removed or renamed | Fix the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; do not hand-edit generated redirect pages |
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
 | Pages answer 200 but the run fails the slow-origin threshold: one or more URLs answered in more than 10 seconds | Pages/CDN degradation — the origin is alive but slow, invisible to a status-only probe until it crosses the 30-second timeout (#518) | Read each URL's recorded duration in the run's log and compare with earlier runs; check <https://www.githubstatus.com/> for a Pages incident; escalate only if it persists across consecutive runs |
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
+| Sibling deploy check fails: a project site's newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind that sibling repo's `main` past the 48-hour window while its path keeps answering 200 | The sibling Pages repo's build failed after a merge there, or its deployment pipeline stopped picking up its pushes (#511): the path keeps serving that repo's last successful build, so the homepage hero's iframe shows stale content while every probe stays green | Read the sibling's deployment named in the error (its `::error::` line starts with the `owner/repo`) and its build: `gh api repos/hivecommons/software-factory/pages/builds/latest` (or the `hivecommons/benchmarks` equivalent); re-run the failed build from that repo's Pages settings or by pushing there; nothing in this repository can fix it |
 | 200 with wrong content: the homepage fails its `<title>` check or a page fails the soft-404 check | The custom domain lapsed and is parked, or a serving-layer misconfiguration publishes placeholder or error HTML with a 200 status | `curl -s https://hivecommons.dev/` and compare the body with the committed `index.html`; confirm `CNAME` and the Pages custom-domain state; if a deploy published wrong content, use the [rollback runbook](release-rollback.md) |
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
 | A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
+| The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (the `www` origin has already shown that shape, #496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red

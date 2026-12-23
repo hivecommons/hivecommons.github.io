@@ -43,9 +43,11 @@ new_tree() {
 # output are seeded from it, so the two start byte-identical — exactly the
 # invariant the real build must preserve — until a case changes one side.
 write_pages() {
-  mkdir -p "$1/stories" "$1/.well-known" "$1/tv" "$1/discord"
+  mkdir -p "$1/stories" "$1/projects" "$1/integrations" "$1/.well-known" "$1/tv" "$1/discord"
   echo '<p>home</p>'              > "$1/index.html"
   echo '<p>stories</p>'           > "$1/stories/index.html"
+  echo '<p>projects</p>'          > "$1/projects/index.html"
+  echo '<p>integrations</p>'      > "$1/integrations/index.html"
   echo '<p>not found</p>'         > "$1/404.html"
   echo '<urlset/>'                > "$1/sitemap.xml"
   echo 'User-agent: *'            > "$1/robots.txt"
@@ -106,7 +108,7 @@ seed_tree "$root"
 seed_output "$root"
 run_gate "$root"
 expect_rc 0 "complete output passes"
-expect_out 'Checked 12 published artifacts\. Errors: 0\.' "all twelve artifacts counted"
+expect_out 'Checked 14 published artifacts\. Errors: 0\.' "all fourteen artifacts counted"
 
 echo "case: a missing content page is reported"
 root="$(new_tree missing-page)"
@@ -177,7 +179,7 @@ seed_tree "$root"
 seed_output "$root"
 run_gate "$root" --compare
 expect_rc 0 "identical output passes --compare"
-expect_out 'Compared 12 published artifacts against the committed tree \(0 allowlisted\)\. Errors: 0\.' "all twelve artifacts compared"
+expect_out 'Compared 14 published artifacts against the committed tree \(0 allowlisted\)\. Errors: 0\.' "all fourteen artifacts compared"
 
 echo "case: a page the build transformed fails --compare and is named"
 root="$(new_tree transformed)"
@@ -219,7 +221,7 @@ echo '/* rewritten by a future legitimate transformation */' > "$root/_site/styl
 sed -i 's/^TRANSFORMED_ALLOWLIST=(/TRANSFORMED_ALLOWLIST=(\n  style.css/' "$root/scripts/check-build-output.sh"
 run_gate "$root" --compare
 expect_rc 0 "allowlisted transformation passes --compare"
-expect_out 'Compared 11 published artifacts against the committed tree \(1 allowlisted\)\. Errors: 0\.' "the skip is counted, not silent"
+expect_out 'Compared 13 published artifacts against the committed tree \(1 allowlisted\)\. Errors: 0\.' "the skip is counted, not silent"
 expect_no_out 'style\.css is not byte-identical' "the allowlisted artifact is not reported"
 
 echo "case: --list prints exactly the expected artifacts"
@@ -235,7 +237,7 @@ for rel in index.html stories/index.html 404.html sitemap.xml robots.txt \
            assets/logo.png assets/fonts/x.woff2; do
   if grep -qx "$rel" <<<"$OUT"; then pass "--list names $rel"; else fail "--list names $rel"; fi
 done
-if [[ "$(grep -c . <<<"$OUT")" -eq 12 ]]; then pass "--list names exactly twelve artifacts"; else fail "--list names exactly twelve artifacts (got $(grep -c . <<<"$OUT"))"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
+if [[ "$(grep -c . <<<"$OUT")" -eq 14 ]]; then pass "--list names exactly fourteen artifacts"; else fail "--list names exactly fourteen artifacts (got $(grep -c . <<<"$OUT"))"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 
 echo "case: the result does not depend on the caller's cwd"
 root="$(new_tree other-cwd)"
@@ -267,12 +269,12 @@ for d in "$REPO"/*/; do
 done
 map_count="$(grep -cE '^[[:space:]]*\[[^]]+\]="' "$REPO/make-redirects.sh")"
 asset_count="$(find "$REPO/assets" -type f | wc -l)"
-root_artifacts=8
+root_artifacts=10
 listed="$(grep -c . <<<"$OUT")"
 if (( listed == root_artifacts + map_count + asset_count )); then
-  pass "list size $listed matches 8 root artifacts + $map_count MAP pages + $asset_count assets"
+  pass "list size $listed matches 10 root artifacts + $map_count MAP pages + $asset_count assets"
 else
-  fail "list size $listed does not match 8 root artifacts + $map_count MAP pages + $asset_count assets"
+  fail "list size $listed does not match 10 root artifacts + $map_count MAP pages + $asset_count assets"
   printf '%s\n' "$OUT" | sed 's/^/    | /'
 fi
 

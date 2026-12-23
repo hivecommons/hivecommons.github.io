@@ -27,6 +27,13 @@
 // same-origin url() those stylesheets reference (the self-hosted fonts) —
 // derived from the checkout so the asset list cannot rot, and the runbook
 // must say the job probes assets and cover the asset-failure symptom.
+// Every probe speaks TLS, so nothing notices when the Pages "Enforce HTTPS"
+// toggle is off and the insecure origin serves the site over plain HTTP
+// (#502): the job must also fetch the insecure apex origin and require the
+// enforcement redirect — a 301/308 whose Location starts with https://, read
+// from the response headers — counting the failure into the same summary,
+// and the runbook must say the job probes the insecure origin and cover the
+// enforcement symptom.
 // Those checks still cannot see a removed featured talk (#510): the talks
 // are youtube-nocookie.com embeds, and that embed endpoint answers HTTP 200
 // with an error player for a video that was deleted or made private, so a
@@ -430,6 +437,71 @@ export function runbookVideoProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   if (!rows.some((l) => /talk/i.test(l) && /unavailable|removed|private/i.test(l))) {
     problems.push("runbooks/availability-failure.md has no triage row for an unavailable featured talk (the probe now fails on it)");
+  }
+  return problems;
+}
+
+// --- HTTPS enforcement (#502) ------------------------------------------------
+
+// Every URL the availability job probes is https, so nothing in the repository
+// notices when the Pages "Enforce HTTPS" toggle is off and the insecure origin
+// serves the site over plain HTTP to any visitor arriving on the insecure
+// scheme — a repo-admin setting GitHub can also leave unset when the
+// custom-domain certificate has problems (a failure shape this domain has
+// already shown on the www origin). The job must fetch the insecure apex
+// origin and require the enforcement redirect: a 301/308 whose Location
+// starts with https:// (what Pages answers with enforcement on; with it off
+// it answers 200 over plain HTTP). The Location must be read from the
+// response headers, not assumed, and the failure must count into the same
+// summary so it reaches availability-alert and the runbook unchanged.
+export function httpsEnforcementProblems(yaml) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  // Join backslash continuations first (the way probedUrls does): the curl
+  // fetch of the insecure origin spans lines in the real workflow, so a
+  // per-line rule would never see the command and its URL together.
+  const lines = script.replace(/\\\r?\n/g, " ").split("\n");
+  if (!lines.some((l) => l.includes("curl") && l.includes("http://hivecommons.dev/"))) {
+    problems.push('the probe never fetches the insecure origin (http://hivecommons.dev/): with Pages "Enforce HTTPS" off the site serves plain HTTP and every check stays green (#502)');
+  }
+  if (!lines.some((l) => l.includes("[[") && l.includes("301") && l.includes("308"))) {
+    problems.push("the insecure-origin probe does not require a 301/308 redirect (what Pages answers with enforcement on; with it off it answers 200 over plain HTTP)");
+  }
+  if (!lines.some((l) => l.includes("[[") && /[Ll]ocation/.test(l) && l.includes("https://"))) {
+    problems.push("the insecure-origin probe does not check that the redirect target is an https URL (a redirect to another http URL would pass)");
+  }
+  // The regex must accept the bracket form: the extraction writes the sed
+  // character class literally ("[Ll]ocation:"), and a plain /[Ll]ocation:/
+  // never matches it — the "]" sits between the "l" and the "o".
+  if (!lines.some((l) => /(sed|grep|awk)/.test(l) && /(\[Ll\]|[Ll])ocation:/.test(l))) {
+    problems.push("the insecure-origin probe does not read the redirect target from the response headers (a Location check that never sees the header cannot tell where the redirect points)");
+  }
+  if (!lines.some((l) => l.includes("::error::") && l.includes("http://hivecommons.dev"))) {
+    problems.push("the probe reports no insecure-origin errors: a plain-HTTP 200 or a non-https redirect on http://hivecommons.dev/ would pass silently");
+  }
+  // The video probe (#510) sits between the assets and the redirect in the
+  // summary count, so the rule accepts it in between rather than pinning
+  // the two sides' counters adjacent.
+  if (!/probed \+ asset_probed \+ (video_probed \+ )?redirect_probed/.test(script)) {
+    problems.push("the final failure summary does not count the insecure-origin redirect alongside the pages, rendering assets and featured talks");
+  }
+  return problems;
+}
+
+// The probe can now fail on the insecure origin not redirecting to https;
+// the runbook intro must say the job probes it, and its triage table must
+// cover the enforcement symptom.
+export function runbookHttpsProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/insecure origin/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also probes the insecure origin's redirect to https");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /Enforce HTTPS/i.test(l))) {
+    problems.push('runbooks/availability-failure.md has no triage row for the insecure origin not redirecting to https (Pages "Enforce HTTPS" off; the probe now fails on it)');
   }
   return problems;
 }
@@ -1140,6 +1212,90 @@ test("fixture: a runbook that mentions the talk probe in the intro and covers th
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for an unavailable featured talk (the probe now fails on it)"], noRow.join("\n"));
 });
 
+// --- HTTPS enforcement fixtures (#502) ---------------------------------------
+
+const HTTPS_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          body="$(mktemp)"
+          probed=0
+          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
+            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$url" || true)
+            probed=$((probed + 1))
+          done
+          asset_probed=0
+          redirect_probed=0
+          insecure_status=$(curl --silent --show-error --head --output "$body" --write-out '%{http_code}' http://hivecommons.dev/ || true)
+          insecure_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$insecure_status" != 301 && "$insecure_status" != 308 ]]; then
+            echo "::error::http://hivecommons.dev/ returned HTTP $insecure_status (expected 301/308 to https)"
+            failed=$((failed + 1))
+          elif [[ "$insecure_location" != https://* ]]; then
+            echo "::error::http://hivecommons.dev/ does not redirect to an https URL"
+            failed=$((failed + 1))
+          fi
+          echo "$((probed + asset_probed + redirect_probed)) probed"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+test("fixture: a probe that fetches the insecure origin, requires the 301/308 to https and counts it passes", () => {
+  assert.deepEqual(httpsEnforcementProblems(HTTPS_CHECK_YAML), []);
+});
+
+test("fixture: a missing insecure-origin fetch, redirect-status check, Location check, header read, error report or summary count is reported", () => {
+  const noFetch = httpsEnforcementProblems(HTTPS_CHECK_YAML.replace("http://hivecommons.dev/ || true)", "https://hivecommons.dev/ || true)"));
+  assert.deepEqual(noFetch, ['the probe never fetches the insecure origin (http://hivecommons.dev/): with Pages "Enforce HTTPS" off the site serves plain HTTP and every check stays green (#502)'], noFetch.join("\n"));
+  const noStatus = httpsEnforcementProblems(HTTPS_CHECK_YAML.replace('if [[ "$insecure_status" != 301 && "$insecure_status" != 308 ]]; then', 'if [[ "$insecure_status" != 302 ]]; then'));
+  assert.deepEqual(noStatus, ["the insecure-origin probe does not require a 301/308 redirect (what Pages answers with enforcement on; with it off it answers 200 over plain HTTP)"], noStatus.join("\n"));
+  const noLocation = httpsEnforcementProblems(HTTPS_CHECK_YAML.replace('elif [[ "$insecure_location" != https://* ]]; then', 'elif [[ -z "$insecure_location" ]]; then'));
+  assert.deepEqual(noLocation, ["the insecure-origin probe does not check that the redirect target is an https URL (a redirect to another http URL would pass)"], noLocation.join("\n"));
+  const noHeader = httpsEnforcementProblems(HTTPS_CHECK_YAML.replace('insecure_location="$(sed -n \'s/^[Ll]ocation:[[:space:]]*//p\' "$body" | tail -n 1 | tr -d \'\\r\')"', 'insecure_location="https://hivecommons.dev/"'));
+  assert.deepEqual(noHeader, ["the insecure-origin probe does not read the redirect target from the response headers (a Location check that never sees the header cannot tell where the redirect points)"], noHeader.join("\n"));
+  const silent = httpsEnforcementProblems(HTTPS_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::")).join("\n"));
+  assert.deepEqual(silent, ["the probe reports no insecure-origin errors: a plain-HTTP 200 or a non-https redirect on http://hivecommons.dev/ would pass silently"], silent.join("\n"));
+  const noSummary = httpsEnforcementProblems(HTTPS_CHECK_YAML.replace("probed + asset_probed + redirect_probed", "probed + asset_probed"));
+  assert.deepEqual(noSummary, ["the final failure summary does not count the insecure-origin redirect alongside the pages, rendering assets and featured talks"], noSummary.join("\n"));
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(httpsEnforcementProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = HTTPS_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(httpsEnforcementProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+const HTTPS_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and also fetches the insecure origin,
+requiring its 301/308 redirect to the https site.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| The insecure origin does not redirect to https | Pages "Enforce HTTPS" is off | turn it on in Settings → Pages |
+`;
+
+test("fixture: a runbook that mentions the insecure-origin probe in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookHttpsProblems(HTTPS_RUNBOOK), []);
+  const noIntro = runbookHttpsProblems(HTTPS_RUNBOOK.replace(/ and also fetches[\s\S]*?\n\n## /, "\n\n## "));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the insecure origin's redirect to https"], noIntro.join("\n"));
+  const noRow = runbookHttpsProblems(HTTPS_RUNBOOK.replace('| The insecure origin does not redirect to https | Pages "Enforce HTTPS" is off | turn it on in Settings → Pages |\n', ""));
+  assert.deepEqual(noRow, ['runbooks/availability-failure.md has no triage row for the insecure origin not redirecting to https (Pages "Enforce HTTPS" off; the probe now fails on it)'], noRow.join("\n"));
+});
+
 const TIMING_CHECK_YAML = `name: x
 jobs:
   availability:
@@ -1423,4 +1579,16 @@ test("links.yml availability probe times every request, fails slow origins and u
 
 test("runbooks/availability-failure.md says the job times responses and covers the slow-origin symptom", () => {
   assert.deepEqual(runbookTimingProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe requires the insecure origin to redirect to https", () => {
+  assert.deepEqual(
+    httpsEnforcementProblems(readFileSync(WORKFLOW, "utf8")),
+    [],
+    'the availability probe in .github/workflows/links.yml never fetches the insecure origin: with Pages "Enforce HTTPS" off the site serves plain HTTP and every check stays green (#502)',
+  );
+});
+
+test("runbooks/availability-failure.md says the job probes the insecure origin and covers the enforcement symptom", () => {
+  assert.deepEqual(runbookHttpsProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

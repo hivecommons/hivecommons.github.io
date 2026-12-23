@@ -99,6 +99,7 @@ jobs:
           probed=0
           failed=0
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
+                     https://hivecommons.dev/projects/ https://hivecommons.dev/integrations/ \
                      https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
                      https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
                      https://hivecommons.dev/llms.txt https://hivecommons.dev/sitemap.xml \
@@ -231,10 +232,58 @@ jobs:
             echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
           done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
             --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          # Insecure-origin enforcement (#502): every probe above speaks TLS, so
+          # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
+          # over plain HTTP to any visitor arriving on the insecure scheme while
+          # every check stays green — a toggle GitHub can also leave unset when
+          # the custom-domain certificate has problems (a failure shape this
+          # domain has already shown on the www origin, #496/#497). With
+          # enforcement on, Pages answers the insecure apex origin with a
+          # 301/308 whose Location is the https URL; with it off it answers 200
+          # over plain HTTP. Probe the single apex origin and require exactly
+          # that redirect, counting a failure into the same total so it reaches
+          # availability-alert and the runbook unchanged.
+          redirect_probed=0
+          status_time=$(curl --silent --show-error --fail --head --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 http://hivecommons.dev/ 2>"$err" || true)
+          insecure_status="${status_time%% *}"
+          duration="${status_time#* }"
+          # --head writes the response headers to $body: read the redirect
+          # target from the Location header line (the last one, in case a
+          # redirect chain or a retry answered more than once) and strip the
+          # trailing CR a header line carries.
+          insecure_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\r')"
+          redirect_probed=$((redirect_probed + 1))
+          if [[ "$insecure_status" != 301 && "$insecure_status" != 308 ]]; then
+            echo "::error::http://hivecommons.dev/ returned HTTP $insecure_status (expected 301/308 to https: Pages \"Enforce HTTPS\" is off or the redirect is broken)"
+            failed=$((failed + 1))
+          elif [[ "$insecure_location" != https://* ]]; then
+            echo "::error::http://hivecommons.dev/ does not redirect to an https URL (Location: \"$insecure_location\")"
+            failed=$((failed + 1))
+          else
+            if [[ -s "$err" ]]; then
+              echo "::warning::http://hivecommons.dev/ answered $insecure_status only after curl retried past a transient fault — not a clean first-try pass (#518)"
+              sed 's/^/  /' "$err"
+            fi
+            echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location in ${duration}s"
+          fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks did not return HTTP 200, the right content or a timely response"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + redirect_probed)) probed pages, rendering assets, featured talks and the insecure-origin redirect did not return HTTP 200, the right content, a timely response or the expected https redirect"
             exit 1
           fi
+      - name: Check the custom domain's TLS certificate expiry
+        # Every check above fails on a TLS failure only once it already blocks
+        # visitors: GitHub renews the Pages certificate for the custom domain
+        # roughly monthly, and a renewal that stalls for its whole renewal
+        # window passes every 200-and-body marker silently — the first signal
+        # is the probe going red with HTTP 000 after the certificate has
+        # already expired and browsers are already warning visitors (#497).
+        # Read the served certificate's notAfter and fail while there is still
+        # time to re-trigger provisioning. One TLS connection, nothing beyond
+        # the handshake leaves the runner; a failure reaches
+        # availability-alert like any probe failure.
+        run: node scripts/cert-expiry.mjs
       - name: Check the Pages deployment is current
         # The probe above cannot tell a healthy deploy from a stalled one
         # (#442): a failed Pages build keeps serving the last successful build,
@@ -248,6 +297,21 @@ jobs:
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
         run: node scripts/deploy-freshness.mjs
+      - name: Check the sibling project-site deployments are current
+        # /software-factory/ and /benchmarks/ are served on hivecommons.dev by
+        # sibling Pages project repos (PROJECT_SITES in scripts/check-links.sh,
+        # each entry's comment naming the repo). The probe above is satisfied
+        # by their last successful build, and the deploy check above watches
+        # only this repository (#511): a stalled sibling build serves stale
+        # homepage-hero iframe content with every check green. The pass applies
+        # the same rule to each sibling: its newest github-pages deployment
+        # must have succeeded and be current against that sibling's own main
+        # HEAD (public REST data, read from the checkout's PROJECT_SITES so
+        # the list cannot rot). Runs on both the 6-hourly and the weekly
+        # schedule, so a failure reaches availability-alert either way.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy-freshness.mjs --siblings
 
   availability-alert:
     # A failed scheduled probe is otherwise only a red run, which GitHub emails to
@@ -303,6 +367,51 @@ jobs:
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "Recovered: the scheduled availability probe passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
           fi
+
+  listing-drift:
+    # The discovery-surface drift check (#494): llms-txt.test.mjs and
+    # jsonld-contract.test.mjs keep the homepage project cards, the llms.txt
+    # bullets and the JSON-LD nodes equal to each other, but nothing compares
+    # either surface with the org's actual repositories, so a project that
+    # shipped unlisted (quorum #390, Quorum Companion #477, buzzsaw and
+    # forager #479) stayed undiscoverable from hivecommons.dev until someone
+    # hand-filed an issue after the fact. This job runs
+    # scripts/project-drift.mjs, which lists the org's public repositories,
+    # keeps those that ship (a release, or a docs presence via a homepage or
+    # GitHub Pages), subtracts what the site lists and the deliberately
+    # unlisted names in scripts/project-drift-allowlist.txt, and reports the
+    # remainder. Like `availability`, it runs on scheduled runs and manual
+    # dispatch only, never on a pull request or push: the check reads live
+    # org state, not the PR's tree, and a contributor's PR must not file
+    # issues. Issue writes (open, comment, close the one tracking issue)
+    # happen on scheduled runs alone — the script's DRIFT_EVENT gate — so a
+    # manual dispatch reports without touching the issue tracker. Drift
+    # itself never fails the job; the tracking issue is the signal.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Job-level (not top-level) so only this job can write issues; contents:
+    # read is re-stated because a job-level block replaces the workflow's
+    # top-level grant, and the checkout needs it.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Same pinned Node major as every other gate; ci-wiring.test.mjs pins
+      # it against the major CONTRIBUTING.md names.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: Check the project listing for drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRIFT_EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/project-drift.mjs
 
   schedule-freshness:
     # The alert jobs fire only from a scheduled run that executed. A schedule that

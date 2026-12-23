@@ -33,6 +33,18 @@ for (const file of htmlFiles()) {
   });
 }
 
+// --- shared stylesheet ------------------------------------------------------
+
+// style.css is loaded by every page, so an image it pulls in must be allowed by
+// the strictest policy a page may carry: img-src 'self'. A data: URL is not, and
+// it was blocked (a console error, so a red viewport job) on every new page that
+// carried that policy until the honeycomb moved to assets/honeycomb.svg (#556).
+test("style.css loads no data: URLs, so pages may use img-src 'self'", () => {
+  const css = readFileSync(`${ROOT}/style.css`, "utf8");
+  const dataUrls = [...css.matchAll(/url\(\s*["']?\s*data:[^)]{0,40}/gi)].map((m) => m[0]);
+  assert.deepEqual(dataUrls, [], "move the image into assets/ and reference it by path");
+});
+
 // --- fixture self-tests -----------------------------------------------------
 
 function fixture({ csp, script = "console.log(1)", handler = "", img = "", frame = "" } = {}) {

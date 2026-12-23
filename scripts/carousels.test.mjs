@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Self-test for the two carousel scripts inlined in index.html: the hero
-// carousel ([data-hero-carousel]) and the projects carousel ([data-carousel]).
+// Self-test for the two carousel scripts the site ships: the hero carousel
+// ([data-hero-carousel]) inlined in index.html and the projects carousel
+// ([data-carousel]) inlined in projects/index.html (#517 graduated the family
+// catalog to its own page and took its carousel with it).
 //
 // Each script is extracted verbatim from the page and run against a tiny stub
 // DOM (no jsdom, no npm) with deterministic timers, so slide activation,
@@ -17,6 +19,7 @@ import { inlineScript } from "./inline-scripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PAGE = join(HERE, "..", "index.html");
+const PROJECTS_PAGE = join(HERE, "..", "projects", "index.html");
 const HERO_SLIDES = 4;
 const HERO_ROTATE_MS = 7000;
 const HERO_SWIPE_PX = 48;
@@ -27,8 +30,8 @@ const PROJECT_SCROLL_SETTLE_MS = 450;
 const PROJECT_SCROLL_SETTLE_REDUCED_MS = 80;
 const PROJECT_SCROLL_SYNC_MS = 80;
 
-function extractScript(html, hook) {
-  return inlineScript(html, "index.html", hook).src;
+function extractScript(html, hook, page = "index.html") {
+  return inlineScript(html, page, hook).src;
 }
 
 // ---------------------------------------------------------------------------
@@ -711,7 +714,7 @@ function makeProjectDom(doc, { slideCount = PROJECT_SLIDES, withControls = true,
 }
 
 function bootProjects({ reduceMotion = false, intersectionObserver = true, scrollend = false, slideCount = PROJECT_SLIDES, withRoot = true, withControls = true, withLinks = true, styled = true } = {}) {
-  const src = extractScript(readFileSync(PAGE, "utf8"), "[data-carousel]");
+  const src = extractScript(readFileSync(PROJECTS_PAGE, "utf8"), "[data-carousel]", "projects/index.html");
   const doc = makeDocument();
   const timers = makeTimers();
   const dom = withRoot ? makeProjectDom(doc, { slideCount, withControls, withLinks, styled }) : { controls: null, prev: null, next: null, root: null, track: null, slides: [], links: [], dotsWrap: { children: [] } };
@@ -737,7 +740,7 @@ function assertProjectSlide(t, i, msg) {
 }
 
 test("projects markup: one carousel with twelve slides, each with an h3 and a link, controls and dots present", () => {
-  const html = readFileSync(PAGE, "utf8").replace(/<script>[\s\S]*?<\/script>/g, "");
+  const html = readFileSync(PROJECTS_PAGE, "utf8").replace(/<script>[\s\S]*?<\/script>/g, "");
   assert.equal((html.match(/data-carousel\b(?!-)/g) || []).length, 1);
   assert.equal((html.match(/data-car-track\b/g) || []).length, 1);
   assert.equal((html.match(/data-car-dots\b/g) || []).length, 1);
@@ -774,7 +777,7 @@ test("projects boot: tab dots named from h3 text, controls revealed, first slide
 });
 
 test("projects boot: dots fall back to a positional label when a slide has no h3", () => {
-  const src = extractScript(readFileSync(PAGE, "utf8"), "[data-carousel]");
+  const src = extractScript(readFileSync(PROJECTS_PAGE, "utf8"), "[data-carousel]", "projects/index.html");
   const doc = makeDocument();
   const timers = makeTimers();
   const dom = makeProjectDom(doc, { slideCount: 2 });

@@ -1,0 +1,10 @@
+# Repositories in the hivecommons org that are deliberately not listed on
+# hivecommons.dev's project cards or in llms.txt. The weekly listing-drift
+# check (scripts/project-drift.mjs, run by the listing-drift job in
+# .github/workflows/links.yml) opens one tracking issue for any shipping
+# repository that is neither listed on the site nor named here; resolving a
+# repository named there means listing it, or adding it below with a comment
+# saying why it stays unlisted. One repository name per line.
+hivecommons.github.io  # this repository: the site's own source, not a project
+hive-redirect          # redirect utility serving hive.hivecommons.dev, not a project
+homebrew-hive          # Homebrew tap (tooling, not a discoverable project)
