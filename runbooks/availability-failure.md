@@ -53,7 +53,15 @@ as the unprovisioned shape rather than read as the apex's remaining lifetime. Th
 covers the sibling Pages project repos that serve the two project sites (issue
 #511): each sibling's newest `github-pages` deployment must have succeeded and be
 current against that sibling's own `main`, so a stalled sibling build serving the
-homepage hero's stale iframe content fails the job the same way. Use this runbook
+homepage hero's stale iframe content fails the job the same way. The job also
+probes the front-door origins outside the apex — the origins the committed pages
+and `llms.txt` send visitors to that this repository does not serve, each mapped
+with a tier in [the web-origin map](web-origins.md): the hosted-Hive app behind
+the primary "Request a Hive →" CTA, the docs site, spektacular.dev and dibs — and
+fails unless each front-door row's probe URL answers HTTP 200 within 10 seconds
+over valid TLS and its certificate keeps 14 days of validity, so an outage or a
+lapsed certificate on the main conversion path shows red in one 6-hour probe
+instead of a week (#508). Use this runbook
 when that
 job is red and no recent
 deploy explains it; for a bad commit, use the [rollback runbook](release-rollback.md).
@@ -118,6 +126,7 @@ incident, not two.
 | A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
 | A shortcut destination fails: the probe names an external URL (a shortcut redirect's meta-refresh target) that answered a status its `DEST_STATUS_ALLOW` entry does not declare — an expired Discord invite answering 404, a moved Google document, a renamed YouTube or Twitch channel — while every probed page on this site stays 200 | The external service the shortcut points at is gone, moved or answering differently — not this repo's Pages deploy (#487) | Not a Pages problem: the redirect page itself serves fine. curl the named URL: if the service moved or the invite expired, update the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; if the service legitimately answers a new status to a plain curl, widen its `DEST_STATUS_ALLOW` entry in the availability job with the reason |
 | The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (#496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
+| A front-door origin fails: `scripts/web-origins.mjs` reports a probe URL on an origin outside the apex (the hosted-Hive app, the docs site, spektacular.dev, dibs) answering non-200, slower than 10 seconds, or with a certificate expiring in under 14 days, while every apex probe stays green | That origin is served by another repository or service, not this one (#508) | Look up the origin's row in [the web-origin map](web-origins.md) for the repository or service that serves it and triage there (its hosting, DNS and certificate); nothing in this repository can fix it. If the origin was moved or retired, update its row, the homepage JSON-LD and `llms.txt` in the same change |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red
