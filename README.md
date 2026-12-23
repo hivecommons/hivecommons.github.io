@@ -1163,7 +1163,7 @@ shipping filter and the job's `links.yml` contract.
 
 **FOSSA license scan** (`.github/workflows/fossa.yml`) — Uploads the repository to the CNCF FOSSA instance on every push to `main` and every pull request targeting `main`, and on manual dispatch from the Actions tab. Pull requests also run a license policy test. The scan is skipped when the `FOSSA_API_KEY` secret is not configured — on pull requests, where forks cannot read the secret. A push to `main` without the key fails the scan instead of skipping it, so a revoked key cannot silently disable license scanning ([#501](https://github.com/hivecommons/hivecommons.github.io/issues/501)).
 
-**Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`.
+**Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`. When the automation itself fails, which otherwise shows only as a red run on the already-merged PR that triggered it, the workflow opens (or comments on) one tracking issue, `close-linked-issues: automation failing`, and closes that issue again on the first green run on a merged PR, mirroring the Link check workflow's alert and recovery behaviour; see the [close-linked-issues runbook](runbooks/close-linked-issues-failure.md).
 
 **Incident response** — When a bad deploy or incident impacts visitors of `hivecommons.dev` (broken pages, dead redirects, domain issues), use the [postmortem template](runbooks/postmortem-template.md) to document it blamelessly and fact-based. Coordinate recovery using the [release-rollback runbook](runbooks/release-rollback.md).
 
