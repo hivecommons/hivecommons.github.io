@@ -10,6 +10,17 @@ status, ACMM, the hosted offering and the canonical surfaces), and `sitemap.xml`
 canonical top-level pages (not every shortcut redirect) for `robots.txt`'s `Sitemap:`
 entry — when adding a new top-level page, add it to `sitemap.xml` too.
 
+The Agent CLIs section of `integrations/index.html` has one inclusion rule: it mirrors the
+agent CLI backends the [docs integrations
+page](https://docs.hivecommons.dev/docs/hive/integrations) lists, status word included —
+a backend the docs mark experimental or partial still gets a chip, with that maturity in
+its note (Forgejo "partial, in progress", OpenHands "experimental, headless-only"), because
+the chips and `llms.txt` are the surfaces LLM crawlers read and what they omit is read as
+what Hive lacks. `scripts/llms-txt.test.mjs` pins the docs page's agent CLI list as a
+snapshot (`DOCS_AGENT_CLIS`), so a chip drifting from the recorded docs list fails CI;
+when hive ships, renames or drops a backend, update the snapshot and the band (chip,
+`index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
+
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
 most a year out, so bump it once a year. GitHub Pages builds the site with Jekyll, which
@@ -526,7 +537,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `integrations/index.html`; classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
-  fails CI. Also requires the "See all integrations" docs URL to appear in `llms.txt`,
+  fails CI. The Agent CLIs chips must also match the `DOCS_AGENT_CLIS` snapshot of the
+  docs integrations page, backend ids included (#498). Also requires the "See all
+  integrations" docs URL to appear in `llms.txt`,
   and enforces the completeness contract (#507): the summary must carry the CNCF
   Sandbox status, ACMM (the AI-native Capability Maturity Model), the hosted offering,
   and a pointer to every canonical surface the home page links (docs, benchmarks,
