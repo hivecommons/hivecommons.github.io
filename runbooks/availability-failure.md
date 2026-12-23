@@ -29,7 +29,12 @@ also fetches the insecure origin `http://hivecommons.dev/` and fails unless it a
 with a 301/308 redirect to the https site — the answer Pages gives while the repository's
 "Enforce HTTPS" setting is on; with it off, the insecure origin serves the site over
 plain HTTP to any visitor arriving on the insecure scheme and nothing else would notice
-(#502). The job
+(#502). The job also probes the non-apex `www` origin `https://www.hivecommons.dev/`,
+which resolves to the Pages servers and must answer over valid TLS with the same
+redirect to the apex: while the certificate for that hostname is not provisioned the
+handshake presents the `*.github.io` certificate, so every `www` visitor gets a browser
+security error before any HTTP response — a shape no apex-origin probe and no link
+check (they normalize `www` URLs to the apex) can see (#496). The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
 or is stalled behind `main` — the failure shape where the site keeps serving the
@@ -50,7 +55,9 @@ deploy explains it; for a bad commit, use the [rollback runbook](release-rollbac
 ## Who is affected
 
 Every visitor to `https://hivecommons.dev/`, plus anyone following a shortcut redirect
-or an LLM crawler reading `llms.txt`. A failure that persists across two consecutive
+or an LLM crawler reading `llms.txt`. A failure of the `www` origin probe alone affects
+visitors arriving on `https://www.hivecommons.dev/` — they get a browser security error
+before any page loads. A failure that persists across two consecutive
 probe runs (about 12 hours) should be treated as an outage, not a blip.
 
 ## Triage
@@ -70,8 +77,8 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages, rendering assets, featured talks and the insecure-origin
-   redirect` line tells one path (or asset, or talk) from every path directly.
+   `N of M probed pages, rendering assets, featured talks and the origin redirects
+   (insecure and www)` line tells one path (or asset, or talk) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
@@ -105,6 +112,7 @@ incident, not two.
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
 | A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
 | The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (the `www` origin has already shown that shape, #496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
+| Only the www origin fails: `https://www.hivecommons.dev/` returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex, while every apex path stays 200 | The `www` record resolves to the Pages servers but the certificate for that hostname is not provisioned — the handshake presents the `*.github.io` certificate, a browser security error before any HTTP response — or the custom-domain redirect is gone (#496) | Confirm the `www` record still CNAMEs to `hivecommons.github.io` and `CNAME` still pins the apex; review Settings → Pages for the custom domain and its HTTPS state, and re-save the custom domain to re-trigger certificate provisioning (see the custom-domain row above); if the `www` record is instead meant to be removed, remove it at the DNS provider and drop the www probe from the `availability` job in the same change |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
 ## The `schedule-freshness` job is red

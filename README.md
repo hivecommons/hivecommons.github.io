@@ -568,11 +568,16 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
   and requires the 301/308 redirect to the https site Pages answers with while
   "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
-  HTTP with every check green (#502); and
+  HTTP with every check green (#502); the probe also fetches the non-apex `www` origin
+  `https://www.hivecommons.dev/` — outside the page loop, whose URLs must be committed
+  apex pages, because it is a redirect rather than a 200 page — and requires it to
+  answer over valid TLS with the 301/308 redirect to the apex, so an unprovisioned
+  certificate on that origin (the handshake presents `*.github.io` and every `www`
+  visitor gets a browser security error) cannot pass every scheduled check (#496); and
   the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk and insecure-origin symptoms, so
+  rendering-asset, unavailable-talk, insecure-origin and www-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
@@ -950,6 +955,12 @@ and fails unless it answers with the 301/308 redirect to the https site that Pag
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
 origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
 nothing else would notice, because every other probe speaks TLS (issue #502).
+The same job also probes the non-apex `www` origin, `https://www.hivecommons.dev/`, and
+fails unless it answers over valid TLS with Pages' redirect to the apex: that origin
+resolves to the Pages servers, and while the certificate for its hostname is not
+provisioned the handshake presents the `*.github.io` certificate — a browser security
+error for every `www` visitor before any HTTP response, which no apex-origin probe and
+no link check (they normalize `www` URLs to the apex) can see (issue #496).
 Connection/TLS errors and timeouts also fail the job. Every request is timed
 (issue #518): any page or rendering asset that answers 200 slower than a
 10-second slow-origin threshold fails the job, so a degraded origin that is slow
