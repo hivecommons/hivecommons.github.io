@@ -6,16 +6,15 @@
 // renewal window passes every 200-and-body check silently — the first signal
 // is the 6-hourly probe going red with HTTP 000 after the certificate has
 // expired and browsers are already warning visitors. This tool opens one TLS
-// connection to each origin the availability job speaks TLS to — the apex
-// host and the www origin — reads the served certificate's `notAfter` and
+// connection to the apex host — the only origin the site serves (the www
+// hostname is retired, #566) — reads the served certificate's `notAfter` and
 // fails when fewer than CERT_MIN_DAYS days of validity remain, so a stalled
-// renewal surfaces while the site is still up. The www origin's certificate
-// is provisioned separately from the apex's, and once its renewal stalled
-// past expiry the edge fell back to serving the `*.github.io` certificate
-// there (#566): reading "whatever is served" would then have reported
-// another hostname's remaining lifetime as this one's, so the www read also
-// requires the served certificate to cover the hostname and names the
-// unprovisioned shape when it does not. It reads only — no request body,
+// renewal surfaces while the site is still up. When a hostname's certificate
+// lapses the Pages edge falls back to serving the `*.github.io` certificate
+// (the shape the retired www origin showed, #566): reading "whatever is
+// served" would then report another hostname's remaining lifetime as this
+// one's, so the read also requires the served certificate to cover the
+// hostname and names the unprovisioned shape when it does not. It reads only — no request body,
 // nothing beyond the handshake leaves the runner — and a failure flows into
 // the availability-alert tracking issue like any probe failure. Zero
 // dependencies. See runbooks/availability-failure.md for recovery.
@@ -29,13 +28,6 @@ import { fileURLToPath } from "node:url";
 // The apex host GitHub Pages issues the custom-domain certificate for — the
 // same origin every availability probe reads.
 export const DEFAULT_HOST = "hivecommons.dev";
-
-// The www origin the availability job probes for a valid-TLS redirect to the
-// apex (#496). GitHub provisions its certificate separately from the apex's,
-// and the two renew on their own schedules: the apex's renewal completed
-// while the www's stalled and the certificate expired unwatched (#566), so
-// the expiry read must cover this origin too, not just the apex.
-export const WWW_HOST = "www.hivecommons.dev";
 
 // How many days of validity must remain before a renewal that has not
 // completed is called out. GitHub renews roughly monthly, so 14 days is
@@ -66,7 +58,7 @@ export function certificateProblems({ validTo, host = DEFAULT_HOST, minDays = DE
 
 // Whether one SAN/CN pattern covers `host`: an exact match, or a wildcard
 // matching exactly one extra label (`*.github.io` covers `dash.github.io`,
-// not `www.hivecommons.dev` and not `hivecommons.dev`).
+// not `hivecommons.dev`).
 function certificateNameCovers(pattern, host) {
   if (pattern === host) return true;
   if (pattern.startsWith("*.")) {
@@ -81,8 +73,8 @@ function certificateNameCovers(pattern, host) {
 // certificate for `host`: one of its DNS SAN entries (the CN only when the
 // certificate carries no SAN) covers the hostname. A certificate that does
 // not cover the host is not that host's certificate — the #566 shape is the
-// Pages edge serving `*.github.io` to `www.hivecommons.dev` once the www
-// certificate lapsed — and reading its expiry would report another
+// Pages edge serving `*.github.io` to a hostname once its certificate
+// lapsed — and reading its expiry would report another
 // hostname's remaining lifetime as this one's.
 export function certificateCoversHost(cert, host) {
   const wanted = String(host).toLowerCase();
@@ -90,7 +82,7 @@ export function certificateCoversHost(cert, host) {
     .split(",")
     .map((entry) => entry.trim())
     .filter((entry) => /^DNS:/i.test(entry))
-    // A SAN may carry the root with a trailing dot (DNS:www.example.dev.);
+    // A SAN may carry the root with a trailing dot (DNS:example.dev.);
     // strip it so the fully-qualified form still covers the host.
     .map((entry) => entry.slice(4).trim().toLowerCase().replace(/\.$/, ""))
     .filter(Boolean);
@@ -102,7 +94,7 @@ export function certificateCoversHost(cert, host) {
 // (its `valid_to` is the `notAfter` string daysRemaining reads), `host` the
 // name for messages, `minDays` the threshold, `now` the clock, and
 // `requireCovered` whether the certificate must cover `host` for its expiry
-// to count as that host's (the www origin, #566). Empty when the certificate
+// to count as that host's (#566). Empty when the certificate
 // has enough time left.
 export function hostCertificateProblems({ cert, host = DEFAULT_HOST, minDays = DEFAULT_MIN_DAYS, requireCovered = false, now = new Date() }) {
   const validTo = cert?.valid_to;
@@ -113,21 +105,18 @@ export function hostCertificateProblems({ cert, host = DEFAULT_HOST, minDays = D
   return certificateProblems({ validTo, host, minDays, now });
 }
 
-// The origins one run reads: the apex every availability probe speaks TLS
-// to, and the www origin whose separately provisioned certificate once
-// stalled past expiry unwatched (#566) — its read requires the served
-// certificate to cover the hostname, because the edge answers with
-// `*.github.io` while the www certificate is missing. Setting CERT_HOST
-// replaces the list with that one host read the apex way — the override
-// exists for the self-test's local fixture server and ad-hoc runs against
-// another site — and CERT_PORT applies to every host in the run.
+// The origins one run reads: the apex, the only origin the site serves and
+// the one every availability probe speaks TLS to (the www hostname is
+// retired, #566). The read requires the served certificate to cover the
+// apex, because the edge answers a hostname whose certificate is missing
+// with `*.github.io`. Setting CERT_HOST replaces the list with that one host,
+// read without the coverage requirement — the override exists for the
+// self-test's local fixture server and ad-hoc runs against another site —
+// and CERT_PORT applies to every host in the run.
 export function checkedHosts(env = process.env) {
   const port = Number(env.CERT_PORT || 443);
   if (env.CERT_HOST) return [{ host: env.CERT_HOST, port, requireCovered: false }];
-  return [
-    { host: DEFAULT_HOST, port, requireCovered: false },
-    { host: WWW_HOST, port, requireCovered: true },
-  ];
+  return [{ host: DEFAULT_HOST, port, requireCovered: true }];
 }
 
 // The certificate `host:port` currently serves, as the object
@@ -139,8 +128,8 @@ export function checkedHosts(env = process.env) {
 // certificate's expiry dates is still the point — and the self-test's
 // fixture certificate is self-signed. Whether what is served is a
 // certificate for the host asked about is a separate question, answered by
-// certificateCoversHost: the www read requires it (#566), because the Pages
-// edge answers a missing www certificate with `*.github.io`.
+// certificateCoversHost: the default read requires it (#566), because the
+// Pages edge answers a missing certificate with `*.github.io`.
 export function fetchCertificate({ host = DEFAULT_HOST, port = 443, timeoutMs = 15000 }) {
   return new Promise((resolve, reject) => {
     // SNI must be a name, not an IP address (RFC 6066; Node warns otherwise).
@@ -169,17 +158,12 @@ export function wiringProblems(yaml) {
 
 // The runbook's triage table must tell the on-call what the certificate
 // threshold symptom is and what to do about it, the way it covers the
-// wrong-content and rendering-asset symptoms (#439/#484), and the www
-// origin's row must exist separately (#566): its certificate is provisioned
-// apart from the apex's and fails on its own schedule.
+// wrong-content and rendering-asset symptoms (#439/#484).
 export function runbookCertProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   const problems = [];
   if (!rows.some((l) => /certificate/i.test(l) && /renew/i.test(l))) {
     problems.push("runbooks/availability-failure.md has no triage row for the certificate-expiry threshold symptom (the availability job now fails on it)");
-  }
-  if (!rows.some((l) => /www/i.test(l) && /certificate/i.test(l) && /provision/i.test(l))) {
-    problems.push("runbooks/availability-failure.md has no triage row for the www origin's certificate symptom (the certificate-expiry check now reads that origin too, #566)");
   }
   return problems;
 }

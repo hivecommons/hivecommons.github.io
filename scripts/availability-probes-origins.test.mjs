@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Origin-level checks of the availability-probes gate: the insecure apex
-// origin must redirect to https with Pages' "Enforce HTTPS" on (#502), the
-// non-apex www origin must answer over valid TLS and redirect to the apex
-// (#496), every request is timed, failed against a bounded slow-origin
+// origin must redirect to https with Pages' "Enforce HTTPS" on (#502), every
+// request is timed, failed against a bounded slow-origin
 // threshold and reported when a retry masked a transient fault (#518), and
 // every shortcut redirect's destination — the external origin its
 // meta-refresh sends visitors to — must answer one of the statuses its
@@ -25,8 +24,7 @@ import { availabilityScript, isRedirectPage, ROOT, WORKFLOW, RUNBOOK } from "./a
 // notices when the Pages "Enforce HTTPS" toggle is off and the insecure origin
 // serves the site over plain HTTP to any visitor arriving on the insecure
 // scheme — a repo-admin setting GitHub can also leave unset when the
-// custom-domain certificate has problems (a failure shape this domain has
-// already shown on the www origin). The job must fetch the insecure apex
+// custom-domain certificate has problems (#496). The job must fetch the insecure apex
 // origin and require the enforcement redirect: a 301/308 whose Location
 // starts with https:// (what Pages answers with enforcement on; with it off
 // it answers 200 over plain HTTP). The Location must be read from the
@@ -81,65 +79,6 @@ export function runbookHttpsProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
   if (!rows.some((l) => /Enforce HTTPS/i.test(l))) {
     problems.push('runbooks/availability-failure.md has no triage row for the insecure origin not redirecting to https (Pages "Enforce HTTPS" off; the probe now fails on it)');
-  }
-  return problems;
-}
-
-// --- non-apex origin (#496) ---------------------------------------------------
-
-// Every URL the probe loop covers is on the apex origin, and check-links.sh
-// normalizes www URLs to the apex, so nothing verified the non-apex origin
-// visitors actually type (#496): www.hivecommons.dev resolved to the Pages
-// servers while the edge presented the *.github.io certificate, so every www
-// visitor got a browser security error before any HTTP response with every
-// scheduled check green. The job must therefore also probe the www origin
-// directly — outside the `for url in` loop, whose URLs must be apex-origin
-// 200 pages — and fail unless it answers over valid TLS with Pages' redirect
-// to the apex: curl reports a failed handshake as HTTP 000, which must fail
-// the status check (the Location a failed fetch leaves unread cannot pass
-// it). The failure must be reported with its own ::error:: line and counted
-// into the job's failure summary like any other probe, and the runbook must
-// name the www probe and cover the symptom.
-export function wwwProbeProblems(yaml) {
-  const problems = [];
-  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
-  const script = availabilityScript(yaml);
-  if (!script) return ["availability job has no `run: |` script to check"];
-  // Join backslash continuations first (the way httpsEnforcementProblems
-  // does): the curl fetch of the www origin spans lines in the real
-  // workflow, so a per-line rule would never see the command and its URL
-  // together.
-  const lines = script.replace(/\\\r?\n/g, " ").split("\n");
-  if (!lines.some((l) => l.includes("curl") && l.includes("https://www.hivecommons.dev/"))) {
-    problems.push("the probe never fetches the non-apex origin https://www.hivecommons.dev/: while that origin's certificate is unprovisioned every www visitor gets a browser security error and every scheduled check stays green (#496)");
-  }
-  if (!lines.some((l) => /www_(status|code)/.test(l) && l.includes("!=") && l.includes("301") && l.includes("308"))) {
-    problems.push("the www-origin probe does not require a 301/308 redirect to the apex: a failed TLS handshake (HTTP 000) or a plain 200 on the www origin would pass (#496)");
-  }
-  if (!lines.some((l) => /www_(location|redirect)/.test(l) && l.includes("!=") && l.includes("https://hivecommons.dev/"))) {
-    problems.push("the www-origin probe does not assert the redirect lands on the apex origin https://hivecommons.dev/ (a redirect anywhere else would pass)");
-  }
-  if (!lines.some((l) => l.includes("::error::") && l.includes("www.hivecommons.dev"))) {
-    problems.push("the www-origin probe reports no error of its own: a TLS-failing or non-redirecting www origin would pass silently (#496)");
-  }
-  if (!lines.some((l) => l.includes("failed=$((failed + 1))") && /www/.test(l))) {
-    problems.push("the www-origin probe failure does not count into the job's failure summary (failed=$((failed + 1)))");
-  }
-  return problems;
-}
-
-// The probe can now fail on the www origin failing TLS or losing its
-// redirect; the runbook intro must say the job probes it, and its triage
-// table must cover the unprovisioned-certificate symptom.
-export function runbookWwwProblems(markdown) {
-  const problems = [];
-  const intro = markdown.split(/^## /m)[0];
-  if (!/www\.hivecommons\.dev/.test(intro)) {
-    problems.push("the runbook intro does not say the availability job also probes the www origin https://www.hivecommons.dev/ (#496)");
-  }
-  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
-  if (!rows.some((l) => /www/i.test(l) && /TLS|certificate|HTTP 000|redirect/i.test(l))) {
-    problems.push("runbooks/availability-failure.md has no triage row for the www origin failing TLS or losing its redirect (the probe now fails on it, #496)");
   }
   return problems;
 }
@@ -501,87 +440,6 @@ test("fixture: a runbook that mentions the insecure-origin probe in the intro an
   assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the insecure origin's redirect to https"], noIntro.join("\n"));
   const noRow = runbookHttpsProblems(HTTPS_RUNBOOK.replace('| The insecure origin does not redirect to https | Pages "Enforce HTTPS" is off | turn it on in Settings → Pages |\n', ""));
   assert.deepEqual(noRow, ['runbooks/availability-failure.md has no triage row for the insecure origin not redirecting to https (Pages "Enforce HTTPS" off; the probe now fails on it)'], noRow.join("\n"));
-});
-
-// --- non-apex origin fixtures (#496) ------------------------------------------
-
-const WWW_CHECK_YAML = `name: x
-jobs:
-  availability:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check live Pages availability
-        shell: bash
-        run: |
-          body="$(mktemp)"
-          probed=0
-          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
-            status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$url" || true)
-            probed=$((probed + 1))
-          done
-          redirect_probed=0
-          www_status=$(curl --silent --show-error --fail --head --output "$body" --write-out '%{http_code}' https://www.hivecommons.dev/ || true)
-          www_location="$(sed -n 's/^[Ll]ocation:[[:space:]]*//p' "$body" | tail -n 1 | tr -d '\\r')"
-          redirect_probed=$((redirect_probed + 1))
-          if [[ "$www_status" != 301 && "$www_status" != 308 ]]; then
-            echo "::error::Live www origin https://www.hivecommons.dev/ returned HTTP $www_status"
-            failed=$((failed + 1)) # www origin: counted with the redirect probes
-          elif [[ "$www_location" != "https://hivecommons.dev/" ]]; then
-            echo "::error::Live www origin https://www.hivecommons.dev/ does not redirect to the apex"
-            failed=$((failed + 1)) # www origin: counted with the redirect probes
-          fi
-  links:
-    steps:
-      - run: for url in https://example.com/; do echo "$url"; done
-`;
-
-test("fixture: a www-origin probe requiring the redirect to the apex, reporting its own error and counting the failure passes", () => {
-  assert.deepEqual(wwwProbeProblems(WWW_CHECK_YAML), []);
-});
-
-test("fixture: a missing www fetch, redirect-status check, apex assertion, error report or failure count is reported", () => {
-  const noFetch = wwwProbeProblems(WWW_CHECK_YAML.replace("https://www.hivecommons.dev/ || true)", "https://hivecommons.dev/ || true)"));
-  assert.deepEqual(noFetch, ["the probe never fetches the non-apex origin https://www.hivecommons.dev/: while that origin's certificate is unprovisioned every www visitor gets a browser security error and every scheduled check stays green (#496)"], noFetch.join("\n"));
-  const noStatus = wwwProbeProblems(WWW_CHECK_YAML.replace('if [[ "$www_status" != 301 && "$www_status" != 308 ]]; then', 'if [[ "$www_status" != 302 ]]; then'));
-  assert.deepEqual(noStatus, ["the www-origin probe does not require a 301/308 redirect to the apex: a failed TLS handshake (HTTP 000) or a plain 200 on the www origin would pass (#496)"], noStatus.join("\n"));
-  const noApex = wwwProbeProblems(WWW_CHECK_YAML.replace('elif [[ "$www_location" != "https://hivecommons.dev/" ]]; then', 'elif [[ -z "$www_location" ]]; then'));
-  assert.deepEqual(noApex, ["the www-origin probe does not assert the redirect lands on the apex origin https://hivecommons.dev/ (a redirect anywhere else would pass)"], noApex.join("\n"));
-  const silent = wwwProbeProblems(WWW_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::")).join("\n"));
-  assert.deepEqual(silent, ["the www-origin probe reports no error of its own: a TLS-failing or non-redirecting www origin would pass silently (#496)"], silent.join("\n"));
-  const uncounted = wwwProbeProblems(WWW_CHECK_YAML.split("\n").map((l) => l.replace(/failed=\$\(\(failed \+ 1\)\) # www origin: counted with the redirect probes/, "true")).join("\n"));
-  assert.deepEqual(uncounted, ["the www-origin probe failure does not count into the job's failure summary (failed=$((failed + 1)))"], uncounted.join("\n"));
-});
-
-test("fixture: an absent availability job or run block is reported, not crashed on", () => {
-  assert.deepEqual(wwwProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
-  const noRun = WWW_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
-  assert.deepEqual(wwwProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
-});
-
-const WWW_RUNBOOK = `# Runbook: probe failing
-
-The job requests the live homepage over HTTPS and also probes the non-apex www
-origin (https://www.hivecommons.dev/), requiring its redirect to the apex over
-valid TLS.
-
-## Likely causes and fixes
-
-| Symptom | Cause | Action |
-|---|---|---|
-| 5xx | degradation | wait |
-| The www origin returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex | the certificate for the www host is not provisioned | re-save the custom domain |
-`;
-
-test("fixture: a runbook naming the www probe in the intro and covering the symptom passes", () => {
-  assert.deepEqual(runbookWwwProblems(WWW_RUNBOOK), []);
-  const noIntro = runbookWwwProblems(WWW_RUNBOOK.replace(/ and also probes the non-apex www\norigin \(https:\/\/www\.hivecommons\.dev\/\), requiring its redirect to the apex over\nvalid TLS\./, ""));
-  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the www origin https://www.hivecommons.dev/ (#496)"], noIntro.join("\n"));
-  const noRow = runbookWwwProblems(WWW_RUNBOOK.replace("| The www origin returns HTTP 000 (a failed TLS handshake) or no longer redirects to the apex | the certificate for the www host is not provisioned | re-save the custom domain |\n", ""));
-  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for the www origin failing TLS or losing its redirect (the probe now fails on it, #496)"], noRow.join("\n"));
 });
 
 const TIMING_CHECK_YAML = `name: x
@@ -954,18 +812,6 @@ test("links.yml availability probe requires the insecure origin to redirect to h
 
 test("runbooks/availability-failure.md says the job probes the insecure origin and covers the enforcement symptom", () => {
   assert.deepEqual(runbookHttpsProblems(readFileSync(RUNBOOK, "utf8")), []);
-});
-
-test("links.yml availability probe covers the non-apex www origin", () => {
-  assert.deepEqual(
-    wwwProbeProblems(readFileSync(WORKFLOW, "utf8")),
-    [],
-    "the availability probe in .github/workflows/links.yml no longer covers the non-apex www origin: a visitor-facing entry origin can fail TLS in production with every scheduled check green (#496)",
-  );
-});
-
-test("runbooks/availability-failure.md names the www probe and covers the www TLS symptom", () => {
-  assert.deepEqual(runbookWwwProblems(readFileSync(RUNBOOK, "utf8")), []);
 });
 
 test("links.yml availability probe derives the shortcut redirects' destinations from the committed tree and checks them against the declared allowlist", () => {

@@ -649,16 +649,10 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
   and requires the 301/308 redirect to the https site Pages answers with while
   "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
-  HTTP with every check green (#502); the probe also fetches the non-apex `www` origin
-  `https://www.hivecommons.dev/` — outside the page loop, whose URLs must be committed
-  apex pages, because it is a redirect rather than a 200 page — and requires it to
-  answer over valid TLS with the 301/308 redirect to the apex, so an unprovisioned
-  certificate on that origin (the handshake presents `*.github.io` and every `www`
-  visitor gets a browser security error) cannot pass every scheduled check (#496); and
-  the intro of
+  HTTP with every check green (#502); and the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and www-origin symptoms, so
+  rendering-asset, unavailable-talk, shortcut-destination and insecure-origin symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies. One gate in four files, split so
@@ -666,7 +660,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   rules in `scripts/availability-probes.test.mjs`, the response-body checks in
   `scripts/availability-probes-content.test.mjs`, the rendering-asset and featured-talk
   probes in `scripts/availability-probes-assets.test.mjs`, and the origin-level checks
-  (insecure origin, www origin, slow origins, shortcut destinations) in
+  (insecure origin, slow origins, shortcut destinations) in
   `scripts/availability-probes-origins.test.mjs`.
 - `node --test scripts/deploy-freshness.test.mjs` — self-test of
   `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
@@ -691,14 +685,13 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   [Availability monitoring](#availability-monitoring)): every 200-and-body check
   passes while the custom domain's certificate is days from expiry, because GitHub
   renews the Pages certificate roughly monthly and a stalled renewal surfaced only
-  as the probe failing after visitors were already getting browser errors. The
-  `www` origin's certificate is provisioned separately, and once its renewal
-  stalled past expiry the Pages edge served `*.github.io` there (#566), so the
-  gate also reads that origin and requires the served certificate to cover the
-  hostname before counting its expiry. Fixtures
+  as the probe failing after visitors were already getting browser errors. When a
+  hostname's certificate lapses the Pages edge serves `*.github.io` instead (#566,
+  seen on the now-retired `www` origin), so the gate reads the apex alone and
+  requires the served certificate to cover it before counting its expiry. Fixtures
   cover each verdict — a certificate with time left, one exactly at the threshold,
   one below it, one already expired, an unreadable expiry, no certificate served,
-  a foreign certificate served to the `www` origin —
+  a foreign certificate served to the apex —
   plus the name-attribution rule, the host list the default run reads, the wiring
   of the step into `links.yml`, the runbook's triage rows for the
   symptoms, the certificate fetch itself (a local TLS server with a fixture
@@ -1058,12 +1051,8 @@ and fails unless it answers with the 301/308 redirect to the https site that Pag
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
 origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
 nothing else would notice, because every other probe speaks TLS (issue #502).
-The same job also probes the non-apex `www` origin, `https://www.hivecommons.dev/`, and
-fails unless it answers over valid TLS with Pages' redirect to the apex: that origin
-resolves to the Pages servers, and while the certificate for its hostname is not
-provisioned the handshake presents the `*.github.io` certificate — a browser security
-error for every `www` visitor before any HTTP response, which no apex-origin probe and
-no link check (they normalize `www` URLs to the apex) can see (issue #496).
+The apex `https://hivecommons.dev/` is the site's only supported address: the `www`
+hostname is retired (issue #566), so no probe reads it.
 Connection/TLS errors and timeouts also fail the job. Every request is timed
 (issue #518): any page or rendering asset that answers 200 slower than a
 10-second slow-origin threshold fails the job, so a degraded origin that is slow
@@ -1108,14 +1097,11 @@ the probe fails with HTTP 000 — after visitors are already getting browser err
 (issue #497). So the same job also runs `node scripts/cert-expiry.mjs`, which opens
 a TLS connection to `hivecommons.dev`, reads the served certificate's expiry and
 fails when fewer than 14 days of validity remain, so a stalled renewal is visible
-while the site is still up. The read also covers the `www` origin
-`https://www.hivecommons.dev/` (issue #566): GitHub provisions that hostname's
-certificate separately from the apex's, and once its renewal stalled past expiry
-— unwatched, because the apex's own certificate had renewed and nothing read the
-`www` one — the Pages edge served the `*.github.io` certificate there, whose
-expiry is not that hostname's. The `www` certificate is held to the same 14-day
-threshold, and a certificate that does not cover the hostname is reported as the
-unprovisioned shape instead of being read as the hostname's remaining lifetime.
+while the site is still up. The read also requires the served certificate to
+cover `hivecommons.dev` (issue #566): when a hostname's certificate lapses the
+Pages edge serves the `*.github.io` certificate instead, whose expiry is not that
+hostname's, so that shape is reported as unprovisioned instead of being read as
+the apex's remaining lifetime.
 It sends nothing beyond the handshake, and a
 certificate-expiry failure flows into the same `availability-alert` tracking issue
 as a probe failure.
