@@ -318,6 +318,17 @@ jobs:
         # the handshake leaves the runner; a failure reaches
         # availability-alert like any probe failure.
         run: node scripts/cert-expiry.mjs
+      - name: Check the front-door origins outside the apex
+        # Every check above reads the apex. The origins the front door also
+        # sends visitors to (the hosted-Hive app behind the primary "Request a
+        # Hive" CTA, the docs site, spektacular.dev, dibs) were watched only as
+        # external URLs in the weekly link check, so an outage or a lapsed
+        # certificate on the main conversion path surfaced a week late at best
+        # (#508). runbooks/web-origins.md maps every origin to a tier: each
+        # front-door row's probe URL must answer 200 within 10s over valid TLS
+        # and its certificate must keep 14 days of validity. A failure reaches
+        # availability-alert like any probe failure.
+        run: node scripts/web-origins.mjs
       - name: Check the Pages deployment is current
         # The probe above cannot tell a healthy deploy from a stalled one
         # (#442): a failed Pages build keeps serving the last successful build,

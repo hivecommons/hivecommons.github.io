@@ -619,6 +619,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   symptom, the certificate fetch itself (a local TLS server with a fixture
   certificate, a refused connection, a handshake that never completes) and the CLI
   end to end against that local server. Zero dependencies.
+- `node --test scripts/web-origins.test.mjs` — gate over the web-origin map in
+  `runbooks/web-origins.md` and self-test of `scripts/web-origins.mjs`, the front-door
+  origin step the scheduled `availability` job runs (see
+  [Availability monitoring](#availability-monitoring)). Every `https://` origin on a
+  registered domain that a committed page or `llms.txt` links to must have a row in the
+  map, with a bare origin, a probe URL on that origin and a known tier (`apex` or
+  `front-door`). This keeps a new origin from reaching the front door unmapped and
+  unmonitored, as the hosted-Hive CTA's origin was (#508). The gate also checks that the
+  `availability` job runs the tool and that the availability runbook has a triage row
+  for a failing front-door origin. Fixtures cover parsing the map, each malformed row,
+  unmapped links and each probe verdict. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
   `scripts/schedule-freshness.mjs`, the run-history check behind the `schedule-freshness`
   job (see [Availability monitoring](#availability-monitoring)): fixtures for reading the
@@ -1016,6 +1027,16 @@ fails when fewer than 14 days of validity remain, so a stalled renewal is visibl
 while the site is still up. It sends nothing beyond the handshake, and a
 certificate-expiry failure flows into the same `availability-alert` tracking issue
 as a probe failure.
+
+The apex is not the only origin the front door sends visitors to. The hosted-Hive app
+behind the primary "Request a Hive →" CTA, the docs site, spektacular.dev and dibs are
+served elsewhere, and before #508 only the weekly link check reached them. The
+[web-origin map](runbooks/web-origins.md) lists every committed origin with a tier and
+sets the default rule for a new project's website: an apex path served by the project's
+own Pages repository, as /benchmarks/ is. On every scheduled run, the same job runs
+`node scripts/web-origins.mjs`, which requires each `front-door` origin's probe URL to
+answer HTTP 200 within 10 seconds over valid TLS and its certificate to have at least 14
+days of validity left. A failure flows into the same `availability-alert` tracking issue.
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one
 issue titled `availability: live-site probe failing`, or comments on it with the run

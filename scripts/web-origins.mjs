@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+// Front-door origin probe (#508). The scheduled `availability` job in
+// links.yml watches the apex origin closely: pages, bodies, assets, the
+// insecure and www redirects, certificate expiry and deploy freshness. The
+// other origins the front door sends visitors to were watched only as
+// external URLs in the weekly link check. That includes the hosted-Hive app
+// behind the homepage's primary "Request a Hive →" CTA, so an outage or a
+// lapsed certificate on the main conversion path would show up a week late
+// at best. runbooks/web-origins.md maps every committed origin to a tier.
+// For each `front-door` row this tool fetches the probe URL and requires HTTP
+// 200 within SLOW_SECONDS, then reads the origin's TLS certificate and
+// requires the same minimum validity scripts/cert-expiry.mjs requires of the
+// apex. A failure flows into the availability-alert tracking issue like any
+// probe failure. Zero dependencies.
+// Usage: node scripts/web-origins.mjs
+//   WEB_ORIGINS_MAP overrides the map path for ad-hoc runs.
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { certificateProblems, daysRemaining, fetchCertificate, DEFAULT_MIN_DAYS } from "./cert-expiry.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const MAP_PATH = join(HERE, "..", "runbooks", "web-origins.md");
+
+// Registered domains the org serves visitor-facing origins on. A link from a
+// committed page or llms.txt to any https origin on one of these must have a
+// row in the map (scripts/web-origins.test.mjs enforces it).
+export const REGISTERED_DOMAINS = ["hivecommons.dev", "spektacular.dev"];
+
+export const TIERS = ["apex", "front-door"];
+
+// Same slow-origin threshold the apex probe applies (#518).
+export const SLOW_SECONDS = 10;
+
+// Rows of the map's table: `{ origin, probe, tier }` for every row whose first
+// cell is a backticked https origin. Header and separator rows are skipped.
+export function parseMap(markdown) {
+  const rows = [];
+  for (const line of markdown.split("\n")) {
+    if (!line.trim().startsWith("|")) continue;
+    const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    const origin = /^`(https:\/\/[^`]+)`$/.exec(cells[0]);
+    if (!origin || cells.length < 3) continue;
+    const probe = /^`([^`]+)`$/.exec(cells[1]);
+    rows.push({ origin: origin[1], probe: probe ? probe[1] : "", tier: cells[cells.length - 1] });
+  }
+  return rows;
+}
+
+export function isRegisteredHost(host, domains = REGISTERED_DOMAINS) {
+  return domains.some((d) => host === d || host.endsWith("." + d));
+}
+
+// Problems with the map's own rows: a malformed origin, a duplicate, an
+// unknown tier, or a probe URL that is not on its row's origin.
+export function mapProblems(rows) {
+  const problems = [];
+  if (!rows.length) return ["runbooks/web-origins.md has no origin rows"];
+  const seen = new Set();
+  for (const { origin, probe, tier } of rows) {
+    let url;
+    try { url = new URL(origin); } catch { problems.push(`${origin} is not a URL`); continue; }
+    if (url.origin !== origin) problems.push(`${origin} is not a bare origin (write it as ${url.origin})`);
+    if (seen.has(origin)) problems.push(`${origin} has more than one row`);
+    seen.add(origin);
+    if (!TIERS.includes(tier)) problems.push(`${origin} has tier "${tier}", not one of ${TIERS.join(", ")}`);
+    let probeUrl = null;
+    try { probeUrl = new URL(probe); } catch { /* reported below */ }
+    if (!probeUrl || probeUrl.origin !== url.origin) problems.push(`${origin}'s probe URL "${probe}" is not a URL on that origin`);
+    if (!isRegisteredHost(url.hostname)) problems.push(`${origin} is not on a registered domain (${REGISTERED_DOMAINS.join(", ")}); add the domain to REGISTERED_DOMAINS in scripts/web-origins.mjs`);
+  }
+  return problems;
+}
+
+// Distinct https origins on a registered domain that `text` links to.
+export function linkedOrigins(text, domains = REGISTERED_DOMAINS) {
+  const found = new Set();
+  for (const m of text.matchAll(/https:\/\/([A-Za-z0-9.-]+)/g)) {
+    // A link at the end of a sentence carries the full stop: drop it.
+    const host = m[1].toLowerCase().replace(/\.+$/, "");
+    if (isRegisteredHost(host, domains)) found.add(`https://${host}`);
+  }
+  return [...found];
+}
+
+// Problems for one probed URL: `status` (0 on a transport failure), `seconds`
+// the response time, `error` the transport error message if any.
+export function probeProblems({ origin, probe, status, seconds, error }) {
+  if (status !== 200) {
+    return [`front-door origin ${origin}: ${probe} returned HTTP ${status || "000"}${error ? ` (${error})` : ""} (expected 200) — follow runbooks/availability-failure.md`];
+  }
+  if (seconds > SLOW_SECONDS) {
+    return [`front-door origin ${origin}: ${probe} answered 200 in ${seconds.toFixed(1)}s, over the ${SLOW_SECONDS}-second slow-origin threshold`];
+  }
+  return [];
+}
+
+// The `availability` job must keep running this tool.
+export function wiringProblems(yaml) {
+  const job = /^\s{2}availability:\s*$([\s\S]*?)(?=^\s{2}\S|(?![\s\S]))/m.exec(yaml);
+  if (!job) return ["links.yml has no availability job to carry the front-door origin step"];
+  if (!/run:[^\n]*node\s+scripts\/web-origins\.mjs/.test(job[1])) {
+    return ["the availability job does not run scripts/web-origins.mjs: the front-door origins in runbooks/web-origins.md (the hosted-Hive CTA among them) go unmonitored (#508)"];
+  }
+  return [];
+}
+
+export async function fetchOnce(url) {
+  const started = performance.now();
+  try {
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30000), headers: { "user-agent": "hivecommons-availability-probe/1.0 (+https://hivecommons.dev)" } });
+    await res.arrayBuffer();
+    return { status: res.status, seconds: (performance.now() - started) / 1000 };
+  } catch (err) {
+    return { status: 0, seconds: (performance.now() - started) / 1000, error: err.cause?.code || err.message };
+  }
+}
+
+// Up to two retries for transient faults, as the apex probe allows; a pass
+// that needed one is reported with a warning (#518).
+export async function probe(url, { retryDelayMs = 5000 } = {}) {
+  let result;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, retryDelayMs));
+    result = await fetchOnce(url);
+    if (result.status === 200 || (result.status && result.status < 500 && result.status !== 429)) return { ...result, retried: attempt > 0 };
+  }
+  return { ...result, retried: true };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const rows = parseMap(readFileSync(process.env.WEB_ORIGINS_MAP || MAP_PATH, "utf8"));
+  const problems = mapProblems(rows);
+  const frontDoor = rows.filter((r) => r.tier === "front-door");
+  if (!frontDoor.length) problems.push("runbooks/web-origins.md lists no front-door origin to probe");
+  for (const row of problems.length ? [] : frontDoor) {
+    const result = await probe(row.probe);
+    const found = probeProblems({ ...row, ...result });
+    if (!found.length && result.retried) console.log(`::warning::${row.probe} answered 200 only after a retry past a transient fault — not a clean first-try pass (#518)`);
+    console.log(`${row.probe} returned HTTP ${result.status || "000"} in ${result.seconds.toFixed(2)}s`);
+    problems.push(...found);
+    const host = new URL(row.origin).hostname;
+    let cert = null;
+    try { cert = await fetchCertificate({ host }); } catch (err) {
+      problems.push(`front-door origin ${row.origin}: could not read its TLS certificate (${err.message})`);
+      continue;
+    }
+    const days = daysRemaining(cert?.valid_to);
+    console.log(`${host}'s TLS certificate expires ${cert?.valid_to ?? "(unreadable)"} (${days === null ? "unreadable expiry" : `${days} days left`}; minimum ${DEFAULT_MIN_DAYS})`);
+    problems.push(...certificateProblems({ validTo: cert?.valid_to, host }).map((p) => `front-door origin ${row.origin}: ${p}`));
+  }
+  for (const p of problems) console.error(`::error::${p}`);
+  process.exit(problems.length ? 1 : 0);
+}
