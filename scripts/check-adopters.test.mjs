@@ -6,7 +6,8 @@
 // directly — so the site's strongest social-proof claim could silently go
 // stale while llms-txt.test.mjs only kept the copies equal to each other.
 // Fixtures cover the ADOPTERS.md table reader (linked and plain organization
-// cells, the three documented tiers and an unknown one, a row that lost the
+// cells, the three documented tiers — plain and kept with a dated "(until …)"
+// qualifier — and an unknown one, a row that lost the
 // 4-column shape, a missing table, a header without its separator), the
 // band/note/llms.txt readers, every drift verdict in both directions, the
 // wiring of the step into links.yml (the step and its warn-vs-fail flag), and
@@ -19,7 +20,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   ADOPTERS_URL, TIERS, adoptersProblems, bandAdopters, llmsProductionAdopters,
   markdownCellName, noteProductionAdopters, parseAdoptersTable, splitProseList, wiringProblems,
@@ -56,10 +57,11 @@ Intro prose, no table yet.
 | [Linked Org](https://example.com/linked) | desc | Production | |
 | Plain Org | desc | pre-production | |
 | Eval Org | desc | Evaluation | |
+| Ended Org | desc | production (until 2026-12-17) | |
 |   |   |   |   |
 | Odd Org | desc | Production
 | Weird Org | desc | Experimental | |
-| [Last Org](https://example.com/last) | desc | PRODUCTION | https://example.com/last
+| [Last Org](https://example.com/last) | desc | PRODUCTION | https://example.com/last |
 
 After the table.
 `;
@@ -70,6 +72,8 @@ test("fixture: splitProseList splits every prose-list shape and drops empties", 
   assert.deepEqual(splitProseList("A and B."), ["A", "B"]);
   assert.deepEqual(splitProseList("A."), ["A"]);
   assert.deepEqual(splitProseList(" A , , B  and  C "), ["A", "B", "C"]);
+  // A period inside a name survives; only the trailing sentence period goes.
+  assert.deepEqual(splitProseList("A, B and tunaos.org."), ["A", "B", "tunaos.org"]);
   assert.deepEqual(splitProseList(""), []);
 });
 
@@ -85,10 +89,11 @@ test("fixture: parseAdoptersTable reads the documented schema, skips blank rows,
     { name: "Linked Org", maturity: "Production" },
     { name: "Plain Org", maturity: "Pre-production" },
     { name: "Eval Org", maturity: "Evaluation" },
+    { name: "Ended Org", maturity: "Production", until: "2026-12-17" },
     { name: "Last Org", maturity: "Production" },
   ]);
   assert.equal(problems.length, 2, problems.join("\n"));
-  assert.ok(problems.some((p) => p.includes('"Odd Org"') && p.includes("4-column shape")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("Odd Org") && p.includes("4-column shape")), problems.join("\n"));
   assert.ok(problems.some((p) => p.includes('"Weird Org"') && p.includes("Experimental") && p.includes(TIERS.join(", "))), problems.join("\n"));
   // The same document with no adopters table at all — and no input at all — is
   // a problem, not a crash or a vacuous pass.
@@ -124,6 +129,10 @@ test("fixture: noteProductionAdopters reads the note's sentence and reports its 
 
 test("fixture: llmsProductionAdopters reads llms.txt's sentence and reports its absence as null", () => {
   assert.deepEqual(llmsProductionAdopters("Hive runs in production at Org A, Org B and Org C; other adopters are pre-production.\n"), ["Org A", "Org B", "Org C"]);
+  // The real llms.txt sentence shape: an adopter whose name is a domain must
+  // not truncate the capture at its period (#537 review).
+  assert.deepEqual(llmsProductionAdopters("Hive runs in production at KubeStellar Console, tunaos.org and Project Bluefin; other adopters are pre-production.\n"), ["KubeStellar Console", "tunaos.org", "Project Bluefin"]);
+  assert.deepEqual(llmsProductionAdopters("Hive runs in production at tunaos.org.\n"), ["tunaos.org"]);
   assert.deepEqual(llmsProductionAdopters("Hive runs in production at Org A. Rest.\n"), ["Org A"]);
   assert.deepEqual(llmsProductionAdopters("Nothing about production.\n"), null);
   assert.deepEqual(llmsProductionAdopters(undefined), null);
@@ -166,6 +175,27 @@ test("fixture: production-set drift is reported for the note and llms.txt separa
   assert.ok(problems.includes("Org C runs Hive in production per ADOPTERS.md but the index.html adopters note does not name it"), problems.join("\n"));
   assert.ok(problems.includes("Org B is named as running Hive in production in llms.txt's adopters sentence but ADOPTERS.md lists it as Pre-production"), problems.join("\n"));
   assert.ok(problems.includes("Org C runs Hive in production per ADOPTERS.md but llms.txt's adopters sentence does not name it"), problems.join("\n"));
+});
+
+test("fixture: a tier kept with its dated qualifier stays listed but is no longer production", () => {
+  // ADOPTERS.md's "Adopter Tiers" section: a row whose deployment ended keeps
+  // its tier with a dated qualifier. The band may keep the logo (the row is
+  // still listed); the note and llms.txt must not keep claiming it runs Hive
+  // in production, and it is not owed a mention the way a current
+  // Production tier is.
+  const table = {
+    adopters: [
+      { name: "Org A", maturity: "Production" },
+      { name: "Org E", maturity: "Production", until: "2026-12-17" },
+      { name: "Org B", maturity: "Pre-production" },
+    ],
+    problems: [],
+  };
+  assert.deepEqual(adoptersProblems({ band: ["Org A", "Org E", "Org B"], noteProduction: ["Org A"], llmsProduction: ["Org A"], table }), []);
+  const problems = adoptersProblems({ band: ["Org A", "Org E", "Org B"], noteProduction: ["Org A", "Org E"], llmsProduction: ["Org A", "Org E"], table });
+  assert.ok(problems.includes("Org E is named as running Hive in production in the index.html adopters note but ADOPTERS.md lists it as Production (until 2026-12-17)"), problems.join("\n"));
+  assert.ok(problems.includes("Org E is named as running Hive in production in llms.txt's adopters sentence but ADOPTERS.md lists it as Production (until 2026-12-17)"), problems.join("\n"));
+  assert.equal(problems.length, 2, problems.join("\n"));
 });
 
 test("fixture: an undefined surface is skipped, and table problems pass through", () => {
@@ -243,17 +273,28 @@ async function withServer(body, statusCode = 200) {
   return { url: `http://127.0.0.1:${server.address().port}/ADOPTERS.md`, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
+// spawnSync would block this process's event loop, so withServer's server
+// could never answer the child's fetch and every CLI test would hang until
+// the job timeout (#537 review) — run the CLI asynchronously instead.
 function runCli(url, ...args) {
-  return spawnSync(process.execPath, [TOOL, ...args], {
-    encoding: "utf8",
-    env: { ...process.env, ADOPTERS_URL: url },
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [TOOL, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ADOPTERS_URL: url },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
   });
 }
 
 test("CLI: passes against a table matching the committed site, and fails on drift in both directions", async () => {
   const matching = await withServer(derivedAdoptersMarkdown(INDEX_HTML));
   try {
-    const ok = runCli(matching.url);
+    const ok = await runCli(matching.url);
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
     assert.match(ok.stdout, /adopters: \d+ in ADOPTERS\.md \(\d+ production: /);
 
@@ -262,13 +303,13 @@ test("CLI: passes against a table matching the committed site, and fails on drif
     const added = derivedAdoptersMarkdown(INDEX_HTML).replace(/\n$/, "\n| Extra Org | desc | Production | |\n");
     const drifted = await withServer(added);
     try {
-      const strict = runCli(drifted.url);
+      const strict = await runCli(drifted.url);
       assert.equal(strict.status, 1, strict.stdout + strict.stderr);
       assert.match(strict.stdout, /::error::index\.html's adopters band omits Extra Org/);
       assert.match(strict.stdout, /::error::Extra Org runs Hive in production per ADOPTERS\.md but the index\.html adopters note does not name it/);
       assert.match(strict.stdout, /::error::Extra Org runs Hive in production per ADOPTERS\.md but llms\.txt's adopters sentence does not name it/);
 
-      const warned = runCli(drifted.url, "--warn");
+      const warned = await runCli(drifted.url, "--warn");
       assert.equal(warned.status, 0, warned.stdout + warned.stderr);
       assert.match(warned.stdout, /::warning::index\.html's adopters band omits Extra Org/);
       assert.match(warned.stdout, /warning only \(--warn\)/);
@@ -283,7 +324,7 @@ test("CLI: passes against a table matching the committed site, and fails on drif
     assert.notEqual(demotedBody, derivedAdoptersMarkdown(INDEX_HTML), `fixture must demote a production adopter (${demotedOrg})`);
     const demoted = await withServer(demotedBody);
     try {
-      const strict = runCli(demoted.url);
+      const strict = await runCli(demoted.url);
       assert.equal(strict.status, 1, strict.stdout + strict.stderr);
       const re = new RegExp(`::error::${demotedOrg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is named as running Hive in production in the (index\\.html adopters note|llms\\.txt's adopters sentence) but ADOPTERS\\.md lists it as Pre-production`);
       assert.match(strict.stdout, re);
@@ -300,19 +341,19 @@ test("CLI: passes against a table matching the committed site, and fails on drif
 test("CLI: a fetch failure fails the strict run and only warns under --warn; unknown arguments are a usage error", async () => {
   const broken = await withServer("not found", 404);
   try {
-    const strict = runCli(broken.url);
+    const strict = await runCli(broken.url);
     assert.equal(strict.status, 1, strict.stdout + strict.stderr);
     assert.match(strict.stdout, new RegExp(`::error::could not fetch ${broken.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(HTTP 404\\)`));
     assert.doesNotMatch(strict.stdout, /::error::(?!could not fetch)/, "a fetch failure must not also report the table as missing");
 
-    const warned = runCli(broken.url, "--warn");
+    const warned = await runCli(broken.url, "--warn");
     assert.equal(warned.status, 0, warned.stdout + warned.stderr);
     assert.match(warned.stdout, /::warning::could not fetch/);
   } finally {
     await broken.close();
   }
   // The argument check runs before any fetch, so this stays offline.
-  const bogus = runCli(ADOPTERS_URL, "--bogus");
+  const bogus = await runCli(ADOPTERS_URL, "--bogus");
   assert.equal(bogus.status, 2, bogus.stdout + bogus.stderr);
   assert.match(bogus.stderr, /unexpected argument/);
 });

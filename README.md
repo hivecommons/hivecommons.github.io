@@ -80,13 +80,18 @@ local model of what Pages publishes.
   `| Organization | Description | Maturity Level | Further Information |`
   schema) and reports drift both ways — an adopter, rename or tier change merged
   into ADOPTERS.md without the band following, or a band edit that no longer
-  matches the list — for the band's names and for its production set. CI runs it
+  matches the list — for the band's names and for its production set. A tier
+  kept with its dated "(until …)" qualifier, which ADOPTERS.md's "Adopter
+  Tiers" section documents for deployments that have ended or moved off Hive,
+  still counts as listed (the band may keep the logo) but not as running Hive
+  in production (the note and llms.txt must not claim it). CI runs it
   with `--warn` on PRs and pushes (an out-of-band adopter PR must not block
   contributors, the same split as `check-links.sh --external-warn`); the weekly
   scheduled run and manual dispatch hard-fail, so drift flows into the
   `weekly-alert` tracking issue like link rot. Fixtures cover the ADOPTERS.md
   table reader (linked and plain organization cells, the three documented tiers
-  and an unknown one, a row that lost the 4-column shape, a missing table, a
+  — plain and kept with a dated qualifier — and an unknown one, a row that lost
+  the 4-column shape, a missing table, a
   header without its separator), the band, note and llms.txt readers, every
   drift verdict in both directions, the wiring of the step into `links.yml` (the
   step and its warn-vs-fail flag), and the CLI end to end against a local server

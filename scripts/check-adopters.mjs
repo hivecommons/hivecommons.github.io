@@ -11,7 +11,9 @@
 // `| Organization | Description | Maturity Level | Further Information |`
 // schema) and reports drift both ways: the band's names vs the table's
 // organizations, and the production set the note and llms.txt claim vs the
-// table's Production tier. PRs and pushes run it with --warn (an out-of-band
+// table's currently-Production tier (a tier kept with its dated "(until …)"
+// qualifier still counts as listed but no longer runs Hive in production).
+// PRs and pushes run it with --warn (an out-of-band
 // adopter PR must not block contributors, the check-links.sh --external-warn
 // split); the weekly scheduled run and manual dispatch hard-fail, so drift
 // flows into the weekly-alert tracking issue like link rot. Zero dependencies.
@@ -28,13 +30,26 @@ const ROOT = join(HERE, "..");
 export const ADOPTERS_URL = "https://raw.githubusercontent.com/hivecommons/hive/HEAD/ADOPTERS.md";
 
 // The maturity levels ADOPTERS.md's "Adopter Tiers" section allows. A row
-// carrying anything else is reported rather than guessed at.
+// carrying anything else is reported rather than guessed at. A row whose
+// deployment has since ended or moved off Hive keeps its tier with a dated
+// qualifier — "Production (until 2026-12-17)" — which that section documents;
+// such a row is still listed (the band may keep it) but no longer runs Hive
+// in production (the note and llms.txt must not claim it).
 export const TIERS = ["Production", "Pre-production", "Evaluation"];
 
+// `Production` / `PRE-PRODUCTION` / `Evaluation (until 2026-12-17)` etc.: a
+// documented tier, optionally kept with the dated qualifier that marks the
+// deployment as ended. Group 1 is the tier, group 2 the date it stopped
+// holding.
+const MATURITY = /^\s*(Production|Pre-production|Evaluation)\s*(?:\(\s*until\s+(.+?)\s*\))?\s*$/i;
+
 // "A, B, C and D." / "A, B, C, and D." / "A and B." / "A." -> ["A","B","C","D"]
+// A trailing sentence period is dropped; a period inside a name
+// ("tunaos.org") survives.
 export function splitProseList(text) {
-  return text
+  return (text ?? "")
     .replace(/\s+/g, " ")
+    .replace(/[\s.;]+$/, "")
     .split(/,\s*(?:and\s+)?|\s+and\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -46,12 +61,13 @@ export function markdownCellName(cell) {
   return (m ? m[1] : cell).replace(/\s+/g, " ").trim();
 }
 
-// The adopters table of ADOPTERS.md as { adopters: [{ name, maturity }],
+// The adopters table of ADOPTERS.md as { adopters: [{ name, maturity, until? }],
 // problems: [] }: the first table whose header row matches the documented
 // schema (Organization / Description / Maturity Level / Further Information)
-// followed by a `| --- |` separator. A missing table, a row that lost the
-// 4-column shape or a row with an unknown maturity is a problem, not a crash
-// — the weekly run must say what it could not read.
+// followed by a `| --- |` separator. `until` is set only for a tier kept with
+// its dated qualifier, marking a deployment that has ended. A missing table,
+// a row that lost the 4-column shape or a row with an unknown maturity is a
+// problem, not a crash — the weekly run must say what it could not read.
 export function parseAdoptersTable(markdown) {
   const out = { adopters: [], problems: [] };
   const lines = (markdown ?? "").split("\n");
@@ -69,12 +85,13 @@ export function parseAdoptersTable(markdown) {
       const name = markdownCellName(cells[0]);
       const maturity = cells[2].replace(/\s+/g, " ").trim();
       if (!name && !maturity) continue;
-      const tier = TIERS.find((t) => t.toLowerCase() === maturity.toLowerCase());
-      if (!tier) {
-        out.problems.push(`ADOPTERS.md lists "${name}" with maturity "${maturity}", which is not one of the documented tiers (${TIERS.join(", ")}); teach scripts/check-adopters.mjs what it means`);
+      const m = MATURITY.exec(maturity);
+      if (!m) {
+        out.problems.push(`ADOPTERS.md lists "${name}" with maturity "${maturity}", which is not one of the documented tiers (${TIERS.join(", ")}, each optionally kept with a dated "(until …)" qualifier); teach scripts/check-adopters.mjs what it means`);
         continue;
       }
-      out.adopters.push({ name, maturity: tier });
+      const tier = TIERS.find((t) => t.toLowerCase() === m[1].toLowerCase());
+      out.adopters.push(m[2] ? { name, maturity: tier, until: m[2] } : { name, maturity: tier });
     }
     return out;
   }
@@ -124,8 +141,11 @@ export function noteProductionAdopters(html) {
 
 // The production names from llms.txt's adopters sentence: "Hive runs in
 // production at A, B and Z;" -> ["A","B","Z"]; null when the sentence is gone.
+// Only a period or semicolon followed by whitespace or the end of the input
+// ends the sentence, so a period inside an adopter's name ("tunaos.org")
+// survives instead of truncating the list (#537 review).
 export function llmsProductionAdopters(text) {
-  const m = (text ?? "").match(/Hive runs in production at ([^.;]+)[.;]/);
+  const m = (text ?? "").match(/Hive runs in production at ((?:[^.;\n]|\.(?=\S))+?)[.;](?=\s|$)/);
   return m ? splitProseList(m[1]) : null;
 }
 
@@ -144,19 +164,21 @@ function decode(s) {
 // strip's names, `noteProduction` and `llmsProduction` the production sets the
 // note and llms.txt claim (null when the sentence is gone), `table` what
 // parseAdoptersTable read. Each argument may be undefined to narrow the check.
+// A tier kept with its dated "(until …)" qualifier still counts as listed (the
+// band may keep the logo) but not as running Hive in production (the note and
+// llms.txt must not name it).
 export function adoptersProblems({ band, noteProduction, llmsProduction, table }) {
   const problems = [...table.problems];
-  const names = table.adopters.map((a) => a.name);
-  const tierOf = (name) => table.adopters.find((a) => a.name === name).maturity;
+  const byName = new Map(table.adopters.map((a) => [a.name, a]));
   if (band !== undefined) {
     if (band === null) {
       problems.push("index.html lost its adopters band (<ul class=\"logo-strip\">); restore it or update this gate");
     } else {
-      for (const name of names) {
-        if (!band.includes(name)) problems.push(`index.html's adopters band omits ${name} (ADOPTERS.md lists it as ${tierOf(name)})`);
+      for (const a of table.adopters) {
+        if (!band.includes(a.name)) problems.push(`index.html's adopters band omits ${a.name} (ADOPTERS.md lists it as ${maturityLabel(a)})`);
       }
       for (const name of band) {
-        if (!names.includes(name)) problems.push(`index.html's adopters band lists ${name}, which ADOPTERS.md no longer lists`);
+        if (!byName.has(name)) problems.push(`index.html's adopters band lists ${name}, which ADOPTERS.md no longer lists`);
       }
     }
   }
@@ -164,32 +186,39 @@ export function adoptersProblems({ band, noteProduction, llmsProduction, table }
     if (noteProduction === null) {
       problems.push("index.html's adopters note no longer names its production adopters in a \"… run Hive in production.\" sentence; restore it or update this gate");
     } else {
-      problems.push(...productionSetProblems(noteProduction, names, tierOf, "the index.html adopters note"));
+      problems.push(...productionSetProblems(noteProduction, byName, "the index.html adopters note"));
     }
   }
   if (llmsProduction !== undefined) {
     if (llmsProduction === null) {
       problems.push("llms.txt no longer names the production adopters in a \"Hive runs in production at …\" sentence; restore it or update this gate");
     } else {
-      problems.push(...productionSetProblems(llmsProduction, names, tierOf, "llms.txt's adopters sentence"));
+      problems.push(...productionSetProblems(llmsProduction, byName, "llms.txt's adopters sentence"));
     }
   }
   return problems;
 }
 
-function productionSetProblems(claimed, names, tierOf, where) {
+function productionSetProblems(claimed, byName, where) {
   const problems = [];
   for (const name of claimed) {
-    if (!names.includes(name)) continue; // the band diff already reported it
-    const tier = tierOf(name);
-    if (tier !== "Production") problems.push(`${name} is named as running Hive in production in ${where} but ADOPTERS.md lists it as ${tier}`);
+    const a = byName.get(name);
+    if (!a) continue; // the band diff already reported it
+    if (a.maturity !== "Production" || a.until) {
+      problems.push(`${name} is named as running Hive in production in ${where} but ADOPTERS.md lists it as ${maturityLabel(a)}`);
+    }
   }
-  for (const name of names) {
-    if (tierOf(name) === "Production" && !claimed.includes(name)) {
-      problems.push(`${name} runs Hive in production per ADOPTERS.md but ${where} does not name it`);
+  for (const a of byName.values()) {
+    if (a.maturity === "Production" && !a.until && !claimed.includes(a.name)) {
+      problems.push(`${a.name} runs Hive in production per ADOPTERS.md but ${where} does not name it`);
     }
   }
   return problems;
+}
+
+// "Production" / "Production (until 2026-12-17)" for messages and the summary.
+function maturityLabel(a) {
+  return a.until ? `${a.maturity} (until ${a.until})` : a.maturity;
 }
 
 // The `links` job must keep running this gate with the warn-vs-fail split:
@@ -241,7 +270,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       llmsProduction: llmsProductionAdopters(readFileSync(join(ROOT, "llms.txt"), "utf8")),
       table,
     }));
-    const production = table.adopters.filter((a) => a.maturity === "Production").map((a) => a.name);
+    const production = table.adopters.filter((a) => a.maturity === "Production" && !a.until).map((a) => a.name);
     console.log(`adopters: ${table.adopters.length} in ADOPTERS.md (${production.length} production: ${production.join(", ") || "none"})`);
   }
   for (const p of problems) console.log(`${warn ? "::warning::" : "::error::"}${p}`);
