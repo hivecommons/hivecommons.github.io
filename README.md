@@ -55,7 +55,7 @@ A new top-level page is not free, but its whole cost is enumerated: add it to
 `sitemap.xml`, the viewport gate's `PAGES` list (and `SCHEME_MARKER` pages) in
 `scripts/viewport-layout.mjs`, `llms.txt`, the availability probe's URL list in
 `.github/workflows/links.yml`, the probed-paths sentence in
-`runbooks/availability-failure.md`, and `ROOT_ARTIFACTS` in
+`runbooks/availability-failure.md`, `ROOT_ARTIFACTS` in
 `scripts/check-build-output.sh`, `NO_JS.classPages` in `scripts/viewport-layout.mjs`
 (exactly the pages that ship the `no-js` class), the artifact-count fixtures in
 `scripts/check-build-output.test.sh`, and the footer nav link copied into every

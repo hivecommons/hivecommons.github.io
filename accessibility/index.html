@@ -88,7 +88,7 @@
         <div class="pillar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/></svg>
           <h3>Structure and rendering</h3>
-          <p>Markup is parsed the way a browser parses it, ARIA references are checked, and every page is rendered in real Chromium, WebKit and Firefox engines in both color schemes, with and without JavaScript, before it can merge.</p>
+          <p>Markup is parsed the way a browser parses it, ARIA references are checked, and every page is rendered in real Chromium, WebKit and Firefox engines in both color schemes before it can merge, and again without JavaScript in Chromium.</p>
         </div>
       </div>
     </div>
@@ -108,7 +108,7 @@
         </article>
         <article class="story-card">
           <h3>Carousel controls are not keyboard-driven in CI</h3>
-          <p>The checks press real keys through a Tab walk of every page, the Share-your-story dialog (focus trap, Escape and focus restore) and the ACMM tablist (arrow keys and Enter). The hero and project carousel controls are still exercised by pointer only, so Enter activation of their buttons is not yet gated.</p>
+          <p>The checks press real keys through a Tab walk of every page, the Share-your-story dialog (focus trap, Escape and focus restore) and the ACMM tablist (arrow keys and Enter). The projects carousel controls are only clicked with a pointer, and the hero carousel controls are not activated at all, so Enter activation of their buttons is not yet gated.</p>
         </article>
       </div>
     </div>
