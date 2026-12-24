@@ -759,7 +759,13 @@ pick a backend and property (e.g. Cloudflare Web Analytics, already among the
 infrastructure thanked in [llms.txt](llms.txt)), settle the privacy and consent
 requirements, wire the snippet into the shared `<head>` of `index.html` and
 `stories/index.html` — not the generated redirect pages — and replace this
-paragraph with a note of what is and is not collected.
+paragraph with a note of what is and is not collected. The zero-tracking
+status quo is enforced by the repository's own gates, not just stated here,
+so the same change has to relax them on purpose:
+`scripts/page-scripts.test.mjs` fails the build on any external
+`<script src>`, and the per-page Content-Security-Policy verified by
+`scripts/page-csp.test.mjs` (`default-src 'none'`, hash-only `script-src`)
+blocks the beacon until the policy is amended.
 
 ## Repository automation
 
