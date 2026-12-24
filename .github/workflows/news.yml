@@ -87,7 +87,9 @@ jobs:
           # alone also finds a merged or closed pull request: after the first
           # refresh merged, the job would comment on that old pull request
           # and never open a new one.
-          number="$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')"
+          # --head also matches a fork's branch of the same name, so
+          # cross-repository pull requests are ignored.
+          number="$(gh pr list --head "$branch" --base main --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
           if [ -n "$number" ]; then
             gh pr comment "$number" --body "Refreshed with this week's releases (the branch was reset to the current \`main\` before regenerating). GitHub starts no checks for a commit pushed with the workflow's own token: close and reopen this pull request to run the required checks before merging."
           else
