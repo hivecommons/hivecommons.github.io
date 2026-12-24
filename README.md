@@ -497,8 +497,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   stale front door. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/update-news.test.mjs` — self-test of the generator behind that
   list: every network shape is injected (a fake `fetchJson`, in-memory files, a fixed
-  clock), so the repository pagination, the fork and Homebrew-tap exclusions, the
-  newest-release-per-repository pick, the ordering and cap, the marker splice (and its
+  clock), so the repository pagination, the private, fork and Homebrew-tap exclusions, the
+  newest-release-per-repository pick (drafts skipped), the ordering and cap, the marker splice (and its
   refusal to run against missing, doubled or reversed markers), the write-only-on-change
   flow and the `GH_TOKEN`-aware API reader are asserted offline; the live API is
   exercised only by the News refresh workflow. Zero dependencies.
