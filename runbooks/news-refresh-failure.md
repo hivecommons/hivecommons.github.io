@@ -3,8 +3,9 @@
 **News refresh** (`.github/workflows/news.yml`) regenerates the releases list on
 `/news/` weekly (cron `31 7 * * 1`) and on manual dispatch, and opens or updates a
 pull request on the `news/refresh` branch. The list is current only once a person
-merges that pull request. A failed run opens no tracking issue
-([#570](https://github.com/hivecommons/hivecommons.github.io/issues/570)).
+merges that pull request. A failed scheduled run opens, or comments on, the
+tracking issue `news refresh: weekly scheduled run failing`, and the next green
+scheduled run closes it. A failed manual dispatch opens nothing.
 
 ## Who is affected
 

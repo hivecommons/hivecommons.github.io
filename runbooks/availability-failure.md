@@ -158,10 +158,11 @@ below will find no scheduled run for it until then.
    and never started. If the cron was changed on purpose, the limit follows it.
 4. Active, fresh, but concluded in failure: the schedule fires and the run is red. Open
    the tracking issue the workflow's alert job holds open (`availability: live-site
-   probe failing`, `link check: weekly scheduled run failing` or `scorecard: weekly
-   scheduled run failing`), read that failed run's log, and fix forward. The job stays
+   probe failing`, `link check: weekly scheduled run failing`, `scorecard: weekly
+   scheduled run failing` or `news refresh: weekly scheduled run failing`), read that
+   failed run's log, and fix forward. The job stays
    red until a scheduled run goes green, the same recovery the tracking issue waits on.
-   For `news.yml`, which holds no tracking issue, follow
+   For `news.yml`, also follow
    [the News refresh runbook](news-refresh-failure.md).
 5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
    a full link check (`gh workflow run links.yml`) before closing the incident.
