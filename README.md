@@ -910,7 +910,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   would otherwise merge green. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/workflow-run-blocks.test.mjs` — static gate over the
   workflow-embedded bash that runs only when something is already broken (#457): the
-  `availability-alert` and `weekly-alert` jobs in `links.yml`, the `refresh-alert` job in
+  `availability-alert` and `weekly-alert` jobs in `links.yml`, the refresh alert job in
   `news.yml` — a red scheduled run is
   emailed only to whoever last edited the cron, so the tracking issue they open or
   comment on is the only reliable outage signal — and the FOSSA policy-test fallback in
