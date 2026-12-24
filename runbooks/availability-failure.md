@@ -161,6 +161,8 @@ below will find no scheduled run for it until then.
    probe failing`, `link check: weekly scheduled run failing` or `scorecard: weekly
    scheduled run failing`), read that failed run's log, and fix forward. The job stays
    red until a scheduled run goes green, the same recovery the tracking issue waits on.
+   For `news.yml`, which holds no tracking issue, follow
+   [the News refresh runbook](news-refresh-failure.md).
 5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
    a full link check (`gh workflow run links.yml`) before closing the incident.
 
