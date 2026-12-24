@@ -1161,9 +1161,32 @@ first push after a quiet period is when this goes red; the
 [availability runbook](runbooks/availability-failure.md#the-schedule-freshness-job-is-red)
 has the recovery steps.
 
-Traffic analytics and shortcut usage tracking are not configured. Adding them
-requires an operator to choose a backend/property and settle privacy and consent
-requirements first (see [issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73)).
+Traffic analytics and shortcut usage tracking are not configured, so the site
+runs at zero visitor tracking: pages are served with no cookies and no
+measurement script, GitHub Pages gives the repository no access to request
+logs, and the homepage's video embeds already use youtube-nocookie for the
+same reason. Whether to keep it that way or adopt measurement is a deliberate
+choice that remains open in
+[issue #480](https://github.com/hivecommons/hivecommons.github.io/issues/480),
+which carries the deferred analytics half of
+[issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73);
+until it is made, the outreach surfaces — the homepage benchmarks and talk
+publicity, the Share-your-story flow and the shortcut redirects — land
+unmeasured, and the availability monitoring above stays the repository's only
+signal about the live site.
+
+An operator who wants an aggregate, no-cookie signal can make the change:
+pick a backend and property (e.g. Cloudflare Web Analytics, already among the
+infrastructure thanked in [llms.txt](llms.txt)), settle the privacy and consent
+requirements, wire the snippet into the shared `<head>` of `index.html` and
+`stories/index.html` — not the generated redirect pages — and replace this
+paragraph with a note of what is and is not collected. The zero-tracking
+status quo is enforced by the repository's own gates, not just stated here,
+so the same change has to relax them on purpose:
+`scripts/page-scripts.test.mjs` fails the build on any external
+`<script src>`, and the per-page Content-Security-Policy verified by
+`scripts/page-csp.test.mjs` (`default-src 'none'`, hash-only `script-src`)
+blocks the beacon until the policy is amended.
 
 ## Contributor-story solicitation
 
