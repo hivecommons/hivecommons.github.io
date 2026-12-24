@@ -860,11 +860,14 @@ test("fixture: each broken piece of the fossa fallback is reported", () => {
 // for that pull request among OPEN ones only: `gh pr view <branch>` also
 // resolves a merged or closed pull request, so after the first refresh merges
 // the job would comment on that old pull request and never open a new one,
-// and the list would age past its staleness bound. Both pull request texts
+// and the list would age past its staleness bound. The lookup must also skip
+// cross-repository pull requests: `--head` matches fork branches of the same
+// name, so without the filter the job would comment on an outsider's pull
+// request and never open its own (#572). Both pull request texts
 // must also tell the merger to close and reopen the pull request: GitHub
 // starts no checks for a pull request opened or updated with the workflow's
 // own token, and `main` requires them.
-export const REFRESH_PR_LOOKUP = "gh pr list --head \"$branch\" --base main --state open --json number --jq '.[0].number // empty'";
+export const REFRESH_PR_LOOKUP = "gh pr list --head \"$branch\" --base main --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty'";
 export const REFRESH_PR_REMINDER = "close and reopen this pull request";
 export function refreshPrProblems(yaml, { job }) {
   const problems = [];
@@ -904,7 +907,7 @@ jobs:
       - name: Open or update the refresh pull request
         run: |
           branch="news/refresh"
-          number="$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')"
+          number="$(gh pr list --head "$branch" --base main --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
           if [ -n "$number" ]; then
             gh pr comment "$number" --body "Refreshed. To run the checks, close and reopen this pull request."
           else
@@ -922,7 +925,7 @@ test("fixture: each broken piece of the refresh pull request contract is reporte
   const viewed = NEWS_YAML.replace(REFRESH_PR_LOOKUP, "gh pr view \"$branch\" --json number --jq .number");
   assert.deepEqual(refreshPrProblems(viewed, REFRESH), [
     "`refresh`: must not use gh pr view to find the refresh pull request: it also resolves a merged or closed one, so no new pull request is ever opened after the first merge",
-    "`refresh`: the refresh pull request lookup must be `gh pr list --head \"$branch\" --base main --state open --json number --jq '.[0].number // empty'`: only an open pull request may be updated",
+    "`refresh`: the refresh pull request lookup must be `gh pr list --head \"$branch\" --base main --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty'`: only an open pull request may be updated",
   ]);
   const byBranch = NEWS_YAML.replace("gh pr comment \"$number\"", "gh pr comment \"$branch\"");
   assert.deepEqual(refreshPrProblems(byBranch, REFRESH), ["`refresh`: must comment on the open refresh pull request by number (gh pr comment \"$number\")"]);
