@@ -96,6 +96,21 @@ test("collectReleases takes each repository's newest release, sorts newest first
   assert.equal(calls.some((p) => p.includes("homebrew-hive")), false);
 });
 
+test("collectReleases leaves out private repositories and looks past draft releases", async () => {
+  // A member's GH_TOKEN lists private repositories, and a token with push
+  // access lists drafts (published_at null) among a repository's releases.
+  const calls = [];
+  const fetchJson = async (path) => {
+    calls.push(path);
+    if (path.startsWith("/orgs/")) return [{ name: "secret", fork: false, private: true }, { name: "crux", fork: false, private: false }];
+    const perPage = Number(new URL(path, "https://api.github.com").searchParams.get("per_page"));
+    return [{ ...RELEASE, tag_name: "v0.6.0", draft: true, published_at: null }, RELEASE].slice(0, perPage);
+  };
+  const entries = await collectReleases({ fetchJson });
+  assert.deepEqual(entries.map((e) => [e.repo, e.tag]), [["crux", "v0.5.0"]]);
+  assert.equal(calls.some((p) => p.includes("/secret/")), false);
+});
+
 test("collectReleases orders equal timestamps by repository name", async () => {
   const fetchJson = async (path) => {
     if (path.startsWith("/orgs/")) return [{ name: "zeta", fork: false }, { name: "alpha", fork: false }];

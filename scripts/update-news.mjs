@@ -24,8 +24,9 @@ export const ROOT = join(HERE, "..");
 export const PAGE_PATH = "news/index.html";
 export const ORG = "hivecommons";
 // One entry per repository — its newest published release (prereleases
-// included; drafts never appear in the public API) — so a project that ships
-// several releases a day does not drown out the rest of the org.
+// included; drafts are skipped, since a token with push access sees them), so
+// a project that ships several releases a day does not drown out the rest of
+// the org.
 export const ENTRY_LIMIT = 12;
 export const API_ROOT = "https://api.github.com";
 
@@ -82,24 +83,25 @@ export function releaseEntry(release, org = ORG) {
   };
 }
 
-// The newest release of every non-fork, non-excluded repository in the org,
-// newest first, capped at ENTRY_LIMIT. `fetchJson(path)` performs the API GET
-// (injected so the self-test needs no network).
+// The newest release of every public, non-fork, non-excluded repository in the
+// org, newest first, capped at ENTRY_LIMIT. Private repositories are filtered
+// out because an org member's GH_TOKEN can list them. `fetchJson(path)` performs
+// the API GET (injected so the self-test needs no network).
 export async function collectReleases({ fetchJson, org = ORG, limit = ENTRY_LIMIT }) {
   const repos = [];
   for (let page = 1; ; page++) {
-    const batch = await fetchJson(`/orgs/${org}/repos?per_page=100&page=${page}`);
+    const batch = await fetchJson(`/orgs/${org}/repos?type=public&per_page=100&page=${page}`);
     if (!Array.isArray(batch)) throw new Error(`GET /orgs/${org}/repos returned no repository list`);
     for (const repo of batch) {
-      if (repo && typeof repo === "object" && !repo.fork && !EXCLUDED_REPOS.has(repo.name)) repos.push(repo);
+      if (repo && typeof repo === "object" && !repo.private && !repo.fork && !EXCLUDED_REPOS.has(repo.name)) repos.push(repo);
     }
     if (batch.length < 100) break;
   }
   const entries = [];
   for (const repo of repos) {
-    const releases = await fetchJson(`/repos/${org}/${repo.name}/releases?per_page=1`);
+    const releases = await fetchJson(`/repos/${org}/${repo.name}/releases?per_page=100`);
     if (!Array.isArray(releases)) continue;
-    const entry = releaseEntry(releases[0], org);
+    const entry = releaseEntry(releases.find((release) => !release?.draft), org);
     if (entry) entries.push(entry);
   }
   // ISO-8601 UTC timestamps sort chronologically as strings; the repo-name
