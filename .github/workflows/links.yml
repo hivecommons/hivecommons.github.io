@@ -109,6 +109,7 @@ jobs:
                      https://hivecommons.dev/projects/ https://hivecommons.dev/integrations/ \
                      https://hivecommons.dev/accessibility/ \
                      https://hivecommons.dev/news/ \
+                     https://hivecommons.dev/agenda/ \
                      https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
                      https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
                      https://hivecommons.dev/llms.txt https://hivecommons.dev/sitemap.xml \
@@ -279,8 +280,6 @@ jobs:
             ["https://github.com/hivecommons"]="200"
             # A public group's page answers 200.
             ["https://groups.google.com/g/hivecommons-dev"]="200"
-            # The shared agenda document answers 200 to a plain curl.
-            ["https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0/edit?usp=sharing"]="200"
             # The embedded public calendar answers 200.
             ["https://calendar.google.com/calendar/embed?src=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com"]="200"
             # The meeting-invite template answers 200.

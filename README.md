@@ -21,6 +21,11 @@ snapshot (`DOCS_AGENT_CLIS`), so a chip drifting from the recorded docs list fai
 when hive ships, renames or drops a backend, update the snapshot and the band (chip,
 `index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
 
+The community meeting record lives at `/agenda` — `agenda/index.html` plus one dated
+notes page per meeting (`agenda/<date>/index.html`). The Google Doc stays the live-editing
+surface for the next meeting's agenda; after each meeting the notes are archived to a
+permanent page, following `runbooks/archive-meeting-notes.md`.
+
 `.well-known/security.txt` is the RFC 9116 security contact for the domain (it points at
 `security@hivecommons.dev` and the org `SECURITY.md`). Its `Expires:` field must be at
 most a year out, so bump it once a year. GitHub Pages builds the site with Jekyll, which
@@ -92,8 +97,9 @@ with the repository's `_config.yml`, then
 asserts the homepage and the `include:`-listed `.well-known/security.txt` were
 actually published, and hands `_site/` to `scripts/check-build-output.sh`, which
 requires every artifact the site publishes — each content page, every
-`make-redirects.sh` shortcut page, the root text assets and every file under
-`assets/` — to have come out of the build present and non-empty (#464), and, in its
+`make-redirects.sh` shortcut page, the root text assets, every file under
+`assets/` and every meeting-record page under `agenda/` — to have come out of
+the build present and non-empty (#464), and, in its
 `--compare` mode, byte-identical to the committed file (#475): every other gate
 reads the committed tree while visitors get the built bytes, so a transformation —
 front matter added to a page, a `_config.yml` construct, a `github-pages` gem bump —
@@ -191,7 +197,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   must not merge green (#453, #466). Playwright (the gate's single
   dependency, pinned in `package.json`/`package-lock.json`, which the workflow's
   `viewport` job installs with `npm ci` and Dependabot's npm ecosystem rotates) renders
-  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `news/index.html` and the self-styled `404.html` in each engine at
+  `index.html`, `projects/index.html`, `integrations/index.html`, `stories/index.html`, `accessibility/index.html`, `news/index.html`, the self-styled `404.html` and the
+  `/agenda/` meeting-record pages (the archive index and one dated notes page per
+  meeting, whose transcribed notes carry long URLs that must wrap) in each engine at
   320px, 768px and 1280px, in each color scheme (dark and light, emulated via Playwright's
   `colorScheme` option, #470 — the site ships two palettes selected by the OS
   color-scheme preference, and the gate used to render only the light one, so a
@@ -430,6 +438,14 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `llms.txt` resolves to a committed file, with a `#fragment` on a Markdown target (or
   on the document itself) naming a heading that file renders, slugged as GitHub does.
   Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/agenda-archive.test.mjs` — static gate over the meeting-record
+  archive: every committed notes page (`index.html` in a dated folder under `agenda/`) follows the
+  `YYYY-MM-DD` permalink scheme, every notes page is listed on `agenda/index.html` and every
+  archive entry on that page resolves to a committed notes page (so a meeting
+  archived without its index entry — or an index entry pointing at nothing — fails
+  instead of shipping a broken record), and the index links the live Google Doc that
+  remains the editing surface between meetings. Each rule has a fixture self-test.
+  Zero dependencies.
 - `node --test scripts/page-404.test.mjs` — static gate over the custom error page, which
   `page-meta.test.mjs` deliberately skips. GitHub Pages serves `/404.html` for every unknown
   path at any depth, so the page must live at the repository root and nowhere else, keep
@@ -790,7 +806,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   publishes to be present and non-empty — the content pages (`index.html`,
   `projects/index.html`, `integrations/index.html`, `stories/index.html`, `news/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
-  `.well-known/security.txt` and every committed file under `assets/`. A Jekyll or
+  `.well-known/security.txt`, every committed file under `assets/` and every
+  committed file under `agenda/` (the meeting-record archive index plus one
+  dated notes page per meeting). A Jekyll or
   `github-pages` gem change, or a config construct, that silently skips or excludes
   a file — no build error, just a missing output — therefore fails the check instead
   of surfacing only as a missing page on the live deployment up to 6 hours later
@@ -805,8 +823,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   transformation is a deliberate reviewed edit rather than silent drift; the
   presence and non-empty checks still apply to allowlisted files. The content pages
   and root assets are pinned in the gate's
-  `ROOT_ARTIFACTS` list; the MAP pages and `assets/` files are derived from the
-  tree. `--list` prints the expected artifacts. Needs a built `_site/` (CI-only in
+  `ROOT_ARTIFACTS` list; the MAP pages, `assets/` files and `agenda/` files are
+  derived from the tree. `--list` prints the expected artifacts. Needs a built `_site/` (CI-only in
   practice; there is no local build step).
 - `scripts/check-build-output.test.sh` — fixture-based self-test of the
   build-output gate; runs offline against throwaway trees (a small `MAP`, an
@@ -821,7 +839,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   gate's expected-artifact list to this repository's actual tree — every root
   artifact exists, every committed top-level page and every root directory's
   `index.html` is asserted, and the list size matches the root artifacts plus MAP
-  pages plus assets — so a new content page fails the self-test until it joins
+  pages plus assets plus the `agenda/` meeting-record pages — so a new content
+  page fails the self-test until it joins
   `ROOT_ARTIFACTS`, and pins the gate's `TRANSFORMED_ALLOWLIST` empty, so
   extending it is a deliberate edit that must also update the pin.
 - `node --test scripts/redirect-targets.test.mjs` — static gate over what a browser makes
@@ -1027,7 +1046,7 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
-pages, `/accessibility/`, `/news/`, a sample of the shortcut redirects, `/404.html` and the
+pages, `/accessibility/`, `/news/`, `/agenda/`, a sample of the shortcut redirects, `/404.html` and the
 /software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
 bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
@@ -1051,13 +1070,15 @@ section that carries the org's external proof points (issue #510; oEmbed answers
 an available video and 400 for a nonexistent one).
 The same job also probes each shortcut redirect's destination — the external URL the
 committed redirect page's meta-refresh sends visitors to (the docs site, the GitHub org,
-the Discord invite, the Google Group, the meeting agenda and calendar), derived from the
+the Discord invite, the Google Group, the meeting invite and calendar), derived from the
 committed pages so a retargeted shortcut cannot rot the list — and fails unless that
 destination answers one of the statuses the workflow's `DEST_STATUS_ALLOW` allowlist
-declares for it, so an expired Discord invite or a moved Google document shows red
+declares for it, so an expired Discord invite or a renamed YouTube channel shows red
 within one 6-hour probe instead of waiting for the weekly link check, which is the only
 place destination reachability was checked before (and only as a warning on PRs)
-(issue #487).
+(issue #487). The live meeting doc is no longer a shortcut destination — `/agenda` is a
+content page — so the doc's own reachability is checked only by the weekly link check,
+through the live-doc links on `/agenda/`.
 The job also fetches the insecure origin `http://hivecommons.dev/`
 and fails unless it answers with the 301/308 redirect to the https site that Pages gives
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure

@@ -15,8 +15,10 @@
 # The expected set is pinned to the committed tree: the content pages and root
 # text assets are listed in ROOT_ARTIFACTS below (scripts/check-build-output.test.sh
 # fails until a new content page joins that list), while every make-redirects.sh
-# MAP page and every file under assets/ is derived from the tree, so a new
-# shortcut or asset is covered without an edit here.
+# MAP page, every file under assets/ and every file under agenda/ (the
+# meeting-record archive: its index plus one dated notes page per meeting) is
+# derived from the tree, so a new shortcut, asset or archived meeting is
+# covered without an edit here.
 #
 # Presence is not content, though (#475): every other gate — the static page
 # gates, the harness tests, even the real-browser viewport job's local server —
@@ -84,6 +86,7 @@ expected_artifacts() {
   for rel in "${ROOT_ARTIFACTS[@]}"; do printf '%s\n' "$rel"; done
   for path in "${map_pages[@]}"; do printf '%s\n' "$path/index.html"; done
   [[ -d assets ]] && find assets -type f | sort
+  [[ -d agenda ]] && find agenda -type f | sort
   return 0
 }
 
