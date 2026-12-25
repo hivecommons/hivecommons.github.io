@@ -420,3 +420,14 @@ for (const n of readdirSync(RUNBOOKS).filter((f) => f.endsWith(".md")).sort()) d
 test("README.md and runbooks/*.md agree with links.yml (name, jobs, run conditions, schedule, external link warnings)", () => {
   assert.deepEqual(docProblems(yaml, { docs, checkLinks: readFileSync(CHECK_LINKS, "utf8") }), [], "fix the prose to match the workflow, or update both deliberately");
 });
+
+test("every alert issue title in links.yml is named in a runbook", () => {
+  const titles = [...yaml.matchAll(/^\s*title="([^"]+)"$/gm)].map((m) => m[1]);
+  assert.ok(titles.length > 0, "no alert titles parsed from links.yml");
+  const runbooks = readdirSync(RUNBOOKS)
+    .filter((f) => f.endsWith(".md"))
+    .map((f) => readFileSync(join(RUNBOOKS, f), "utf8"))
+    .join("\n")
+    .replace(/\s+/g, " ");
+  assert.deepEqual([...new Set(titles)].filter((t) => !runbooks.includes(`\`${t}\``)), []);
+});

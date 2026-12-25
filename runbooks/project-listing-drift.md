@@ -33,6 +33,10 @@ hides the next genuinely missing project too.
 
 ## The job is red
 
+On a scheduled run the workflow's `monthly-and-drift-alert` job also opens, or comments
+on, the issue `scheduled jobs: listing drift or story solicitation failing`. It does
+not close itself: close it by hand once a later run of the job it reported is green.
+
 The job fails only when it could not determine the answer: the GitHub API request for the
 org's repositories (or a release probe) failed, or `projects/index.html` / `llms.txt` no longer
 parse — an empty or missing `#projects` carousel or `## Projects` heading leaves the listing empty,
