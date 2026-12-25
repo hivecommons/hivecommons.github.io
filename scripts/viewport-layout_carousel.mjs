@@ -14,6 +14,10 @@ import { HERO } from "./viewport-layout_hero.mjs";
 // the reach assertions follow the page it renders on. The selectors are the
 // ones the inline script queries (page-markup.test.mjs pins them to the
 // markup, so a renamed attribute fails the fast suite before this gate runs).
+// `dots` names the wrap the page's inline script fills with one button per
+// slide, in slide order; the reach step clicks its first button to start the
+// count from the first slide (#581), so the #408 arithmetic cannot inherit
+// whatever the context's earlier steps left behind.
 export const CAROUSEL = {
   page: "projects/index.html",
   viewportNames: ["tablet", "desktop"],
@@ -21,6 +25,7 @@ export const CAROUSEL = {
   track: "[data-car-track]",
   slide: "[data-slide]",
   next: "[data-car-next]",
+  dots: "[data-car-dots]",
   currentClass: "is-current",
   settleMs: 250,
 };
@@ -100,16 +105,28 @@ export const MOTION = {
 // that does not scroll (narrow viewports lay the slides out whole) has nothing
 // to reach, so it is not asserted. `reach` is what the browser reports after
 // clicking Next through every slide:
-//   { scrollable, slideCount, current, scrollLeft, maxScrollLeft, scrolls }
+//   { scrollable, slideCount, current, scrollLeft, maxScrollLeft, scrolls,
+//     startCurrent, startScrollLeft, resetCurrent, resetScrollLeft }
 // where `scrolls` counts the track's scroll events during the click-through —
-// the signal engineWithheldScrolls reads.
+// the signal engineWithheldScrolls reads — and the start/reset fields carry
+// where the context left the carousel and where the step's first-dot reset
+// then put it (#581). They are absent from reports that measure no
+// click-through from the first slide (the default-motion step's reach); a
+// count that verifiably began past the first slide is named in the problem,
+// so a red log says the #408 arithmetic itself is in doubt.
 export function carouselProblems(page, viewport, reach) {
   if (!reach.scrollable) return [];
   const problems = [];
   const last = reach.slideCount - 1;
   if (reach.current !== last) {
+    // A count that began past the first slide says so (#581): the first-dot
+    // reset did not take, so the short reach may measure the harness rather
+    // than the page — the assertion stands either way, unsoftened.
+    const beganOffFirst = Number.isInteger(reach.resetCurrent) && reach.resetCurrent > 0
+      ? ` — the count began on slide ${reach.resetCurrent + 1}, not the first, so the reset to the first slide did not take (#581)`
+      : "";
     problems.push(
-      `${page} at a ${viewport.width}px viewport: after clicking Next through every slide the current slide is ${reach.current}, never the last (${last}) — the carousel cannot reach its last slides (the #408 shape)`,
+      `${page} at a ${viewport.width}px viewport: after clicking Next through every slide the current slide is ${reach.current}, never the last (${last}) — the carousel cannot reach its last slides (the #408 shape)${beganOffFirst}`,
     );
   }
   if (reach.scrollLeft < reach.maxScrollLeft - 1) {

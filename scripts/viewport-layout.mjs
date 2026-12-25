@@ -17,7 +17,11 @@
 //      (would have caught #408), re-measured once in a fresh context when the
 //      engine performed none of the scrolls the page's clicks requested, so a
 //      transient headless-engine fault cannot fail the gate as a page
-//      regression (#578);
+//      regression (#578), and counted from the first slide — the step clicks
+//      the carousel's first dot and settles before the click-through and
+//      records where the context had left the carousel, so the count cannot
+//      inherit what the Tab walk's focusin or a late callback left behind
+//      (#581);
 //   3. the Share-your-story dialog on /stories/ opens at a real visible size,
 //      shows its validation state, and produces the prefilled issue URL the
 //      stub-DOM test pins (#435) — the dialog's script is otherwise exercised
@@ -493,11 +497,38 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               const maxScrollLeft = track.scrollWidth - track.clientWidth;
               const reach = { scrollable: maxScrollLeft > 1, slideCount: slides.length, current: -1, scrollLeft: track.scrollLeft, maxScrollLeft, scrolls: 0 };
               if (!reach.scrollable) return reach;
+              // The evidence the #581 false report lacked: the slide and scroll
+              // position this same context's earlier steps left the carousel
+              // on, read before this step touches anything. The Tab walk can
+              // focus a card (the page script's focusin handler goTo()s it
+              // into view), and a late scroll-sync or IntersectionObserver
+              // callback can move `current` after it, so a short reach is only
+              // meaningful relative to where the count started.
+              reach.startCurrent = slides.findIndex((slide) => slide.classList.contains(car.currentClass));
+              reach.startScrollLeft = track.scrollLeft;
+              // Start the count from the first slide (#581): click the first
+              // dot — the page script builds one button per slide, in slide
+              // order, and a click goTo()s that slide — and settle, so the
+              // click-through's slides.length - 1 Next clicks end on the last
+              // slide wherever the carousel began. goTo() wraps modulo
+              // slides.length, so counting on from a mid-track slide ends
+              // short of the last by exactly that offset with no page
+              // regression at all. Best effort: with no dots to click (the
+              // page script never booted) no slide carries the current class
+              // either, and the count below reports current -1.
+              const firstDot = document.querySelector(`${car.dots} button`);
+              if (firstDot) {
+                firstDot.click();
+                await new Promise((settled) => setTimeout(settled, car.settleMs));
+              }
+              reach.resetCurrent = slides.findIndex((slide) => slide.classList.contains(car.currentClass));
+              reach.resetScrollLeft = track.scrollLeft;
               // The signal engineWithheldScrolls reads (#578): every scroll
-              // event the track fires during the click-through, so a report
-              // can tell a page that scrolled but fell short (the #408 shape)
-              // from an engine that performed none of the scrolls the page's
-              // clicks requested.
+              // event the track fires during the click-through — the listener
+              // attaches after the reset so the reset's own scroll does not
+              // count — so a report can tell a page that scrolled but fell
+              // short (the #408 shape) from an engine that performed none of
+              // the scrolls the page's clicks requested.
               track.addEventListener("scroll", () => { reach.scrolls++; }, { passive: true });
               const next = document.querySelector(car.next);
               for (let i = 1; i < slides.length; i++) {
@@ -509,7 +540,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               reach.scrollLeft = track.scrollLeft;
               return reach;
             }, carousel);
-            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px, ${reach.scrolls} scroll(s) fired`);
+            // The start/reset evidence rides the log line, so the next false
+            // report of this shape (#581) carries where the count began
+            // without console archaeology.
+            const began = reach.startCurrent === undefined
+              ? ""
+              : `, the count starting from slide ${reach.resetCurrent + 1} at ${reach.resetScrollLeft}px (this context had left the carousel on slide ${reach.startCurrent + 1} at ${reach.startScrollLeft}px)`;
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px, ${reach.scrolls} scroll(s) fired${began}`);
             return reach;
           },
           // The story dialog's keyboard operation (#506): opens the dialog,
