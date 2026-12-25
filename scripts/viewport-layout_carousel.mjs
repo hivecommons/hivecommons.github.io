@@ -100,7 +100,9 @@ export const MOTION = {
 // that does not scroll (narrow viewports lay the slides out whole) has nothing
 // to reach, so it is not asserted. `reach` is what the browser reports after
 // clicking Next through every slide:
-//   { scrollable, slideCount, current, scrollLeft, maxScrollLeft }
+//   { scrollable, slideCount, current, scrollLeft, maxScrollLeft, scrolls }
+// where `scrolls` counts the track's scroll events during the click-through —
+// the signal engineWithheldScrolls reads.
 export function carouselProblems(page, viewport, reach) {
   if (!reach.scrollable) return [];
   const problems = [];
@@ -116,6 +118,27 @@ export function carouselProblems(page, viewport, reach) {
     );
   }
   return problems;
+}
+
+// Whether a reach report shows the engine performing none of the scrolls the
+// page's clicks requested (#578): the click handlers demonstrably ran (a throw
+// would have failed the step, and the runtime-error collector stays empty),
+// yet the track fired no scroll event at all, so the position the report reads
+// is the one the preceding steps left and the short reach it reports is the
+// harness, not the page. Headless WebKit does this intermittently — twice in
+// the gate's history it dropped every one of the eleven programmatic
+// `track.scrollTo` calls a click-through made, in one cell only (1280px, dark
+// scheme), while the same engine at the same width passed in the other scheme
+// seconds later and Chromium and Firefox passed everywhere; a real #408
+// regression scrolls part-way (the original scrolled to the cap and stuck
+// mid-track), so its report carries scrolls. This is the same measurement
+// class that keeps Firefox out of MOTION.projectsEngines — "a reach or pause
+// measurement would report the harness, not the page" — but transient rather
+// than per-engine, so the caller re-measures instead of skipping. A report
+// without a `scrolls` count (the default-motion step's reach, whose scroll
+// events the smooth-scroll path fires differently) is never flagged.
+export function engineWithheldScrolls(reach) {
+  return reach.scrollable && reach.scrolls === 0;
 }
 
 // One problem per way the default-motion render can fail (#491). `flow` is
