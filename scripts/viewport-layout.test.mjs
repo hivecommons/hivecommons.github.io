@@ -544,6 +544,33 @@ test("engineWithheldScrolls: a scrollable track that fired no scroll is the harn
   );
 });
 
+test("carouselProblems: a count that began on the first slide keeps the plain #408 shape; one that began past it is named (#581)", () => {
+  const viewport = VIEWPORTS[2];
+  // The #581 false report's shape, now carrying the start/reset evidence the
+  // step records: nine scrolls fired and the count verifiably from the first
+  // slide — a short reach is then the page's own regression, and the problem
+  // stands exactly as before, no softer.
+  const counted = { scrollable: true, slideCount: 12, current: 1, scrollLeft: 336, maxScrollLeft: 2928, scrolls: 9, startCurrent: 1, startScrollLeft: 336, resetCurrent: 0, resetScrollLeft: 0 };
+  const problems = carouselProblems("projects/index.html", viewport, counted);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /current slide is 1, never the last \(11\) — the carousel cannot reach its last slides \(the #408 shape\)$/);
+  // A count the first-dot reset could not put on the first slide says so, so
+  // the red log itself carries where the count began.
+  const unreset = carouselProblems("projects/index.html", viewport, { ...counted, resetCurrent: 3, resetScrollLeft: 1008 });
+  assert.match(unreset[0], /the count began on slide 4, not the first, so the reset to the first slide did not take \(#581\)/);
+  // Reports without the fields (the default-motion step's reach, which
+  // measures no first-slide count) keep the plain message.
+  assert.doesNotMatch(
+    carouselProblems("projects/index.html", viewport, { scrollable: true, slideCount: 12, current: 6, scrollLeft: 2016, maxScrollLeft: 2928, scrolls: 7 })[0],
+    /the count began on/,
+  );
+  // A script that never booted marks no slide current at all: the reset
+  // recorded that too, and the problem names the unread slide rather than a
+  // bogus "slide 0".
+  const dead = carouselProblems("projects/index.html", viewport, { ...counted, current: -1, resetCurrent: -1 });
+  assert.match(dead[0], /current slide is -1, never the last \(11\) — the carousel cannot reach its last slides \(the #408 shape\)$/);
+});
+
 test("dialogProblems: a clean flow reports nothing", () => {
   assert.deepEqual(dialogProblems(STORY_DIALOG.page, VIEWPORTS[0], cleanDialogFlow()), []);
 });
@@ -1524,11 +1551,44 @@ test("live tree: the gate renders committed pages and queries the carousel selec
   // there (#444).
   assert.ok(PAGES.includes("404.html"), "404.html is the site's third self-styled content page — the gate must render it");
   const carouselPage = readFileSync(join(ROOT, CAROUSEL.page), "utf8");
-  for (const selector of [CAROUSEL.root, CAROUSEL.track, CAROUSEL.slide, CAROUSEL.next]) {
+  for (const selector of [CAROUSEL.root, CAROUSEL.track, CAROUSEL.slide, CAROUSEL.next, CAROUSEL.dots]) {
     assert.ok(carouselPage.includes(selector.slice(1, -1)), `${CAROUSEL.page} no longer carries ${selector}`);
   }
   assert.ok(carouselPage.includes(`classList.toggle('${CAROUSEL.currentClass}'`), "the projects script no longer marks its current slide");
   assert.ok(PAGES.includes(CAROUSEL.page), "the carousel page must be one the gate renders");
+});
+
+test("live tree: the carousel reach's first-dot reset relies on the dot controls the page script builds (#581)", () => {
+  const carouselPage = readFileSync(join(ROOT, CAROUSEL.page), "utf8");
+  // The dots are built by the page's inline script, one button per slide in
+  // slide order, and clicking one goes to that slide — the contract the reach
+  // step's reset relies on when it clicks the first to start its count from
+  // the first slide. If the script's shape changes, the reset's assumption
+  // (the wrap's first button is the first slide's) must be re-checked, not
+  // silently kept.
+  assert.ok(carouselPage.includes("var dots = slides.map(function (slide, i) {"), "the projects script no longer builds one dot per slide");
+  assert.ok(carouselPage.includes("dotsWrap.appendChild(b);"), "the projects script no longer appends its dots to the dots wrap in slide order");
+  assert.ok(carouselPage.includes("b.addEventListener('click', function () { goTo(i, true); });"), "clicking a dot no longer goes to that dot's slide");
+});
+
+test("live tree: the carousel reach records where it arrived, resets to the first slide, and counts only after it (#581)", () => {
+  // The reach step's reset lives inside the real-browser driver's in-page
+  // evaluate, which no fake driver can execute — so its order is pinned to
+  // the entry's source: the arrival state is read first (the evidence the
+  // false report lacked), the first dot is clicked and settled before the
+  // Next click-through, and the scroll counter attaches after the reset so
+  // `scrolls` still counts only the click-through (#578's signal).
+  const entry = readFileSync(join(ROOT, "scripts", "viewport-layout.mjs"), "utf8");
+  const reach = entry.slice(entry.indexOf("async carouselReach(carousel) {"), entry.indexOf("async dialogKeyboardFlow"));
+  assert.ok(reach.includes("reach.startCurrent") && reach.includes("reach.startScrollLeft"), "the reach step must record the slide and scrollLeft it arrived at");
+  assert.ok(reach.includes("reach.resetCurrent") && reach.includes("reach.resetScrollLeft"), "the reach step must record where its first-dot reset put the carousel");
+  const reset = reach.indexOf("car.dots");
+  const counter = reach.indexOf('addEventListener("scroll"');
+  const clickThrough = reach.indexOf("car.next");
+  assert.ok(reach.includes("reach.scrolls"), "the reach step must still count the click-through's scrolls");
+  assert.ok(reset !== -1 && counter !== -1 && clickThrough !== -1, "the reach step no longer carries the reset, the scroll counter and the click-through");
+  assert.ok(reset < clickThrough, "the first-dot reset must run before the Next click-through");
+  assert.ok(reset < counter, "the scroll counter must attach after the reset, so the reset's own scroll is not counted");
 });
 
 test("live tree: every committed content page is in PAGES, and no redirect shortcut is", () => {
