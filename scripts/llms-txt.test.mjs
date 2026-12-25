@@ -713,6 +713,7 @@ export const SURFACE_ANCHORS = [
   { surface: "contributor stories", anchor: />Stories<\/a>/ },
   { surface: "software factory walkthrough", anchor: />Open full screen/ },
   { surface: "hosted Hive request (primary CTA)", anchor: />Request a Hive/ },
+  { surface: "code contribution guide", anchor: />Contribute to Hive<\/a>/ },
 ];
 
 test("fixture: anchorHref returns the first matching anchor's decoded, absolutized href", () => {

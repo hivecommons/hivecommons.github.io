@@ -66,6 +66,7 @@ Video overview, How Hive works: https://www.youtube.com/watch?v=uo1KGTyJJyU
 - [Meeting agenda and notes](https://hivecommons.dev/agenda)
 - [Meeting recordings](https://hivecommons.dev/tv)
 - [Documentation](https://docs.hivecommons.dev)
+- [Contribute to Hive](https://github.com/hivecommons/hive/blob/HEAD/CONTRIBUTING.md)
 - [Roadmap and release lines](https://docs.hivecommons.dev/docs/hive/roadmap)
 - [Governance, maintainers and security policy](https://github.com/hivecommons/.github/blob/HEAD/GOVERNANCE.md)
 
