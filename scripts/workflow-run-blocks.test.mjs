@@ -2,8 +2,9 @@
 // Static gate over the workflow-embedded bash that runs only when something is
 // already broken (#457): the `availability-alert` and `weekly-alert` jobs in
 // .github/workflows/links.yml, the `analysis-alert` / `analysis-recovered`
-// pair in .github/workflows/scorecard.yml and the `close-linked-issues-alert` /
-// `close-linked-issues-recovered` pair in
+// pair in .github/workflows/scorecard.yml, the `refresh-alert` /
+// `refresh-recovered` pair in .github/workflows/news.yml and the
+// `close-linked-issues-alert` / `close-linked-issues-recovered` pair in
 // .github/workflows/close-linked-issues.yml — a red scheduled run is emailed
 // only to whoever last edited the cron, and a red close-linked-issues run is
 // attached to an already-merged PR, so the tracking issue those jobs open or
@@ -985,6 +986,14 @@ test("scorecard.yml analysis-alert holds the outage-alert contract", () => {
 
 test("scorecard.yml analysis-recovered holds the alert-recovery contract", () => {
   assert.deepEqual(recoveryJobProblems(scorecardYaml, { job: "analysis-recovered", needs: ["analysis"] }), []);
+});
+
+test("news.yml refresh-alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(newsYaml, { job: "refresh-alert", needs: ["refresh"] }), []);
+});
+
+test("news.yml refresh-recovered holds the alert-recovery contract", () => {
+  assert.deepEqual(recoveryJobProblems(newsYaml, { job: "refresh-recovered", needs: ["refresh"] }), []);
 });
 
 test("fossa.yml policy-test fallback holds its contract", () => {
