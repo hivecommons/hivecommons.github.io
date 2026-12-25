@@ -14,7 +14,10 @@
 //   1. no horizontal overflow — documentElement.scrollWidth stays within the
 //      viewport (would have caught #364);
 //   2. the projects carousel reaches its last slide wherever its track scrolls
-//      (would have caught #408);
+//      (would have caught #408), re-measured once in a fresh context when the
+//      engine performed none of the scrolls the page's clicks requested, so a
+//      transient headless-engine fault cannot fail the gate as a page
+//      regression (#578);
 //   3. the Share-your-story dialog on /stories/ opens at a real visible size,
 //      shows its validation state, and produces the prefilled issue URL the
 //      stub-DOM test pins (#435) — the dialog's script is otherwise exercised
@@ -158,7 +161,7 @@ import {
   runtimeErrorProblems,
   schemeProblems,
 } from "./viewport-layout_engines.mjs";
-import { CAROUSEL, MOTION, carouselProblems, motionProblems } from "./viewport-layout_carousel.mjs";
+import { CAROUSEL, MOTION, carouselProblems, engineWithheldScrolls, motionProblems } from "./viewport-layout_carousel.mjs";
 import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, noJsProblems } from "./viewport-layout_hero.mjs";
 
 // Renders every page at every viewport in every engine and color scheme
@@ -173,8 +176,12 @@ import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmPr
 // dialog open (a second showModal() would throw), and the pointer tablist
 // flow's synthetic click lands focus on the tab it activated, past which a
 // forward Tab walk cannot reach the tablist. The keyboard
-// steps are skipped entirely when `keyboard` is null. After each engine's
-// matrix, `driver.openMotionPage(page, viewport, engine, motion)` resolves to
+// steps are skipped entirely when `keyboard` is null. A carousel reach that
+// reports problems while the engine performed none of the scrolls the page's
+// clicks requested is re-measured once through a second `openPage` of the
+// same combination (#578) — the re-measured problems replace the first pass's.
+// After each engine's matrix, `driver.openMotionPage(page, viewport, engine,
+// motion)` resolves to
 // a handle with `motionFlow(motion)`, `runtimeErrors()` and `close()` for the
 // default-motion render (#491) — skipped when the motion config's page,
 // viewport or scheme is configured away, or when `motion` is null. After the
@@ -214,7 +221,32 @@ export async function runGate(
               problems.push(...forEngine(focusVisibilityProblems(page, viewport, await handle.focusWalk(keyboard))));
             }
             if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
-              problems.push(...forEngine(carouselProblems(page, viewport, await handle.carouselReach(carousel))));
+              let reach = await handle.carouselReach(carousel);
+              let found = carouselProblems(page, viewport, reach);
+              // A short reach that comes with none of the scrolls the page's
+              // clicks requested is a measurement about the harness, not the
+              // page (#578): re-measure once in a fresh context of the same
+              // combination. A real #408 regression scrolls part-way, so it
+              // fails both passes and stays reported; the transient engine
+              // fault passes the second, which is then the measurement that
+              // counts — the #518 probe-retry precedent: a transient fault
+              // does not fail the gate, it is named. The re-measured problems
+              // replace the first pass's either way, so a regression that
+              // holds is reported once, from the confirming pass.
+              if (found.length && engineWithheldScrolls(reach)) {
+                console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: the track fired no scroll during the click-through — the engine withheld the page's scrolls (#578), re-measuring in a fresh context`);
+                const redo = await driver.openPage(page, viewport, engine, scheme);
+                try {
+                  reach = await redo.carouselReach(carousel);
+                  found = carouselProblems(page, viewport, reach);
+                  if (!found.length) {
+                    console.log(`::warning::[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: the carousel reach failed on a withheld-scrolls first pass and passed only after a re-measure in a fresh context — a transient engine fault, not a clean first-try pass (#578)`);
+                  }
+                } finally {
+                  await redo.close();
+                }
+              }
+              problems.push(...forEngine(found));
             }
             if (keyboard && page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
               problems.push(...forEngine(dialogKeyboardProblems(page, viewport, await handle.dialogKeyboardFlow(storyDialog), storyDialog)));
@@ -459,8 +491,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               const track = root.querySelector(car.track);
               const slides = Array.from(root.querySelectorAll(car.slide));
               const maxScrollLeft = track.scrollWidth - track.clientWidth;
-              const reach = { scrollable: maxScrollLeft > 1, slideCount: slides.length, current: -1, scrollLeft: track.scrollLeft, maxScrollLeft };
+              const reach = { scrollable: maxScrollLeft > 1, slideCount: slides.length, current: -1, scrollLeft: track.scrollLeft, maxScrollLeft, scrolls: 0 };
               if (!reach.scrollable) return reach;
+              // The signal engineWithheldScrolls reads (#578): every scroll
+              // event the track fires during the click-through, so a report
+              // can tell a page that scrolled but fell short (the #408 shape)
+              // from an engine that performed none of the scrolls the page's
+              // clicks requested.
+              track.addEventListener("scroll", () => { reach.scrolls++; }, { passive: true });
               const next = document.querySelector(car.next);
               for (let i = 1; i < slides.length; i++) {
                 next.click();
@@ -471,7 +509,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               reach.scrollLeft = track.scrollLeft;
               return reach;
             }, carousel);
-            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px`);
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel current slide ${reach.current + 1}/${reach.slideCount}, scrolled ${reach.scrollLeft}/${reach.maxScrollLeft}px, ${reach.scrolls} scroll(s) fired`);
             return reach;
           },
           // The story dialog's keyboard operation (#506): opens the dialog,

@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -277,13 +277,18 @@ function fakeDriver(scripted = {}) {
         },
         async carouselReach() {
           carouselAsked.push(key);
+          // An array scripts one behaviour per call, consumed in order, so a
+          // test can fail the first measurement and pass its #578 re-measure;
+          // a single object scripts every call.
+          const scripted = Array.isArray(behaviour.carousel) ? behaviour.carousel.shift() : behaviour.carousel;
           return (
-            behaviour.carousel ?? {
+            scripted ?? {
               scrollable: true,
               slideCount: 9,
               current: 8,
               scrollLeft: 2208,
               maxScrollLeft: 2208,
+              scrolls: 8,
             }
           );
         },
@@ -523,6 +528,20 @@ test("carouselProblems: a track that cannot reach its last slides is the #408 sh
   // A carousel whose script never booted marks no slide current at all.
   assert.match(carouselProblems("index.html", viewport, { ...clean, current: -1 })[0], /current slide is -1, never the last \(8\)/);
   assert.equal(carouselProblems("index.html", viewport, { ...clean, current: 6, scrollLeft: 1920 }).length, 2);
+});
+
+test("engineWithheldScrolls: a scrollable track that fired no scroll is the harness shape; a scrolling, unscrollable or uncounted track is not", () => {
+  // The #578 report: eleven clicks, zero scrolls, the track still where the
+  // preceding steps left it.
+  const withheld = { scrollable: true, slideCount: 12, current: 1, scrollLeft: 336, maxScrollLeft: 2928, scrolls: 0 };
+  assert.equal(engineWithheldScrolls(withheld), true);
+  assert.equal(engineWithheldScrolls({ ...withheld, scrolls: 11 }), false, "a track that scrolled reports the page, not the harness");
+  assert.equal(engineWithheldScrolls({ ...withheld, scrollable: false }), false, "an unscrollable track has nothing to measure");
+  assert.equal(
+    engineWithheldScrolls({ scrollable: true, slideCount: 12, current: 11, scrollLeft: 2928, maxScrollLeft: 2928 }),
+    false,
+    "the default-motion step's reach carries no scroll count and is never flagged",
+  );
 });
 
 test("dialogProblems: a clean flow reports nothing", () => {
@@ -979,6 +998,55 @@ test("runGate: the carousel is asserted only on its page, and only at the widths
     driver.carouselAsked,
     ENGINES.flatMap((engine) => CAROUSEL.viewportNames.flatMap((name) => SCHEMES.map((scheme) => `${engine.name}:${CAROUSEL.page}@${name}:${scheme}`))),
   );
+});
+
+test("runGate: a carousel reach the engine withheld is re-measured in a fresh context, and a clean second pass names the transient fault instead of failing (#578)", async (t) => {
+  // The failing CI shape: every Next click's programmatic scrollTo dropped by
+  // headless WebKit, the track still at the offset the Tab walk left it, in
+  // one cell only — while the same engine, width and scheme family passed in
+  // the runs around it. The re-measure must be the measurement that counts.
+  const key = `webkit:${CAROUSEL.page}@desktop:dark`;
+  const driver = fakeDriver({
+    [key]: {
+      carousel: [
+        { scrollable: true, slideCount: 12, current: 1, scrollLeft: 336, maxScrollLeft: 2928, scrolls: 0 },
+        { scrollable: true, slideCount: 12, current: 11, scrollLeft: 2928, maxScrollLeft: 2928, scrolls: 11 },
+      ],
+    },
+  });
+  const logged = [];
+  t.mock.method(console, "log", (...args) => logged.push(args.join(" ")));
+  assert.deepEqual(await runGate(driver), [], "the re-measured pass is the measurement that counts");
+  assert.equal(driver.carouselAsked.filter((asked) => asked === key).length, 2, "the combination is measured twice");
+  assert.equal(driver.opened.filter((opened) => opened === key).length, 2, "the re-measure opens a fresh context of the same combination");
+  assert.equal(driver.closed.filter((closed) => closed === key).length, 2, "the fresh context is closed too");
+  assert.ok(logged.some((line) => line.includes("the engine withheld the page's scrolls") && line.includes("re-measuring in a fresh context")), "the re-measure is named");
+  assert.ok(logged.some((line) => line.startsWith("::warning::") && line.includes("passed only after a re-measure")), "a pass that holds only after the retry warns, the #518 probe-retry precedent");
+});
+
+test("runGate: a carousel reach the engine withheld on both passes stays reported, from the confirming pass (#578)", async (t) => {
+  const key = `webkit:${CAROUSEL.page}@desktop:dark`;
+  const withheld = { scrollable: true, slideCount: 12, current: 1, scrollLeft: 336, maxScrollLeft: 2928, scrolls: 0 };
+  const driver = fakeDriver({ [key]: { carousel: [{ ...withheld }, { ...withheld }] } });
+  const logged = [];
+  t.mock.method(console, "log", (...args) => logged.push(args.join(" ")));
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 2, "a short reach that holds across the re-measure is still the gate's problem");
+  assert.match(problems[0], /^\[webkit\] projects\/index\.html at a 1280px viewport: after clicking Next through every slide the current slide is 1, never the last \(11\)/);
+  assert.match(problems[1], /^\[webkit\] projects\/index\.html at a 1280px viewport: the carousel track stopped at 336px of its 2928px maximum scroll/);
+  assert.equal(driver.opened.filter((opened) => opened === key).length, 2, "the re-measure ran");
+  assert.ok(!logged.some((line) => line.startsWith("::warning::")), "no warning: nothing passed only after the retry");
+});
+
+test("runGate: a short reach whose track scrolled is the page's own #408 shape — no re-measure softens it", async () => {
+  const key = `chromium:${CAROUSEL.page}@desktop:dark`;
+  const driver = fakeDriver({
+    [key]: { carousel: { scrollable: true, slideCount: 12, current: 6, scrollLeft: 2016, maxScrollLeft: 2928, scrolls: 7 } },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /^\[chromium\] projects\/index\.html at a 1280px viewport: after clicking Next through every slide the current slide is 6, never the last \(11\)/);
+  assert.equal(driver.opened.filter((opened) => opened === key).length, 1, "a reach that scrolled is measured once");
 });
 
 test("runGate: the story dialog is driven only on its page, at every width in the matrix", async () => {
