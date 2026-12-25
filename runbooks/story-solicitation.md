@@ -102,6 +102,10 @@ everyone says yes.
 
 ## The job is red
 
+On a scheduled run the workflow's `monthly-and-drift-alert` job also opens, or comments
+on, the issue `scheduled jobs: listing drift or story solicitation failing`. It does
+not close itself: close it by hand once a later run of the job it reported is green.
+
 A red `story-solicitation` job delays nothing user-facing: the board issue is
 internal data, and the page is untouched. Read the failing step's log:
 

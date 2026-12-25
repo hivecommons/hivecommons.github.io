@@ -163,9 +163,11 @@ below will find no scheduled run for it until then.
 4. Active, fresh, but concluded in failure: the schedule fires and the run is red. Open
    the tracking issue the workflow's alert job holds open (`availability: live-site
    probe failing`, `link check: weekly scheduled run failing`, `scorecard: weekly
-   scheduled run failing` or `news refresh: weekly scheduled run failing`), read that
+   scheduled run failing`, `news refresh: weekly scheduled run failing` or
+   `scheduled jobs: listing drift or story solicitation failing`), read that
    failed run's log, and fix forward. The job stays
    red until a scheduled run goes green, the same recovery the tracking issue waits on.
+   The last of these does not close itself: close it by hand.
    For `news.yml`, also follow
    [the News refresh runbook](news-refresh-failure.md).
 5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
