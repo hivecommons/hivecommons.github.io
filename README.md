@@ -1148,6 +1148,11 @@ recovery jobs are gated `if: success() && github.event_name == 'schedule'` — a
 manual dispatch does not close what a scheduled failure opened, and a green pull
 request or push run cannot close it either.
 
+The `listing-drift` and `story-solicitation` jobs are outside `weekly-alert`;
+when either fails on a schedule, `monthly-and-drift-alert` opens or comments on
+one issue titled `scheduled jobs: listing drift or story solicitation failing`,
+which is closed by hand after a green run.
+
 Both alerts need a scheduled run to happen. GitHub disables a public repository's
 scheduled workflows after 60 days without repository activity, and a workflow can be
 disabled by hand, and then nothing runs and nothing alerts. So on pushes to `main`

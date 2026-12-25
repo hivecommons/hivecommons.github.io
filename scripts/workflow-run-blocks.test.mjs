@@ -967,6 +967,10 @@ test("links.yml weekly-alert holds the outage-alert contract", () => {
   assert.deepEqual(alertJobProblems(linksYaml, { job: "weekly-alert", needs: ["build", "gem-drift", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
+test("links.yml monthly-and-drift-alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(linksYaml, { job: "monthly-and-drift-alert", needs: ["listing-drift", "story-solicitation"] }), []);
+});
+
 test("links.yml availability-recovered holds the alert-recovery contract", () => {
   assert.deepEqual(recoveryJobProblems(linksYaml, { job: "availability-recovered", needs: ["availability"] }), []);
 });

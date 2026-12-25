@@ -848,3 +848,32 @@ jobs:
           if [ -n "$number" ]; then
             gh issue close "$number" --comment "Recovered: the weekly scheduled link check passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
           fi
+
+  monthly-and-drift-alert:
+    # listing-drift and story-solicitation run only on a schedule or manual
+    # dispatch and are outside weekly-alert's `needs`, so a red scheduled run of
+    # either was emailed only to whoever last edited the cron; the 6-hourly probe
+    # then hides it from schedule-freshness, which reads only the workflow's
+    # newest scheduled run.
+    if: failure() && github.event_name == 'schedule'
+    needs: [listing-drift, story-solicitation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the scheduled board-job issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="scheduled jobs: listing drift or story solicitation failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "A scheduled board job failed: $RUN_URL. Open the run and read the failing job's log (listing-drift or story-solicitation). Its tracking issue was not refreshed. Close this issue once a later run of that job is green."
+          fi
