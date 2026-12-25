@@ -20,10 +20,20 @@ why the board looks the way it does.
 ## What the board computes
 
 - **Contributor candidates**: the human authors of pull requests merged in the
-  last 45 days across the eight org repos the stories page's own numbers
-  document — `hivecommons/hive`, `docs`, `pluk`, `hotshot`, `promptargs`,
-  `rationguard`, `dibs` and `crux` — each listed with one merged pull request
-  as the public evidence link. Excluded: bot accounts (the hive's App,
+  last 45 days across the board's pool of sixteen org repositories, each
+  listed with one merged pull request as the public evidence link. The board
+  scans two pools (#574):
+  - the **numbers pool** — the eight org repos the stories page's own "By the
+    numbers" figures count: `hivecommons/hive`, `docs`, `pluk`, `hotshot`,
+    `promptargs`, `rationguard`, `dibs` and `crux`;
+  - the **newer-repo superset** — `quorum`, `quorum-companion`, `buzzsaw`,
+    `forager`, `spektacular`, `homebrew-hive`, `benchmarks` and this site
+    itself (`hivecommons/hivecommons.github.io`), where merged human work the
+    numbers pool never sees also earns an invitation.
+
+  The board's pool is a superset of the numbers pool, never a different set:
+  the published figures and their queries are unchanged, and no public number
+  moves when the board's pool widens. Excluded: bot accounts (the hive's App,
   dependabot, github-actions), GitHub handles that already have a story card on
   the page, and the logins listed in this repository's `OWNERS` — the
   maintainers run the solicitation, and a maintainer's progression is what the
@@ -111,11 +121,15 @@ closed by hand, the next run opens a fresh one with the same title.
 
 ## Changing the pool
 
-The candidate repos, the lookback window and the page cap are constants at the
-top of `scripts/story-solicitation.mjs` (`CANDIDATE_REPOS`, `LOOKBACK_DAYS`,
-`MAX_PAGES`), each with its rationale. A new org repo joins the pool by adding
-it there — and, to keep the page and the board speaking about the same pool,
-by updating the queries documented in the "By the numbers" section of
-`stories/index.html` in the same PR. `scripts/story-solicitation.test.mjs`
-covers every rule the script applies; a constant change that breaks a fixture
-names the fixture to update.
+The two pools, the lookback window and the page cap are constants at the top
+of `scripts/story-solicitation.mjs` (`NUMBERS_REPOS`, `CANDIDATE_REPOS`,
+`LOOKBACK_DAYS`, `MAX_PAGES`), each with its rationale. `NUMBERS_REPOS` is the
+eight repositories behind the stories page's "By the numbers" figures: a
+change to it must update the queries documented in that section of
+`stories/index.html` in the same PR, so the page and the pool keep speaking
+about the same set. `CANDIDATE_REPOS` is the board's candidate pool and
+extends `NUMBERS_REPOS` with the newer org repos (#574): a repository joins
+the board alone by adding it there — the published figures do not move.
+`scripts/story-solicitation.test.mjs` covers every rule the script applies,
+including that the candidate pool stays a superset of the numbers pool; a
+constant change that breaks a fixture names the fixture to update.

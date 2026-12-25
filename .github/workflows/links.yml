@@ -567,8 +567,9 @@ jobs:
     # fed it — three cards, the newest months old, and an empty
     # contributor-story queue in hivecommons/hive. Once a month this job
     # recomputes the candidate pool (human authors of merged pull requests
-    # across the eight org repos the page's numbers document, in the last 45
-    # days, minus the handles that already have a card or sit in OWNERS) and
+    # across the org repos — the eight the page's numbers document plus the
+    # newer org repos (#574), in the last 45 days, minus the handles that
+    # already have a card or sit in OWNERS) and
     # opens or refreshes one tracking issue listing them plus the production
     # adopters named in llms.txt, so the asking happens because the board is in front of
     # maintainers, not because someone remembered. The invitation itself stays
