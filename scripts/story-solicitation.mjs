@@ -6,8 +6,9 @@
 // empty `contributor-story` queue in hivecommons/hive. The missing step is
 // asking. This tool runs monthly from the `story-solicitation` job in
 // links.yml (and on manual dispatch), recomputes the candidate pool — the
-// human authors of pull requests merged across the eight org repos the page's
-// own "By the numbers" section documents, in the last LOOKBACK_DAYS days,
+// human authors of pull requests merged across the org's repositories (the
+// eight the page's own "By the numbers" section documents plus the newer org
+// repos, #574), in the last LOOKBACK_DAYS days,
 // minus the handles that already have a story card or sit in OWNERS — and
 // opens or refreshes one tracking issue listing them, each with a merged pull request
 // as public evidence, plus the production adopters named in llms.txt. The
@@ -27,11 +28,21 @@ const DAY_MS = 24 * 3600 * 1000;
 // The org the candidate repos live in.
 export const ORG = "hivecommons";
 
-// The candidate pool, kept to the eight repositories the stories page's
-// "By the numbers" section documents (its human-author counts and merged-PR
-// totals name exactly these), so the board and the page speak about the same
-// pool. Extending it is a one-line change here plus a runbook note.
-export const CANDIDATE_REPOS = ["hive", "docs", "pluk", "hotshot", "promptargs", "rationguard", "dibs", "crux"];
+// The repositories behind the stories page's "By the numbers" figures: its
+// human-author counts and merged-PR totals name exactly these eight, and the
+// queries documented in that section of stories/index.html scan the same set.
+// The published figures do not move when the board's pool widens (#574); this
+// list must stay in sync with the page's queries.
+export const NUMBERS_REPOS = ["hive", "docs", "pluk", "hotshot", "promptargs", "rationguard", "dibs", "crux"];
+
+// The candidate pool the board scans: the numbers repositories above plus the
+// org's newer repositories (`quorum`, `quorum-companion`, `buzzsaw`, `forager`,
+// `spektacular`, `homebrew-hive`, `benchmarks` and this site itself), so a
+// contributor who merged only outside the numbers pool still reaches the
+// board (#574). The board's pool is a superset, never a different set: every
+// numbers repo is scanned. Extending the superset further is a one-line
+// change here plus a runbook note.
+export const CANDIDATE_REPOS = [...NUMBERS_REPOS, "quorum", "quorum-companion", "buzzsaw", "forager", "spektacular", "homebrew-hive", "benchmarks", "hivecommons.github.io"];
 
 // How far back to look for merged pull requests. The job runs monthly, so
 // 45 days gives deliberate overlap between runs: a contributor merged to two

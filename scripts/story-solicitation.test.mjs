@@ -5,7 +5,8 @@
 // the queue drained. Fixtures cover the candidate window (merged-at filter
 // against updated-at, closed-unmerged, bots, already-carded handles), the
 // scan's stop rule, the board body (candidates, empty month, adopters parsed
-// and unreadable, truncation note), the production-adopter parse of llms.txt,
+// and unreadable, truncation note), the two candidate pools (#574), the
+// production-adopter parse of llms.txt,
 // the wiring of the job into links.yml, and the CLI end to end against a fake
 // `gh` on PATH. Zero dependencies.
 // Usage: node --test scripts/story-solicitation.test.mjs
@@ -17,7 +18,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  BOARD_TITLE, CANDIDATE_REPOS, LOOKBACK_DAYS, MONTHLY_CRON, STORY_FORM,
+  BOARD_TITLE, CANDIDATE_REPOS, LOOKBACK_DAYS, MONTHLY_CRON, NUMBERS_REPOS, STORY_FORM,
   boardBody, candidatesFrom, existingHandles, isBotAuthor, ownersHandles,
   productionAdopters, scanShouldStop, windowMerges, wiringProblems,
 } from "./story-solicitation.mjs";
@@ -35,6 +36,17 @@ const pr = (number, login, type, mergedDaysAgo, updatedDaysAgo) => ({
   merged_at: mergedDaysAgo === null ? null : daysAgo(mergedDaysAgo),
   updated_at: daysAgo(updatedDaysAgo ?? mergedDaysAgo ?? 0),
   html_url: `https://github.com/hivecommons/hive/pull/${number}`,
+});
+
+test("fixture: the board's pool is the numbers pool plus the newer org repos (#574)", () => {
+  assert.deepEqual(NUMBERS_REPOS, ["hive", "docs", "pluk", "hotshot", "promptargs", "rationguard", "dibs", "crux"],
+    "the numbers pool is the eight repositories the stories page's figures count");
+  for (const repo of NUMBERS_REPOS) {
+    assert.ok(CANDIDATE_REPOS.includes(repo), `the board still scans numbers repo ${repo}: the board's pool is a superset, never a different set`);
+  }
+  for (const repo of ["quorum", "quorum-companion", "buzzsaw", "forager", "spektacular", "homebrew-hive", "benchmarks", "hivecommons.github.io"]) {
+    assert.ok(CANDIDATE_REPOS.includes(repo), `the board scans ${repo}: merged work there puts its author on the board`);
+  }
 });
 
 test("fixture: existingHandles reads one login per story-handle paragraph and nothing else", () => {
@@ -220,21 +232,30 @@ test("CLI: scans the org repos through gh and opens or refreshes the board issue
   const capture = join(bin, "body.md");
   try {
     // Fake `gh`: the hive repo returns two pages of pull requests (then empty),
-    // every other candidate repo an empty first page; `gh issue list` answers
-    // from FAKE_BOARD/FAKE_BOARD_TITLE; edit and create capture stdin.
+    // the quorum-companion repo one merged pull request on page 1 (the
+    // newer-repo half of the pool, #574), every other candidate repo an empty
+    // first page; `gh issue list` answers from FAKE_BOARD/FAKE_BOARD_TITLE;
+    // edit and create capture stdin.
     writeFileSync(join(bin, "gh"), `#!/bin/sh
 BOARD_TITLE=\${BOARD_TITLE:-}
+days() { date -u -d "@$(( \$(date -u +%s) - $1 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ; }
 case "$1" in
   api)
     case "$2" in
       repos/hivecommons/hive/pulls*)
         page="\${2##*page=}"
-        days() { date -u -d "@$(( \$(date -u +%s) - $1 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ; }
         if [ "$page" = 1 ]; then
           printf '[{"number":96,"user":{"login":"ghostmerge","type":"User"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/96"},{"number":102,"user":{"login":"clubanderson","type":"User"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/102"},{"number":101,"user":{"login":"newperson","type":"User"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/101"},{"number":100,"user":{"login":"mendezr","type":"User"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/100"},{"number":99,"user":{"login":"hivecommons-hive[bot]","type":"Bot"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/99"},{"number":98,"user":{"login":"closedonly","type":"User"},"merged_at":null,"updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/98"}]\\n' \\
             "$(days 60)" "$(days 0)" "$(days 2)" "$(days 2)" "$(days 1)" "$(days 1)" "$(days 2)" "$(days 2)" "$(days 2)" "$(days 2)" "$(days 3)"
         elif [ "$page" = 2 ]; then
           printf '[{"number":97,"user":{"login":"oldmerge","type":"User"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/hive/pull/97"}]\\n' "$(days 50)" "$(days 50)"
+        else
+          printf '[]\\n'
+        fi ;;
+      repos/hivecommons/quorum-companion/pulls*)
+        page="\${2##*page=}"
+        if [ "$page" = 1 ]; then
+          printf '[{"number":7,"user":{"login":"quorumnewcomer","type":"User"},"merged_at":"%s","updated_at":"%s","html_url":"https://github.com/hivecommons/quorum-companion/pull/7"}]\\n' "$(days 5)" "$(days 5)"
         else
           printf '[]\\n'
         fi ;;
@@ -269,14 +290,18 @@ esac
     });
 
     // The real stories page and OWNERS are read from the tree: mendezr has a
-    // card there and clubanderson sits in OWNERS, so only newperson survives
-    // the window, bot, unmerged, carded and maintainer filters.
+    // card there and clubanderson sits in OWNERS, so only newperson (from
+    // hive, in the numbers pool) and quorumnewcomer (from quorum-companion,
+    // in the newer-repo half of the pool) survive the window, bot, unmerged,
+    // carded and maintainer filters.
     const created = run({});
     assert.equal(created.status, 0, created.stdout + created.stderr);
-    assert.match(created.stdout, /story-solicitation: 1 candidate to invite; board opened/);
+    assert.match(created.stdout, /story-solicitation: 2 candidates to invite; board opened/);
     const body = readFileSync(capture, "utf8");
     assert.match(body, /\[newperson\]\(https:\/\/github\.com\/newperson\)/);
     assert.match(body, /pull\/101/);
+    assert.match(body, /\[quorumnewcomer\]\(https:\/\/github\.com\/quorumnewcomer\)/, "an author who merged only in a newer-repo pool repo reaches the board (#574)");
+    assert.match(body, /quorum-companion\/pull\/7/);
     assert.ok(!body.includes("mendezr"), "a handle with a story card is not a candidate");
     assert.ok(!body.includes("clubanderson"), "the OWNERS maintainers are not candidates");
     assert.ok(!body.includes("hivecommons-hive"), "bots are not candidates");

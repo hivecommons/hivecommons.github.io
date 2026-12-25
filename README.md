@@ -1195,9 +1195,12 @@ pull-based — issues labelled `contributor-story` in hivecommons/hive — so th
 queue fills only when somebody asks. That asking is standing, not ad hoc
 (issue #493): once a month, the Link check workflow's `story-solicitation` job
 runs `node scripts/story-solicitation.mjs`, which lists the human authors of
-pull requests merged in the last 45 days across the eight org repos the page's
-own "By the numbers" section documents (`hive`, `docs`, `pluk`, `hotshot`,
-`promptargs`, `rationguard`, `dibs`, `crux`), drops the GitHub handles that
+pull requests merged in the last 45 days across the board's pool — the eight
+org repos the page's own "By the numbers" section documents (`hive`, `docs`,
+`pluk`, `hotshot`, `promptargs`, `rationguard`, `dibs`, `crux`) plus the newer
+org repos (`quorum`, `quorum-companion`, `buzzsaw`, `forager`, `spektacular`,
+`homebrew-hive`, `benchmarks`, `hivecommons.github.io`; the published figures
+are unchanged) — drops the GitHub handles that
 already have a story card and the maintainers listed in `OWNERS`, and opens or
 refreshes one tracking issue listing the remaining candidates — each with a
 link to the merged pull request that is their public evidence — plus the
