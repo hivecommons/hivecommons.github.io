@@ -56,13 +56,20 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
 
 ## Contain / fix forward
 
-The fix is always a direct revert or forward-fix on `main` — there is no
+The fix is always a revert or forward-fix pull request — there is no
 separate "bad artifact" to deprecate or unpublish. Your revert PR will also
 trigger the Link check workflow to validate the fix before it merges:
 
 1. Identify the breaking commit: `git log --oneline -- <affected path>`.
-2. Revert it directly: `git revert <sha>` and push to `main` (or push a
-   forward fix if the revert itself would reintroduce a different problem).
+2. Revert it on a branch and open a pull request against `main`
+   (`git switch -c revert-<sha> origin/main && git revert -s <sha>`), or push a
+   forward fix the same way if the revert itself would reintroduce a problem.
+   `main` requires the `links`, `test`, `redirects`, `build` and `viewport`
+   checks, so a commit pushed straight to it is rejected. Merge once they pass.
+   If `test` fails only on a date-based staleness gate (News list, homepage
+   figures, numbers snapshot), add that refresh to the same pull request
+   ([News](news-refresh-failure.md), [homepage](homepage-figures-refresh.md),
+   [numbers](numbers-snapshot-refresh.md)).
 3. If the regression came from `make-redirects.sh`, do not hand-edit the
    generated `index.html` redirect files — fix the `MAP` in the script and
    re-run `./make-redirects.sh`, per `README.md`, since a future script run
