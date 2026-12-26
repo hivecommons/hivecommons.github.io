@@ -14,7 +14,11 @@
 // PR/push (#515): the branch protection rule lives in repository settings,
 // not in the tree, so that list is its only in-repo record — without the pin
 // a job added to links.yml merges green while the merge still gates on the
-// old set. Each rule has a fixture self-test.
+// old set. The same list is pinned to runbooks/release-rollback.md's
+// `## Contain / fix forward` route (#587): that section is read mid-incident
+// by a responder landing a fix, so it must take the pull request route (a
+// commit pushed straight to `main` carries no check results and is rejected)
+// and name every required check. Each rule has a fixture self-test.
 // Zero dependencies.
 // Usage: node --test scripts/ci-wiring.test.mjs
 import { test } from "node:test";
@@ -29,6 +33,7 @@ const ROOT = join(HERE, "..");
 const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
 const README = join(ROOT, "README.md");
 const PR_TEMPLATE = join(ROOT, ".github", "pull_request_template.md");
+const RUNBOOK = join(ROOT, "runbooks", "release-rollback.md");
 const NODE_GLOB = "node --test scripts/*.test.mjs";
 const SHELL_LINT = "shellcheck make-redirects.sh scripts/*.sh";
 
@@ -214,10 +219,17 @@ export function nodePinProblems(yaml, contributing) {
 // every job that runs on every PR/push, and nothing else, so a job added to
 // links.yml cannot merge without the list (and the rule it records) being
 // updated too.
-export function requiredChecksProblems(yaml, contributing) {
+
+// The checks CONTRIBUTING.md's `### Required status checks` section lists, or
+// undefined when the section is missing.
+export function requiredChecksList(contributing) {
   const section = /^### Required status checks\s*$([\s\S]*?)(?=^#{2,3} |(?![\s\S]))/m.exec(contributing)?.[1];
-  if (section === undefined) return ["CONTRIBUTING.md has no `### Required status checks` section"];
-  const listed = [...section.matchAll(/^- `([A-Za-z0-9_-]+)`[ \t]*$/gm)].map((m) => m[1]);
+  return section === undefined ? undefined : [...section.matchAll(/^- `([A-Za-z0-9_-]+)`[ \t]*$/gm)].map((m) => m[1]);
+}
+
+export function requiredChecksProblems(yaml, contributing) {
+  const listed = requiredChecksList(contributing);
+  if (listed === undefined) return ["CONTRIBUTING.md has no `### Required status checks` section"];
   const gates = workflowJobs(yaml).filter((j) => !isGatedByCondition(j.body)).map((j) => j.name);
   const problems = [];
   for (const job of gates) {
@@ -225,6 +237,35 @@ export function requiredChecksProblems(yaml, contributing) {
   }
   for (const name of listed) {
     if (!gates.includes(name)) problems.push(`\`${name}\` is listed in CONTRIBUTING.md \`### Required status checks\` but no links.yml job of that name runs on every pull request`);
+  }
+  return problems;
+}
+
+// runbooks/release-rollback.md's `## Contain / fix forward` is the route a
+// responder follows mid-incident (#587): `main`'s branch protection requires
+// every check CONTRIBUTING.md lists, so a revert pushed straight to `main`
+// has no check results and is rejected — the runbook must route the fix
+// through a pull request and name each of those checks, or the responder
+// discovers the rejection from a failed push during the incident.
+export function rollbackRunbookProblems(runbook, contributing) {
+  const listed = requiredChecksList(contributing);
+  if (listed === undefined) return ["CONTRIBUTING.md has no `### Required status checks` section"];
+  const contain = /^## Contain \/ fix forward\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(runbook)?.[1];
+  if (contain === undefined) return ["runbooks/release-rollback.md has no `## Contain / fix forward` section"];
+  const flat = contain.replace(/\s+/g, " ");
+  const problems = [];
+  if (!/\bpull request\b/.test(flat)) {
+    problems.push("runbooks/release-rollback.md `## Contain / fix forward` routes no pull request: `main` requires the listed checks, so a revert or forward fix must merge through one");
+  }
+  for (const check of listed) {
+    if (!flat.includes(`\`${check}\``)) problems.push(`runbooks/release-rollback.md \`## Contain / fix forward\` does not name the \`${check}\` required check`);
+  }
+  // One sentence, so "push ... to `main`" spread across sentences is not
+  // matched; "pushed straight to it", with `main` named earlier, is the
+  // wording that passes.
+  const direct = /\bpush(?:es|ed)?\b[^.!?]*\bto `main`/.exec(flat);
+  if (direct) {
+    problems.push(`runbooks/release-rollback.md \`## Contain / fix forward\` tells the responder to push to \`main\` ("${direct[0].trim()}"), which the required checks reject: route it through a pull request`);
   }
   return problems;
 }
@@ -551,6 +592,89 @@ test("fixture: a job made conditional in links.yml must leave the list, a new un
   assert.deepEqual(requiredChecksProblems(added, CONTRIB_OK), ["CONTRIBUTING.md `### Required status checks` does not list `build`"]);
 });
 
+// Runbook fixture matching CONTRIB_OK above: its required checks are links,
+// redirects and test.
+const RUNBOOK_OK = `# Runbook
+
+## Detect
+
+Detect prose.
+
+## Contain / fix forward
+
+The fix is always a revert or forward-fix pull request:
+
+1. Identify the breaking commit: \`git log --oneline -- <affected path>\`.
+2. Revert it on a branch and open a pull request against \`main\`. \`main\`
+   requires the \`links\`, \`test\` and \`redirects\` checks, so a commit pushed
+   straight to it is rejected. Merge once they pass.
+
+## After
+
+After prose.
+`;
+
+test("fixture: a runbook that routes a pull request and names every required check passes", () => {
+  assert.deepEqual(rollbackRunbookProblems(RUNBOOK_OK, CONTRIB_OK), []);
+});
+
+test("fixture: the pre-#587 direct-push wording is reported on every count", () => {
+  const before = `## Contain / fix forward
+
+The fix is always a direct revert or forward-fix on \`main\`:
+
+1. Identify the breaking commit: \`git log --oneline -- <affected path>\`.
+2. Revert it directly: \`git revert <sha>\` and push to \`main\` (or push a
+   forward fix if the revert itself would reintroduce a different problem).
+`;
+  assert.deepEqual(rollbackRunbookProblems(before, CONTRIB_OK), [
+    "runbooks/release-rollback.md `## Contain / fix forward` routes no pull request: `main` requires the listed checks, so a revert or forward fix must merge through one",
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `links` required check",
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `redirects` required check",
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `test` required check",
+    'runbooks/release-rollback.md `## Contain / fix forward` tells the responder to push to `main` ("push to `main`"), which the required checks reject: route it through a pull request',
+  ]);
+});
+
+test("fixture: a check dropped from the runbook's wording is reported, a runbook naming extra checks is not", () => {
+  const missing = RUNBOOK_OK.replace("the `links`, `test` and `redirects` checks", "the `links` and `redirects` checks");
+  assert.deepEqual(rollbackRunbookProblems(missing, CONTRIB_OK), [
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `test` required check",
+  ]);
+  const extra = RUNBOOK_OK.replace("the `links`, `test` and `redirects` checks", "the `links`, `test`, `redirects` and `build` checks");
+  assert.deepEqual(rollbackRunbookProblems(extra, CONTRIB_OK), []);
+});
+
+test("fixture: a push-to-`main` instruction is reported even beside a pull-request route, and only within one sentence", () => {
+  const both = RUNBOOK_OK.replace("Merge once they pass.", "Merge once they pass, or push the revert to `main` when the checks are green.");
+  assert.ok(rollbackRunbookProblems(both, CONTRIB_OK).some((p) => p.includes("tells the responder to push to `main`")), rollbackRunbookProblems(both, CONTRIB_OK).join("\n"));
+  // "pushed ... to it" with `main` named earlier in the sentence is the passing
+  // shape (RUNBOOK_OK above); a push whose target sits in another sentence is
+  // not matched.
+  const nextSentence = RUNBOOK_OK.replace("Merge once they pass.", "Merge once they pass. Push it, then watch `main`.");
+  assert.deepEqual(rollbackRunbookProblems(nextSentence, CONTRIB_OK), []);
+});
+
+test("fixture: a missing section, in either file, is reported instead of passing vacuously", () => {
+  assert.deepEqual(rollbackRunbookProblems("# Runbook\n\nNo contain section.\n", CONTRIB_OK), ["runbooks/release-rollback.md has no `## Contain / fix forward` section"]);
+  assert.deepEqual(rollbackRunbookProblems(RUNBOOK_OK, "## Before you open a pull request\n\nLocal checks prose.\n"), ["CONTRIBUTING.md has no `### Required status checks` section"]);
+  // Checks named only outside the section do not count: the responder reads
+  // `## Contain / fix forward` mid-incident.
+  const elsewhere = `## Detect
+
+\`main\` requires the \`links\`, \`test\` and \`redirects\` checks.
+
+## Contain / fix forward
+
+Revert it on a branch and open a pull request against \`main\`.
+`;
+  assert.deepEqual(rollbackRunbookProblems(elsewhere, CONTRIB_OK), [
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `links` required check",
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `redirects` required check",
+    "runbooks/release-rollback.md `## Contain / fix forward` does not name the `test` required check",
+  ]);
+});
+
 test("fixture: shell scripts without an executable bit are reported", () => {
   assert.deepEqual(modeProblems([{ name: "a.sh", mode: 0o100755 }, { name: "b.mjs", mode: 0o100644 }]), []);
   assert.deepEqual(modeProblems([{ name: "a.sh", mode: 0o100644 }]), ["a.sh is not executable (CI runs it directly)"]);
@@ -572,6 +696,10 @@ test("links.yml: every job that runs node/npx on a setup-node pin uses a Node ma
 
 test("CONTRIBUTING.md `### Required status checks` names exactly the links.yml jobs that run on every pull request", () => {
   assert.deepEqual(requiredChecksProblems(yaml, readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
+});
+
+test("runbooks/release-rollback.md `## Contain / fix forward` routes a pull request and names every check CONTRIBUTING.md requires (hivecommons.github.io#587)", () => {
+  assert.deepEqual(rollbackRunbookProblems(readFileSync(RUNBOOK, "utf8"), readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
 });
 
 test("links.yml: runs on pull_request and on push to main", () => {
