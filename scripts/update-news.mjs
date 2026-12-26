@@ -86,8 +86,10 @@ export function releaseEntry(release, org = ORG) {
 // The newest release of every public, non-fork, non-excluded repository in the
 // org, newest first, capped at ENTRY_LIMIT. Private repositories are filtered
 // out because an org member's GH_TOKEN can list them. `fetchJson(path)` performs
-// the API GET (injected so the self-test needs no network).
-export async function collectReleases({ fetchJson, org = ORG, limit = ENTRY_LIMIT }) {
+// the API GET (injected so the self-test needs no network). A release that
+// exists but cannot be rendered drops its repository from the page, so `warn`
+// names it; GitHub shows the `::warning::` line on the workflow run.
+export async function collectReleases({ fetchJson, org = ORG, limit = ENTRY_LIMIT, warn = console.log }) {
   const repos = [];
   for (let page = 1; ; page++) {
     const batch = await fetchJson(`/orgs/${org}/repos?type=public&per_page=100&page=${page}`);
@@ -101,8 +103,11 @@ export async function collectReleases({ fetchJson, org = ORG, limit = ENTRY_LIMI
   for (const repo of repos) {
     const releases = await fetchJson(`/repos/${org}/${repo.name}/releases?per_page=100`);
     if (!Array.isArray(releases)) continue;
-    const entry = releaseEntry(releases.find((release) => !release?.draft), org);
+    const newest = releases.find((release) => !release?.draft);
+    const entry = releaseEntry(newest, org);
     if (entry) entries.push(entry);
+    // JSON.stringify keeps a tag with a newline from starting a workflow command.
+    else if (newest) warn(`::warning::update-news: ${repo.name} left off /news/: its newest release (tag ${JSON.stringify(newest.tag_name)}) cannot be rendered`);
   }
   // ISO-8601 UTC timestamps sort chronologically as strings; the repo-name
   // tiebreak keeps the output deterministic when two repositories publish
@@ -161,8 +166,8 @@ export async function defaultFetchJson(path, { token = process.env.GH_TOKEN, api
 
 // One refresh: collect, render, splice, write. The readers/writers and clock
 // are injected so the self-test drives the whole flow offline.
-export async function run({ fetchJson = defaultFetchJson, readFile = (p) => readFileSync(p, "utf8"), writeFile = (p, s) => writeFileSync(p, s), now = () => new Date().toISOString(), pagePath = join(ROOT, PAGE_PATH) } = {}) {
-  const entries = await collectReleases({ fetchJson });
+export async function run({ fetchJson = defaultFetchJson, readFile = (p) => readFileSync(p, "utf8"), writeFile = (p, s) => writeFileSync(p, s), now = () => new Date().toISOString(), pagePath = join(ROOT, PAGE_PATH), warn } = {}) {
+  const entries = await collectReleases({ fetchJson, warn });
   const html = readFile(pagePath);
   const updated = spliceRegion(html, renderRegion(entries, now()));
   if (updated !== html) writeFile(pagePath, updated);
