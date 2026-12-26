@@ -111,6 +111,20 @@ test("collectReleases leaves out private repositories and looks past draft relea
   assert.equal(calls.some((p) => p.includes("/secret/")), false);
 });
 
+test("collectReleases names a repository it drops for an unrenderable newest release", async () => {
+  const fetchJson = async (path) => {
+    if (path.startsWith("/orgs/")) return [{ name: "crux", fork: false }, { name: "slashed", fork: false }, { name: "empty", fork: false }];
+    if (path.includes("/crux/")) return [RELEASE];
+    if (path.includes("/empty/")) return [];
+    return [{ ...RELEASE, html_url: `https://github.com/${ORG}/slashed/releases/tag/chart/v1`, tag_name: "chart/v1" }];
+  };
+  const warnings = [];
+  const entries = await collectReleases({ fetchJson, warn: (line) => warnings.push(line) });
+  assert.deepEqual(entries.map((e) => e.repo), ["crux"]);
+  // Only the dropped release is named: a repository with none is not a fault.
+  assert.deepEqual(warnings, [`::warning::update-news: slashed left off /news/: its newest release (tag "chart/v1") cannot be rendered`]);
+});
+
 test("collectReleases orders equal timestamps by repository name", async () => {
   const fetchJson = async (path) => {
     if (path.startsWith("/orgs/")) return [{ name: "zeta", fork: false }, { name: "alpha", fork: false }];
