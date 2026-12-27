@@ -1160,7 +1160,8 @@ not continuous uptime monitoring or a check after every deployment. The 6-hourly
 runs skip the heavier jobs; the full link check runs weekly. External link
 failures are warnings on pull requests and pushes; the weekly and manual runs
 fail on them. When a weekly scheduled run fails, its `weekly-alert` job
-likewise opens or comments on one issue titled `link check: weekly scheduled run failing`.
+likewise opens or comments on one issue titled `link check: weekly scheduled run failing`. See
+[the weekly link-check runbook](runbooks/weekly-link-check-failure.md).
 
 Both tracking issues close themselves again: when a scheduled probe (or a weekly run)
 goes green after a failure, the workflow's `availability-recovered` and
