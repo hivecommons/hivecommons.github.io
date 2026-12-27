@@ -9,9 +9,10 @@ comments on, the tracking issue `link check: weekly scheduled run failing`. Use 
 runbook while that issue is open.
 
 The same run also includes jobs that alert elsewhere: `availability` has
-[its own runbook](availability-failure.md), and so do the
-[listing drift](project-listing-drift.md) and
-[story solicitation](story-solicitation.md) jobs.
+[its own runbook](availability-failure.md), and so does the
+[listing drift](project-listing-drift.md) job. The
+[story solicitation](story-solicitation.md) job is not part of the weekly
+run: it runs only on the monthly schedule and on a manual dispatch.
 
 ## Who is affected
 
