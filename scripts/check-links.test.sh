@@ -396,6 +396,7 @@ expect_out 'ERROR external broken: index\.html -> https://example\.test/broken \
 expect_out 'ERROR external broken: .*server-error \(500' "5xx is ERROR"
 expect_out 'ERROR external broken: .*unreachable \(000 curl_failed exit 7\)' "curl failure is ERROR with 000"
 expect_out 'ERROR external soft-404: .*soft404 \(200' "soft-404 body is ERROR despite 200"
+expect_no_out 'No such file or directory' "a curl failure with no body file adds no grep noise"
 expect_out 'External failures: 4\.' "four external failures, fine URL not counted"
 
 run_checker "$root" --external-warn

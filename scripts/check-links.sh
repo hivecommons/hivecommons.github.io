@@ -321,7 +321,8 @@ while IFS=$'\t' read -r source url; do
       effective="curl_failed exit $status"
     fi
     soft=0
-    if grep -Eq "$SOFT_404_RE" "$body"; then
+    # curl creates no body file when it gets no response.
+    if [[ -f "$body" ]] && grep -Eq "$SOFT_404_RE" "$body"; then
       soft=1
     fi
     if [[ "$code" == "000" || "$code" == "404" || "$code" == "410" || "$code" =~ ^5 || "$soft" == "1" ]]; then
