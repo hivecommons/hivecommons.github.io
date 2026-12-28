@@ -1008,3 +1008,17 @@ test("close-linked-issues.yml alert holds the outage-alert contract", () => {
 test("close-linked-issues.yml recovered holds the alert-recovery contract", () => {
   assert.deepEqual(recoveryJobProblems(closeLinkedYaml, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), []);
 });
+
+test("a scheduled alert job also fires when a watched job hits its timeout", () => {
+  const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+  for (const [file, job] of [
+    ["links.yml", "availability-alert"],
+    ["links.yml", "weekly-alert"],
+    ["links.yml", "monthly-and-drift-alert"],
+    ["news.yml", "refresh-alert"],
+    ["scorecard.yml", "analysis-alert"],
+  ]) {
+    const body = workflowJobs(read(file)).find((j) => j.name === job)?.body ?? "";
+    assert.ok(body.includes("if: always() && (failure() || contains(needs.*.result, 'cancelled')) &&"), `${file} ${job}`);
+  }
+});

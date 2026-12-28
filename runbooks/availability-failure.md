@@ -82,7 +82,8 @@ A failed scheduled probe opens (or comments on) one open issue titled
 `availability: live-site probe failing`, via the workflow's `availability-alert` job,
 which runs only on scheduled runs. Start there: its body and comments link each
 failed run, so the number of comments shows how many probe intervals have failed.
-Manual re-runs do not add to it.
+Manual re-runs do not add to it. A probe
+that hits its job timeout, or a scheduled run cancelled by hand, also reports here.
 
 The alert issue closes itself: on the first green scheduled probe after a failure,
 the workflow's `availability-recovered` job comments the recovering run on the open

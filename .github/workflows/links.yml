@@ -23,11 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     # 15, not 5: the front-door origin step probes its rows serially and one
     # row is worth up to ~115s in retries and TLS reads (~460s across the
-    # four rows), over the old 5-minute budget — and a job cancelled by its
-    # own timeout satisfies neither availability-alert's `if: failure()` nor
-    # availability-recovered's `if: success()`, so the cancel would open no
-    # tracking issue in exactly the multi-origin outage this step exists to
-    # catch (#508).
+    # four rows), over the old 5-minute budget, and a job cancelled by its
+    # own timeout would cut the probe off before it reported in exactly the
+    # multi-origin outage this step exists to catch (#508). availability-alert
+    # also fires on a cancelled result (#598).
     timeout-minutes: 15
     # Job-level (not top-level) so only this job can read the Pages deployment;
     # contents: read is re-stated because a job-level block replaces the
@@ -440,7 +439,7 @@ jobs:
   availability-alert:
     # A failed scheduled probe is otherwise only a red run, which GitHub emails to
     # whoever last edited the cron; open one tracking issue so an outage is seen.
-    if: failure() && github.event_name == 'schedule'
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'schedule'
     needs: [availability]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -800,7 +799,7 @@ jobs:
     # The weekly run is the only one where external link rot fails the build, and
     # a red scheduled run is emailed only to whoever last edited the cron; open one
     # tracking issue so the failure is seen, as availability-alert does for outages.
-    if: failure() && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'schedule' && github.event.schedule == '17 9 * * 1'
     needs: [build, gem-drift, links, test, viewport, redirects]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -854,7 +853,7 @@ jobs:
     # either was emailed only to whoever last edited the cron; the 6-hourly probe
     # then hides it from schedule-freshness, which reads only the workflow's
     # newest scheduled run.
-    if: failure() && github.event_name == 'schedule'
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'schedule'
     needs: [listing-drift, story-solicitation]
     runs-on: ubuntu-latest
     timeout-minutes: 5

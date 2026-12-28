@@ -5,7 +5,8 @@
 pull request on the `news/refresh` branch. The list is current only once a person
 merges that pull request. A failed scheduled run opens, or comments on, the
 tracking issue `news refresh: weekly scheduled run failing`, and the next green
-scheduled run closes it. A failed manual dispatch opens nothing.
+scheduled run closes it. A failed manual dispatch opens nothing. A refresh that hits
+its job timeout, or a scheduled run cancelled by hand, also opens the issue.
 
 ## Who is affected
 

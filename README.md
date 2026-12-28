@@ -944,7 +944,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `node --test scripts/*.test.mjs` on the PR that made it, and through `shellcheck` for
   the semantic slips `bash -n` accepts (skipped where shellcheck is not installed, never
   in CI); and it pins the escalation
-  paths' contracts: each alert job's `if: failure() && github.event_name == 'schedule'`
+  paths' contracts: each alert job's `failure()` and `github.event_name == 'schedule'` gates
   (plus its own `github.event.schedule` gate for `weekly-alert`), its `needs:` list,
   `permissions: issues: write`, gh authenticating as the job's own token, and both
   branches — comment on the open tracking issue, create it when none exists, found
@@ -1176,6 +1176,11 @@ The `listing-drift` and `story-solicitation` jobs are outside `weekly-alert`;
 when either fails on a schedule, `monthly-and-drift-alert` opens or comments on
 one issue titled `scheduled jobs: listing drift or story solicitation failing`,
 which is closed by hand after a green run.
+
+A job that hits its `timeout-minutes` ends as `cancelled` rather than `failure`, so the
+scheduled alert jobs in the Link check, News refresh and Scorecard workflows fire on
+either result. This also means that cancelling a scheduled run by hand opens, or
+comments on, the tracking issue.
 
 Both alerts need a scheduled run to happen. GitHub disables a public repository's
 scheduled workflows after 60 days without repository activity, and a workflow can be

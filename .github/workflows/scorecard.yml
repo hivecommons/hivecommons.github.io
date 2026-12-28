@@ -44,7 +44,7 @@ jobs:
     # failure is seen, exactly as links.yml's availability-alert and weekly-alert
     # jobs do for the same failure shape. Without it the code scanning dashboard
     # silently stops receiving results while the workflow stays active and fresh.
-    if: failure() && github.event_name == 'schedule'
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'schedule'
     needs: [analysis]
     runs-on: ubuntu-latest
     timeout-minutes: 5

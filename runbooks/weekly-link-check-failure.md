@@ -6,7 +6,8 @@ gates on Mondays at 09:17 UTC.
 When `build`, `gem-drift`, `links`, `test`,
 `viewport` or `redirects` fails on that run, its `weekly-alert` job opens, or
 comments on, the tracking issue `link check: weekly scheduled run failing`. Use this
-runbook while that issue is open.
+runbook while that issue is open. A job that hits its timeout, or a scheduled run
+cancelled by hand, also reports there.
 
 The same run also includes jobs that alert elsewhere: `availability` has
 [its own runbook](availability-failure.md), and so does the

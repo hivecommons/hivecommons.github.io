@@ -102,7 +102,7 @@ jobs:
     # A failed scheduled refresh is otherwise only a red run; open one tracking
     # issue so it is seen before the staleness bound turns pull requests red,
     # as scorecard.yml's analysis-alert job does.
-    if: failure() && github.event_name == 'schedule'
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'schedule'
     needs: [refresh]
     runs-on: ubuntu-latest
     timeout-minutes: 5
