@@ -320,3 +320,10 @@ test("stories/index.html: forager contributors can select their project", () => 
   assert.ok(choices, "story project choices must exist");
   assert.match(choices[1], /<option value="forager">/);
 });
+
+test("stories/index.html: colony contributors can select their project", () => {
+  const html = readFileSync(join(ROOT, "stories", "index.html"), "utf8");
+  const choices = /<datalist id="story-projects">([\s\S]*?)<\/datalist>/.exec(html);
+  assert.ok(choices, "story project choices must exist");
+  assert.match(choices[1], /<option value="colony">/);
+});
