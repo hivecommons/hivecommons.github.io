@@ -310,9 +310,16 @@ while IFS=$'\t' read -r source url; do
       continue
     fi
     body="$WORK_DIR/bodies/$(printf '%s' "$url" | shasum | awk '{print $1}')"
-    result="$(curl -sL --max-time "$EXTERNAL_TIMEOUT" -A "$USER_AGENT" -o "$body" -w '%{http_code} %{url_effective}' "$url" 2>/dev/null || printf '000 curl_failed')"
+    result="$(curl -sL --max-time "$EXTERNAL_TIMEOUT" -A "$USER_AGENT" -o "$body" -w '%{http_code} %{url_effective}' "$url" 2>/dev/null)"
+    status=$?
     code="${result%% *}"
     effective="${result#* }"
+    # curl writes the -w line even when it fails, so replace the URL it echoed
+    # with the exit status: 28 is a timeout, 6 is DNS, 7 is a refused connection.
+    if (( status != 0 )); then
+      code="${code:-000}"
+      effective="curl_failed exit $status"
+    fi
     soft=0
     if grep -Eq "$SOFT_404_RE" "$body"; then
       soft=1
