@@ -500,7 +500,11 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   filter against updated-at, closed-unmerged pulls, bot accounts, handles with
   a story card, the `OWNERS` roster), the scan's stop rule, the board issue's
   body (candidates, an empty month, the llms.txt adopter parse and its
-  fallback, the truncation note), the wiring of the step into `links.yml`, and
+  fallback, the truncation note), the pool's parity with the site's project
+  listings — every repository the project surfaces name or link is in the
+  board's `CANDIDATE_REPOS` or in `scripts/story-pool-allowlist.txt`, so a new
+  listing cannot leave the board behind (#614, after colony drifted that way),
+  the wiring of the step into `links.yml`, and
   the CLI end to end against a fake `gh`. Zero dependencies.
 - `node --test scripts/news-releases.test.mjs` — static gate over the `/news/`
   releases list, the region between the `news-releases` markers in `news/index.html`
@@ -1249,8 +1253,8 @@ pull requests merged in the last 45 days across the board's pool — the eight
 org repos the page's own "By the numbers" section documents (`hive`, `docs`,
 `pluk`, `hotshot`, `promptargs`, `rationguard`, `dibs`, `crux`) plus the newer
 org repos (`quorum`, `quorum-companion`, `buzzsaw`, `forager`, `spektacular`,
-`homebrew-hive`, `benchmarks`, `hivecommons.github.io`; the published figures
-are unchanged) — drops the GitHub handles that
+`homebrew-hive`, `benchmarks`, `colony`, `hivecommons.github.io`; the
+published figures are unchanged) — drops the GitHub handles that
 already have a story card and the maintainers listed in `OWNERS`, and opens or
 refreshes one tracking issue listing the remaining candidates — each with a
 link to the merged pull request that is their public evidence — plus the
