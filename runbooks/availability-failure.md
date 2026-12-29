@@ -32,7 +32,11 @@ page, asset and talk answer took, fails any page or rendering asset that returns
 slower than a 10-second slow-origin threshold — a degraded origin that is slow but alive now shows red
 in the run history instead of waiting to cross the 30-second timeout and become an outage —
 and reports with a warning annotation when a 200 arrived only after curl retried past a
-transient fault, so an intermittent fault leaves a trace even on a green run (#518). The job
+transient fault, so an intermittent fault leaves a trace even on a green run (#518). A page
+or rendering asset that takes 3 seconds or more warns without failing, and every run,
+green or red, writes its median and slowest response to the run's job summary and keeps
+the individual durations as a `probe-latency` artifact for 90 days, so an origin slowing
+down below the 10-second threshold is visible before it fails (#636). The job
 also fetches the insecure origin `http://hivecommons.dev/` and fails unless it answers
 with a 301/308 redirect to the https site — the answer Pages gives while the repository's
 "Enforce HTTPS" setting is on; with it off, the insecure origin serves the site over
@@ -122,7 +126,12 @@ incident, not two.
    A slow-origin error means the URL answered 200 but slower than the 10-second
    threshold; a `::warning::` annotation means the URL answered 200 only after curl
    retried past a transient fault — treat warnings that recur on the same URL across
-   runs as degradation, not noise (#518).
+   runs as degradation, not noise (#518). A latency `::warning::` means a page or asset
+   took 3 seconds or more but stayed under the failure threshold. To see whether the
+   origin is getting slower, compare the job summaries of earlier runs, or download a
+   run's durations with
+   `gh run download <run-id> --repo hivecommons/hivecommons.github.io --pattern 'probe-latency-*'`
+   (kept for 90 days, #636).
 2. Re-run the probe to rule out a transient fault:
    `gh workflow run links.yml --repo hivecommons/hivecommons.github.io`
 3. Check the site directly:
@@ -143,7 +152,7 @@ incident, not two.
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | The software-factory document exceeds its pinned size allowance: the probe reports a 200 whose byte count is over the front door's first-load budget's allowance | The sibling repo grew the document the homepage's opening section embeds — its copy-and-push deploy path carries no pull request or checks, so the growth lands on the live domain unreviewed (#633) | Read the served size (`curl -s https://hivecommons.dev/software-factory/ \| wc -c`) and the sibling repo's latest push; the fix belongs in `hivecommons/software-factory` — nothing here can shrink the document. If the growth is legitimate, raise `SIBLING_IFRAME_BUDGET_BYTES` in `scripts/viewport-layout_weight.mjs` deliberately and keep the total first-load budget honest |
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
-| Pages answer 200 but the run fails the slow-origin threshold: one or more URLs answered in more than 10 seconds | Pages/CDN degradation — the origin is alive but slow, invisible to a status-only probe until it crosses the 30-second timeout (#518) | Read each URL's recorded duration in the run's log and compare with earlier runs; check <https://www.githubstatus.com/> for a Pages incident; escalate only if it persists across consecutive runs |
+| Pages answer 200 but the run fails the slow-origin threshold: one or more URLs answered in more than 10 seconds | Pages/CDN degradation — the origin is alive but slow, invisible to a status-only probe until it crosses the 30-second timeout (#518) | Compare the run's job summary and `probe-latency` artifact with earlier runs (#636) to tell a sudden fault from a gradual slowdown; check <https://www.githubstatus.com/> for a Pages incident; escalate only if it persists across consecutive runs |
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |
 | Deploy check fails with `could not compare the deployed commit`, for this site or a sibling | The GitHub compare API call failed (a rate limit, a 5xx or a network error), so whether the deployment is current is unknown (#596); it is not evidence of a bad deployment | Read the API error in parentheses and check <https://www.githubstatus.com/>; re-run the failed job, and treat the deployment as suspect only if the re-run reports one of the deploy-check rows here |
 | Sibling deploy check fails: a project site's newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind that sibling repo's `main` past the 48-hour window while its path keeps answering 200 | The sibling Pages repo's build failed after a merge there, or its deployment pipeline stopped picking up its pushes (#511): the path keeps serving that repo's last successful build, so the homepage hero's iframe shows stale content while every probe stays green | Read the sibling's deployment named in the error (its `::error::` line starts with the `owner/repo`) and its build: `gh api repos/hivecommons/software-factory/pages/builds/latest` (or the `hivecommons/benchmarks` equivalent); re-run the failed build from that repo's Pages settings or by pushing there; nothing in this repository can fix it |
