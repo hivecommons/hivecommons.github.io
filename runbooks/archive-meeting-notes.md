@@ -14,7 +14,8 @@ call.
 ## What goes where
 
 - `agenda/index.html` — the archive home. It links the live Google Doc (the editing
-  surface for the next meeting) and lists every archived meeting, newest first.
+  surface for the next meeting) and lists every archived meeting, newest first,
+  with a dated skip entry for every biweekly slot where no meeting was held.
 - `agenda/<date>/index.html` — one page per meeting, in a directory named `YYYY-MM-DD` after the
   meeting date (for example `agenda/2026-12-03/`). Each page carries that
   meeting's attendees, agenda and notes, links the recording, and follows the same
@@ -65,6 +66,33 @@ call.
    until every committed content page is listed in each.
 5. Open a pull request against `main`, sign off the commit (`git commit -s`), and
    link the recording in the PR body so a reviewer can spot-check the transcript.
+
+## Recording a skipped meeting
+
+Sometimes a biweekly slot is deliberately not held — a holiday break, an off
+week. Record that too, in the same archive list, so a planned pause is never
+indistinguishable from a community that stopped meeting (#615): the Google Doc
+is the editing surface, not the record, and its sections quietly jump over a
+break with no note.
+
+No page is created for a skipped meeting. Add one entry to the archive list on
+`agenda/index.html` per skipped slot, in chronological position (the list is
+newest first), in the shape the test gate checks:
+
+```html
+<li class="meeting-skip" data-resumes="2027-01-14"><time datetime="2026-12-31">December 31, 2026</time> — no meeting: holiday break. Meetings resume <time datetime="2027-01-14">January 14, 2027</time>.</li>
+```
+
+- The `<time datetime="YYYY-MM-DD">` is the skipped slot's date — the first
+  `<time>` in the entry, so the date the entry is anchored at stays machine-readable.
+- `data-resumes="YYYY-MM-DD"` is the next held meeting after the skip; say it in
+  the prose too, at least on the most recent skip of a break.
+- The wording keeps "no meeting" and the reason, so every skip reads the same way.
+- `scripts/agenda-archive.test.mjs` gates the shape: it fails if a skip entry
+  loses its date or its `data-resumes`, resumes on or before the skipped slot or
+  on a slot that is itself skipped, collides with a held meeting, or breaks the
+  list's newest-first chronology. When the next meeting is later archived, the
+  skip entries stay in place as the permanent record of the break.
 
 ## Why a page per meeting
 
