@@ -2,7 +2,9 @@
 // Origin-level checks of the availability-probes gate: the insecure apex
 // origin must redirect to https with Pages' "Enforce HTTPS" on (#502), every
 // request is timed, failed against a bounded slow-origin
-// threshold and reported when a retry masked a transient fault (#518), and
+// threshold and reported when a retry masked a transient fault (#518), slower
+// answers below that threshold warn and every run leaves a latency record
+// (#636), and
 // every shortcut redirect's destination — the external origin its
 // meta-refresh sends visitors to — must answer one of the statuses its
 // DEST_STATUS_ALLOW entry declares (#487), with the runbook covering each
@@ -17,8 +19,10 @@
 // Usage: node --test scripts/availability-probes*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, relative } from "node:path";
 import { availabilityScript, isRedirectPage, ROOT, WORKFLOW, RUNBOOK } from "./availability-probes.test.mjs";
 
 // --- HTTPS enforcement (#502) ------------------------------------------------
@@ -1071,4 +1075,125 @@ test("links.yml availability probe checks the live agenda Google Doc behind /age
 
 test("runbooks/availability-failure.md says the job probes the live agenda doc and covers the failing-doc symptom", () => {
   assert.deepEqual(runbookLiveDocProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+// --- sub-threshold latency and the retained record (#636) ---------------------
+
+// Below the SLOW_SECONDS cliff a duration was only a log line, so an origin
+// degrading from 0.4s to 8s left no signal on any green run. These tests run
+// the probe step's real script against a stub curl rather than matching its
+// text, because what matters is the arithmetic and the exit code.
+
+// The probe step's own `run: |` script. availabilityScript runs on into the
+// job's later steps, which bash cannot execute.
+function probeStepScript(yaml) {
+  const m = /^      - name: Check live Pages availability\n[\s\S]*?^        run: \|\n((?:          .*\n|[ \t]*\n)+)/m.exec(yaml);
+  assert.ok(m, "links.yml has no `Check live Pages availability` step with a run block");
+  return m[1].replace(/^ {10}/gm, "");
+}
+
+// Answers every request as a healthy site would, in 0.4s, except the URLs
+// STUB_ANSWERS overrides with "<url> <status> <seconds>" lines.
+const STUB_CURL = `#!/usr/bin/env bash
+url="\${!#}"
+while (( $# )); do [[ "$1" == --output ]] && out="$2"; shift; done
+status=200 seconds=0.400000
+cp index.html "$out"
+case "$url" in
+  */404-probe-nonexistent/) status=404; cp 404.html "$out" ;;
+  */news/feed.xml) cp news/feed.xml "$out" ;;
+  https://docs.google.com/document/*) printf 'Hive Commons Community Meeting Information, Agenda, and Notes' > "$out" ;;
+  http://*) status=301; printf 'Location: https://hivecommons.dev/\\r\\n' > "$out" ;;
+esac
+while read -r u st se; do
+  if [[ "$u" == "$url" ]]; then status="$st" seconds="$se"; fi
+done <<< "$STUB_ANSWERS"
+printf '%s %s' "$status" "$seconds"
+`;
+
+function runProbe(answers = {}, { summaryPath } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "probe-latency-"));
+  try {
+    writeFileSync(join(dir, "curl"), STUB_CURL, { mode: 0o755 });
+    const summary = join(dir, "summary.md");
+    const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", probeStepScript(readFileSync(WORKFLOW, "utf8"))], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: dir + delimiter + process.env.PATH,
+        RUNNER_TEMP: dir,
+        GITHUB_STEP_SUMMARY: summaryPath ?? summary,
+        STUB_ANSWERS: Object.entries(answers).map(([url, a]) => `${url} ${a}`).join("\n"),
+      },
+    });
+    return {
+      code: run.status,
+      out: run.stdout + run.stderr,
+      summary: existsSync(summary) ? readFileSync(summary, "utf8") : "",
+      record: JSON.parse(readFileSync(join(dir, "probe-latency.json"), "utf8")),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const NEWS = "https://hivecommons.dev/news/";
+const STYLE = "https://hivecommons.dev/style.css";
+
+test("probe run: a healthy origin passes without warnings and still leaves its latency record", () => {
+  const { code, out, summary, record } = runProbe();
+  assert.equal(code, 0, out);
+  assert.doesNotMatch(out, /::(warning|error)::/);
+  assert.equal(record.failed, 0);
+  assert.equal(record.passed, record.probed);
+  assert.equal(record.median_seconds, 0.4);
+  assert.match(record.probed_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.ok(record.samples.some((s) => s.url === NEWS) && record.samples.some((s) => s.url === STYLE));
+  assert.ok(record.samples.every((s) => s.url.startsWith("https://hivecommons.dev/")), "external latency is not this origin's");
+  assert.match(summary, new RegExp(`Passed \\| ${record.probed} of ${record.probed} `));
+  assert.match(summary, /Median same-origin response \| 0\.4s /);
+});
+
+test("probe run: a page or asset at 3s or more warns, stays green and is named as the slowest", () => {
+  const { code, out, summary, record } = runProbe({ [NEWS]: "200 8.250000", [STYLE]: "200 3.000000", "https://hivecommons.dev/talks/": "200 2.999000" });
+  assert.equal(code, 0, out);
+  assert.match(out, /::warning::Live page https:\/\/hivecommons\.dev\/news\/ answered HTTP 200 in 8\.250000s/);
+  assert.match(out, /::warning::Live asset https:\/\/hivecommons\.dev\/style\.css answered HTTP 200 in 3\.000000s/);
+  assert.equal(out.match(/::warning::/g).length, 2, out);
+  assert.equal(record.slowest_url, NEWS);
+  assert.equal(record.max_seconds, 8.25);
+  assert.match(summary, /Slowest same-origin response \| 8\.25s https:\/\/hivecommons\.dev\/news\/ /);
+});
+
+test("probe run: a red run keeps its record, and a non-200 answer does not count as a latency", () => {
+  const { code, out, summary, record } = runProbe({ [NEWS]: "200 12.000000", [STYLE]: "000 30.000000" });
+  assert.equal(code, 1, out);
+  assert.match(out, /::error::Live page https:\/\/hivecommons\.dev\/news\/ answered HTTP 200 in 12\.000000s/);
+  assert.doesNotMatch(out, /::warning::/, "a failed URL is reported once, as an error");
+  assert.equal(record.failed, 2);
+  assert.equal(record.max_seconds, 12);
+  assert.equal(record.timed, record.samples.length - 1);
+  assert.match(summary, new RegExp(`Passed \\| ${record.probed - 2} of ${record.probed} `));
+});
+
+test("probe run: a latency record that cannot be written warns instead of failing a healthy probe", () => {
+  const { code, out } = runProbe({}, { summaryPath: "/nonexistent/summary.md" });
+  assert.equal(code, 0, out);
+  assert.match(out, /::warning::Could not write the probe's latency record/);
+});
+
+test("links.yml keeps the latency record as an artifact on red runs too, with explicit retention, and never fails the probe over it", () => {
+  const step = /^      - name: Keep the probe's latency record\n([\s\S]*?)(?=^      - )/m.exec(readFileSync(WORKFLOW, "utf8"))?.[1] ?? "";
+  assert.match(step, /uses: actions\/upload-artifact@/);
+  assert.match(step, /^        if: always\(\)$/m);
+  assert.match(step, /^        continue-on-error: true$/m);
+  assert.match(step, /^          path: \$\{\{ runner\.temp \}\}\/probe-latency\.json$/m);
+  assert.match(step, /^          retention-days: [1-9]\d*$/m);
+});
+
+test("runbooks/availability-failure.md tells the on-call reader where the latency record is", () => {
+  const markdown = readFileSync(RUNBOOK, "utf8");
+  assert.match(markdown, /job summary/);
+  assert.match(markdown, /gh run download .*probe-latency/);
 });

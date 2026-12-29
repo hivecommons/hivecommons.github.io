@@ -725,7 +725,10 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   log line), fails any page or rendering asset that answers 200 slower than a bounded
   10-second slow-origin threshold, and reports a 200 that arrived only after a retry
   with a warning annotation, with each curl's per-attempt errors captured from its
-  stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
+  stderr (#518); the probe script, run against a stub `curl`, warns without failing on a
+  page or asset answering in 3 seconds or more and writes the latency summary and record
+  on green and red runs, and the artifact step keeps that record with an explicit
+  retention (#636); the probe also fetches the insecure origin `http://hivecommons.dev/`
   and requires the 301/308 redirect to the https site Pages answers with while
   "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
   HTTP with every check green (#502); the probe also requests one
@@ -1183,7 +1186,10 @@ Connection/TLS errors and timeouts also fail the job. Every request is timed
 (issue #518): any page or rendering asset that answers 200 slower than a
 10-second slow-origin threshold fails the job, so a degraded origin that is slow
 but alive shows red in the run history instead of waiting to cross the 30-second
-timeout and become an outage. Requests
+timeout and become an outage. One that takes 3 seconds or more warns without failing,
+and every run writes its median and slowest response to the job summary and keeps the
+individual durations as a `probe-latency` artifact for 90 days, so a gradual slowdown
+below the threshold is visible too (issue #636). Requests
 have bounded retries for transient failures, and a 200 that only arrived after a
 retry is reported with a warning annotation rather than passing as a clean
 first-try success, so retry-masked intermittent faults leave a trace. PR and
