@@ -186,6 +186,17 @@ test("fixture: parseMap reads an optional Expected marker column and treats a da
   assert.deepEqual(mapProblems(parseMap(map)), []);
 });
 
+test("fixture: parseMap treats a row too short to reach the Expected marker column as having no marker", () => {
+  const map = [
+    "| Origin | Probe URL | Served from | Named by | Expected marker | Tier |",
+    "|--------|-----------|-------------|----------|-----------------|------|",
+    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | front-door |",
+  ].join("\n");
+  assert.deepEqual(parseMap(map), [
+    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door" },
+  ]);
+});
+
 test("fixture: probeProblems fails a 200 whose body lacks the row's marker and passes one that has it", () => {
   const row = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", status: 200, seconds: 0.2, marker: "<title>Docs</title>" };
   assert.deepEqual(probeProblems({ ...row, body: "<html><title>Docs</title></html>" }), []);
