@@ -690,12 +690,13 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   answers `301` for `/docs`, which `curl` without `-L` reports as a failure) and resolves
   to a committed page or lies under a `PROJECT_SITES` prefix of `check-links.sh` (served by a
   sibling Pages repo, so probing it is the only way to see it); every canonical page in
-  `sitemap.xml`, `/404.html` and every `PROJECT_SITES` prefix is probed; at
+  `sitemap.xml`, `/404.html`, the Atom feed `/news/feed.xml` and every `PROJECT_SITES` prefix is probed; at
   least one redirect shortcut is probed; no duplicates; the probe does not discard the
   response body but fails a 200 with wrong content — the soft-404 pattern, read from
   `check-links.sh` so it has one definition, on every probed page but the 404 page (the one
-  page meant to carry not-found wording) and the committed `index.html` `<title>` on the
-  homepage, both read from a checkout in the same job; the probe also fetches the homepage's
+  page meant to carry not-found wording), the committed `index.html` `<title>` on the
+  homepage, both read from a checkout in the same job, and the Atom `<feed>` root element
+  on the feed (#631); the probe also fetches the homepage's
   rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
@@ -1120,10 +1121,11 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
-pages, `/accessibility/`, `/news/`, `/talks/`, `/agenda/`, a sample of the shortcut redirects, `/404.html` and the
+pages, `/accessibility/`, `/news/` and its Atom feed `/news/feed.xml`, `/talks/`, `/agenda/`, a sample of the shortcut redirects, `/404.html` and the
 /software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
-bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
+bytes: the homepage must carry the `<title>` of the committed `index.html`, the feed must
+carry its Atom `<feed>` root element, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern
 `scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
 page served with 200 fails the probe (the list and the body checks are

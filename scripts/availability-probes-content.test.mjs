@@ -24,7 +24,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { availabilityScript, isProjectSitePath, projectSitePrefixes, siteUrlToFile, ROOT, WORKFLOW, CHECKER, RUNBOOK } from "./availability-probes.test.mjs";
+import { availabilityScript, isProjectSitePath, probedUrls, projectSitePrefixes, siteUrlToFile, SITE_ORIGIN, ROOT, WORKFLOW, CHECKER, RUNBOOK } from "./availability-probes.test.mjs";
 
 // A 200 is not proof the right bytes were served (#439): a parked domain or a
 // placeholder page answers 200 too. The probe must keep each fetched body and
@@ -74,6 +74,11 @@ export function bodyCheckProblems(yaml, { checker, indexHtml } = {}) {
     if (!/==[^\n]*https:\/\/hivecommons\.dev\//.test(line)) {
       problems.push("the <title> assertion must be scoped to the homepage probe (== https://hivecommons.dev/)");
     }
+  }
+  // The feed is XML no visitor opens, so only this marker sees wrong bytes there (#631).
+  const feedAsserted = script.split("\n").some((l) => /==[^\n]*\/news\/feed\.xml[^\n]*! grep -qF '<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"'/.test(l));
+  if (probedUrls(yaml)?.includes(`${SITE_ORIGIN}/news/feed.xml`) && !feedAsserted) {
+    problems.push("the probe does not require the Atom <feed> root element in the live /news/feed.xml body");
   }
   if (checker !== undefined && !/^SOFT_404_RE="[^"]+"/m.test(checker)) {
     problems.push('scripts/check-links.sh no longer defines SOFT_404_RE="..."; the workflow derivation and this rule both need it');
@@ -281,6 +286,14 @@ test("fixture: a <title> assertion that is missing, underived or unscoped is rep
   assert.deepEqual(missing, ["the probe does not assert that the homepage body carries the expected <title>"], missing.join("\n"));
   const unscoped = bodyCheckProblems(BODY_CHECK_YAML.replace('if [[ "$url" == https://hivecommons.dev/ ]] && ! grep -qF "<title>$expected_title</title>" "$body"; then', 'if ! grep -qF "<title>$expected_title</title>" "$body"; then'), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
   assert.deepEqual(unscoped, ["the <title> assertion must be scoped to the homepage probe (== https://hivecommons.dev/)"], unscoped.join("\n"));
+});
+
+test("fixture: a probed Atom feed without its <feed> root assertion is reported", () => {
+  const probed = BODY_CHECK_YAML.replace("https://hivecommons.dev/404.html; do", "https://hivecommons.dev/404.html https://hivecommons.dev/news/feed.xml; do");
+  const p = bodyCheckProblems(probed, { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
+  assert.deepEqual(p, ["the probe does not require the Atom <feed> root element in the live /news/feed.xml body"], p.join("\n"));
+  const asserted = probed.replace("          done\n", `            if [[ "$url" == https://hivecommons.dev/news/feed.xml ]] && ! grep -qF '<feed xmlns="http://www.w3.org/2005/Atom"' "$body"; then\n              continue\n            fi\n          done\n`);
+  assert.deepEqual(bodyCheckProblems(asserted, { checker: BODY_CHECKER, indexHtml: BODY_INDEX }), []);
 });
 
 test("fixture: a checker without SOFT_404_RE or an index.html without a <title> is reported", () => {

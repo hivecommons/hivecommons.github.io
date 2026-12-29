@@ -552,7 +552,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           // real-DOM focus order and :focus-visible cascade no stub-DOM
           // harness can render. The walk stops early once focus reaches body
           // again (past the page's last focusable — 404.html carries only
-          // two) or stops moving, so short pages do not burn their press
+          // three) or stops moving, so short pages do not burn their press
           // budget. `window.__hiveWalkPrev` carries the previous landing so
           // "focus stopped moving" is detected by element identity, not by
           // label (nav links share theirs).

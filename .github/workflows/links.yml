@@ -55,6 +55,8 @@ jobs:
           # (b) the homepage must carry the <title> of the committed index.html.
           # Both markers are read from the checkout, so they cannot rot when the
           # page or the pattern is edited.
+          # The Atom feed must also open its root element (#631): a feed
+          # reader gets wrong bytes silently, and no visitor opens the URL.
           SOFT_404_RE="$(sed -n 's/^SOFT_404_RE="\([^"]*\)".*$/\1/p' scripts/check-links.sh)"
           expected_title="$(sed -n 's/^.*<title>\(.*\)<\/title>.*/\1/p' index.html | head -n 1)"
           if [[ -z "$SOFT_404_RE" || -z "$expected_title" ]]; then
@@ -127,7 +129,8 @@ jobs:
           for url in https://hivecommons.dev/ https://hivecommons.dev/stories/ \
                      https://hivecommons.dev/projects/ https://hivecommons.dev/integrations/ \
                      https://hivecommons.dev/accessibility/ \
-                     https://hivecommons.dev/news/ https://hivecommons.dev/talks/ \
+                     https://hivecommons.dev/news/ https://hivecommons.dev/news/feed.xml \
+                     https://hivecommons.dev/talks/ \
                      https://hivecommons.dev/agenda/ \
                      https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
                      https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
@@ -191,6 +194,11 @@ jobs:
                 failed=$((failed + 1))
                 continue
               fi
+            fi
+            if [[ "$url" == https://hivecommons.dev/news/feed.xml ]] && ! grep -qF '<feed xmlns="http://www.w3.org/2005/Atom"' "$body"; then
+              echo "::error::Live Atom feed $url returned HTTP 200 without the Atom <feed> root element (wrong bytes: feed readers stop updating)"
+              failed=$((failed + 1))
+              continue
             fi
             echo "$url returned HTTP $status in ${duration}s"
           done

@@ -203,6 +203,8 @@ export function probeListProblems(urls, { sitemap, root = ROOT, projectSites = [
     if (!urls.includes(loc)) problems.push(`canonical page ${loc} (listed in sitemap.xml) is not probed`);
   }
   if (!urls.includes(SITE_ORIGIN + "/404.html")) problems.push(`${SITE_ORIGIN}/404.html is not probed (the error page must serve HTTP 200)`);
+  // Feeds stay out of sitemap.xml, so the sitemap rule cannot require it (#631).
+  if (!urls.includes(SITE_ORIGIN + "/news/feed.xml")) problems.push(`${SITE_ORIGIN}/news/feed.xml is not probed (the Atom feed must serve HTTP 200)`);
   for (const prefix of projectSites) {
     if (!urls.includes(SITE_ORIGIN + prefix)) problems.push(`project site ${SITE_ORIGIN}${prefix} (a PROJECT_SITES prefix) is not probed`);
   }
@@ -337,9 +339,14 @@ test("fixture: sitemap <loc> values are extracted", () => {
 });
 
 const FIXTURE_SITEMAP = [`${SITE_ORIGIN}/`, `${SITE_ORIGIN}/stories/`];
-const GOOD_LIST = [`${SITE_ORIGIN}/`, `${SITE_ORIGIN}/stories/`, `${SITE_ORIGIN}/docs/`, `${SITE_ORIGIN}/llms.txt`, `${SITE_ORIGIN}/sitemap.xml`, `${SITE_ORIGIN}/robots.txt`, `${SITE_ORIGIN}/404.html`];
+const GOOD_LIST = [`${SITE_ORIGIN}/`, `${SITE_ORIGIN}/stories/`, `${SITE_ORIGIN}/docs/`, `${SITE_ORIGIN}/llms.txt`, `${SITE_ORIGIN}/sitemap.xml`, `${SITE_ORIGIN}/robots.txt`, `${SITE_ORIGIN}/404.html`, `${SITE_ORIGIN}/news/feed.xml`];
 
-test("fixture: a list covering the sitemap, 404.html and a redirect passes", () => {
+test("fixture: a list without the Atom feed is reported", () => {
+  const p = probeListProblems(GOOD_LIST.filter((u) => !u.endsWith("/news/feed.xml")), { sitemap: FIXTURE_SITEMAP });
+  assert.deepEqual(p, [`${SITE_ORIGIN}/news/feed.xml is not probed (the Atom feed must serve HTTP 200)`]);
+});
+
+test("fixture: a list covering the sitemap, 404.html, the feed and a redirect passes", () => {
   assert.deepEqual(probeListProblems(GOOD_LIST, { sitemap: FIXTURE_SITEMAP }), []);
 });
 
@@ -407,7 +414,7 @@ test("fixture: missing 404.html probe, missing redirect probe, duplicates and fo
 const GOOD_RUNBOOK = `# Runbook: probe failing
 
 The job requests the live homepage, \`/stories/\`, the \`/docs/\` shortcut redirect,
-\`/llms.txt\`, \`/sitemap.xml\`, \`/robots.txt\`, \`/404.html\` and
+\`/llms.txt\`, \`/sitemap.xml\`, \`/robots.txt\`, \`/404.html\`, \`/news/feed.xml\` and
 the project site (/software-factory/) over HTTPS. See the [rollback runbook](release-rollback.md)
 and the workflow (\`.github/workflows/links.yml\`).
 
@@ -418,7 +425,7 @@ Every visitor to \`https://hivecommons.dev/\` and \`/stories/\`; also \`/never-p
 const GOOD_RUNBOOK_LIST = [...GOOD_LIST, `${SITE_ORIGIN}/software-factory/`];
 
 test("fixture: runbook probe paths are the intro's /-prefixed code spans and bare (/...) parentheticals, deduplicated, up to the first ## heading", () => {
-  assert.deepEqual(runbookProbedPaths(GOOD_RUNBOOK), ["/stories/", "/docs/", "/llms.txt", "/sitemap.xml", "/robots.txt", "/404.html", "/software-factory/"]);
+  assert.deepEqual(runbookProbedPaths(GOOD_RUNBOOK), ["/stories/", "/docs/", "/llms.txt", "/sitemap.xml", "/robots.txt", "/404.html", "/news/feed.xml", "/software-factory/"]);
   assert.deepEqual(runbookProbedPaths("Intro names \`/a/\` twice: \`/a/\` and (/a/), plus \`a/b\`, \`.github/x\`, (b/) and (/sp ace/).\n"), ["/a/"]);
   assert.deepEqual(runbookProbedPaths("No headings and no paths.\n"), []);
 });

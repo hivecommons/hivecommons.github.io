@@ -102,9 +102,11 @@ export function llmsProjectNames(text) {
 // (a repo URL anywhere in the homepage or llms.txt lists that repository,
 // even outside the project sections — benchmarks is linked from prose).
 // Trailing sentence punctuation is dropped; repo names may contain dots.
+// A link into a repository's issue tracker (the sitewide footer's Website
+// problem form, #641) is a report path, not a listing, so it does not count.
 export function linkedRepoNames(html, text, org = ORG) {
   const names = new Set();
-  const re = new RegExp(`https://github\\.com/${org}/([A-Za-z0-9_.-]+)`, "g");
+  const re = new RegExp(`https://github\\.com/${org}/([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-]|/issues(?![A-Za-z0-9_.-]))`, "g");
   for (const m of `${html}\n${text}`.matchAll(re)) names.add(m[1].replace(/\.+$/, ""));
   return names;
 }
