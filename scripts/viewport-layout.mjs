@@ -101,9 +101,15 @@
 //      walk per page asserts each keyboard-focused control computes a
 //      non-zero outline or a box-shadow; the story dialog is walked through
 //      with real Tab presses (focus must stay inside, wrap at both ends,
-//      Escape must close and restore focus to the opener); and the ACMM
-//      tablist must be reachable by Tab and operable with ArrowRight and
-//      Enter, no pointer involved.
+//      Escape must close and restore focus to the opener); the ACMM tablist
+//      must be reachable by Tab and operable with ArrowRight and Enter, no
+//      pointer involved; and both carousels' controls must be reachable by
+//      Tab and activatable with Enter and Space (#621) — every carousel flow
+//      before this dispatched synthetic clicks, which fire the handler
+//      whatever the element's focusability, so a control that stopped being
+//      a focusable button or a handler that moved to pointer-only events
+//      merged green while keyboard users could no longer operate the hero
+//      or the projects carousel (WCAG 2.1.1).
 // The decision logic lives in the exported functions of this entry and the
 // three modules it re-exports below, and is tested against a fake driver,
 // zero dependencies, by scripts/viewport-layout.test.mjs. The browser is the
@@ -165,21 +171,24 @@ import {
   runtimeErrorProblems,
   schemeProblems,
 } from "./viewport-layout_engines.mjs";
-import { CAROUSEL, MOTION, carouselProblems, engineWithheldScrolls, motionProblems } from "./viewport-layout_carousel.mjs";
+import { CAROUSEL, CAROUSEL_KEYBOARD, MOTION, carouselKeyboardProblems, carouselProblems, engineWithheldScrolls, motionProblems } from "./viewport-layout_carousel.mjs";
 import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, noJsProblems } from "./viewport-layout_hero.mjs";
 
 // Renders every page at every viewport in every engine and color scheme
 // through `driver` and returns the list of layout problems (empty when the
 // layout is clean). `driver.openPage(page, viewport, engine, scheme)` resolves
 // to a handle with `schemeMarker()`, `overflowMetrics()`,
-// `focusWalk(keyboard)`, `carouselReach(carousel)`,
+// `focusWalk(keyboard)`, `carouselKeyboardFlow(config, keyboard)`,
+// `carouselReach(carousel)`,
 // `dialogKeyboardFlow(storyDialog)`, `dialogFlow(storyDialog)`,
 // `acmmTablist(acmm)`, `acmmKeyboardFlow(acmm, keyboard)`,
 // `heroVisibility(hero)`, `runtimeErrors()` and `close()` — the keyboard step
 // of a pair runs before its pointer twin: the pointer dialog flow leaves the
-// dialog open (a second showModal() would throw), and the pointer tablist
-// flow's synthetic click lands focus on the tab it activated, past which a
-// forward Tab walk cannot reach the tablist. The keyboard
+// dialog open (a second showModal() would throw), the pointer tablist flow's
+// synthetic click lands focus on the tab it activated, past which a forward
+// Tab walk cannot reach the tablist, and the carousel keyboard step must
+// walk the controls before the reach step's click-through moves the track
+// under it. The keyboard
 // steps are skipped entirely when `keyboard` is null. A carousel reach that
 // reports problems while the engine performed none of the scrolls the page's
 // clicks requested is re-measured once through a second `openPage` of the
@@ -202,7 +211,7 @@ import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmPr
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, carouselKeyboard = CAROUSEL_KEYBOARD, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
@@ -223,6 +232,19 @@ export async function runGate(
             // order and focus styles of the settled page (#506).
             if (keyboard) {
               problems.push(...forEngine(focusVisibilityProblems(page, viewport, await handle.focusWalk(keyboard))));
+            }
+            // The carousels' keyboard activation (#621), before the pointer
+            // carousel steps: the hero flow's walk must run before the ACMM
+            // keyboard step's own walk passes the hero controls, and the
+            // projects flow before the reach step's click-through moves the
+            // track under it. Each step restarts the focus order from the top
+            // of the page, so neither depends on where the Tab walk above
+            // left focus.
+            if (keyboard && page === carouselKeyboard.hero.page && carouselKeyboard.hero.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(carouselKeyboardProblems(page, viewport, await handle.carouselKeyboardFlow(carouselKeyboard.hero, keyboard), carouselKeyboard.hero, keyboard)));
+            }
+            if (keyboard && page === carouselKeyboard.projects.page && carouselKeyboard.projects.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(carouselKeyboardProblems(page, viewport, await handle.carouselKeyboardFlow(carouselKeyboard.projects, keyboard), carouselKeyboard.projects, keyboard)));
             }
             if (page === carousel.page && carousel.viewportNames.includes(viewport.name)) {
               let reach = await handle.carouselReach(carousel);
@@ -488,6 +510,96 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             }
             console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: Tab walk focused ${landings.length} control(s)`);
             return { landings };
+          },
+          // The carousels' keyboard activation (#621): every scripted carousel
+          // flow drives the controls with synthetic `.click()` calls, which
+          // fire the handler whatever the element's focusability, and the
+          // stub-DOM harnesses dispatch keydown events a stub cannot turn
+          // into a click — so nothing anywhere proved a real keyboard
+          // activates these controls. This step restarts the focus order from
+          // the top of the page (the Tab-walk step above leaves focus eight
+          // landings in, and the hero's dots precede its Next button, so a
+          // walk started mid-controls could reach the button without ever
+          // passing a Space-able dot), then Tab-walks bounded like the ACMM
+          // step until focus lands on the carousel's Next button, presses
+          // Enter, and reads whether the current slide actually advanced. It
+          // then walks on to the config's Space target and presses Space with
+          // the same assertion: a hero dot whose slide is not the current one
+          // (activating the current slide's own dot cannot advance the
+          // carousel, so the walk skips it), or — on projects, whose roving
+          // dot tabindex keeps only the current dot reachable — the same Next
+          // button focus already holds. Both slide reads happen immediately
+          // after the press, before the projects script's 80ms scroll-sync
+          // can revert a scroll a headless engine withheld (#578's shape):
+          // the assertion is the activation itself — the handler's own
+          // synchronous class/hidden toggle — not the scroll it requests.
+          async carouselKeyboardFlow(config, keyboard) {
+            const flow = { missing: [], slideCount: 0, enter: { reached: false, tabs: 0, focus: null, before: -1, after: -1 }, space: { reached: false, tabs: 0, focus: null, index: -1, before: -1, after: -1 } };
+            flow.missing = await tab.evaluate((cfg) => [cfg.root, cfg.slide, cfg.next, cfg.spaceTarget].filter((selector) => !document.querySelector(selector)), config);
+            if (flow.missing.length) return flow;
+            const spaceOnNext = config.spaceTarget === config.next;
+            await tab.evaluate(() => {
+              if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+              window.__hiveWalkPrev = document.body;
+            });
+            const readCurrent = () =>
+              tab.evaluate((cfg) => {
+                const slides = Array.from(document.querySelector(cfg.root).querySelectorAll(cfg.slide));
+                return slides.findIndex((slide) => (cfg.currentClass ? slide.classList.contains(cfg.currentClass) : !slide.hidden));
+              }, config);
+            for (let press = 1; press <= keyboard.carouselMaxTabs && !(flow.enter.reached && flow.space.reached); press++) {
+              await tab.keyboard.press("Tab");
+              const step = await tab.evaluate((cfg) => {
+                const el = document.activeElement;
+                const moved = el !== window.__hiveWalkPrev;
+                window.__hiveWalkPrev = el;
+                if (!el || el === document.body || !moved) return null;
+                const slides = Array.from(document.querySelector(cfg.root).querySelectorAll(cfg.slide));
+                const style = getComputedStyle(el);
+                return {
+                  onNext: el.matches(cfg.next),
+                  dotIndex: Array.from(document.querySelectorAll(cfg.spaceTarget)).indexOf(el),
+                  current: slides.findIndex((slide) => (cfg.currentClass ? slide.classList.contains(cfg.currentClass) : !slide.hidden)),
+                  slideCount: slides.length,
+                  label: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).join(".") : ""),
+                  outlineWidth: style.outlineWidth,
+                  outlineStyle: style.outlineStyle,
+                  boxShadow: style.boxShadow,
+                };
+              }, config);
+              if (!step) break;
+              flow.slideCount = step.slideCount;
+              if (!flow.enter.reached && step.onNext) {
+                flow.enter.reached = true;
+                flow.enter.tabs = press;
+                flow.enter.focus = step;
+                flow.enter.before = step.current;
+                await tab.keyboard.press("Enter");
+                flow.enter.after = await readCurrent();
+                if (spaceOnNext && !flow.space.reached) {
+                  flow.space.reached = true;
+                  flow.space.tabs = press;
+                  flow.space.focus = step;
+                  flow.space.before = flow.enter.after;
+                  await tab.keyboard.press("Space");
+                  flow.space.after = await readCurrent();
+                }
+              } else if (!spaceOnNext && !flow.space.reached && step.dotIndex !== -1 && step.dotIndex !== step.current) {
+                flow.space.reached = true;
+                flow.space.tabs = press;
+                flow.space.focus = step;
+                flow.space.index = step.dotIndex;
+                flow.space.before = step.current;
+                await tab.keyboard.press("Space");
+                flow.space.after = await readCurrent();
+              }
+            }
+            const enterAdvanced = flow.enter.reached && flow.enter.before !== -1 && flow.enter.after === (flow.enter.before + 1) % flow.slideCount;
+            const spaceAdvanced = spaceOnNext
+              ? flow.space.reached && flow.space.before !== -1 && flow.space.after === (flow.space.before + 1) % flow.slideCount
+              : flow.space.reached && flow.space.after === flow.space.index;
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: carousel keyboard Next ${flow.enter.reached ? `reached by Tab after ${flow.enter.tabs} press(es), Enter ${enterAdvanced ? "advanced the slide" : `left the carousel on slide ${flow.enter.after + 1}`}` : `not reachable within ${keyboard.carouselMaxTabs} Tab presses`}, Space ${flow.space.reached ? `on ${spaceOnNext ? "the Next button" : `the dot for slide ${flow.space.index + 1}`} ${spaceAdvanced ? "activated it" : "did not activate it"}` : "target not reachable"}`);
+            return flow;
           },
           async carouselReach(carousel) {
             const reach = await tab.evaluate(async (car) => {

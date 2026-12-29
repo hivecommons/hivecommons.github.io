@@ -1,12 +1,14 @@
 // Part of the rendered-viewport layout gate (entry: scripts/viewport-layout.mjs,
 // which re-exports every name here — split #553): the carousel steps — the
-// projects carousel reaching its last slides (#408) and the default-motion
-// render (#491) — their configs, and the pure decision functions that read
-// what the browser reports about them. MOTION mirrors the hero carousel's
-// selectors too, so HERO is imported from viewport-layout_hero.mjs, where the
-// hero step and its config live. scripts/viewport-layout.test.mjs drives
-// everything here through the entry's re-exports; zero dependencies.
-import { HERO } from "./viewport-layout_hero.mjs";
+// projects carousel reaching its last slides (#408), the default-motion
+// render (#491) and the carousels' keyboard activation (#621) — their
+// configs, and the pure decision functions that read what the browser
+// reports about them. MOTION mirrors the hero carousel's selectors too, so
+// HERO (and KEYBOARD, whose carouselMaxTabs bounds the keyboard step's walk)
+// are imported from viewport-layout_hero.mjs, where the hero step and its
+// config live. scripts/viewport-layout.test.mjs drives everything here
+// through the entry's re-exports; zero dependencies.
+import { HERO, KEYBOARD, focusIndicated } from "./viewport-layout_hero.mjs";
 
 // The projects carousel is asserted only on the page and at the widths where
 // #408 shipped: the widths at which its track actually scrolls. #517 graduated
@@ -99,6 +101,58 @@ export const MOTION = {
   pauseProofMs: 8400,
   smoothSettleMs: 600,
   projectsEngines: ["chromium"],
+};
+
+// The carousels' keyboard activation (#621): every scripted carousel flow
+// above drives the controls with synthetic `.click()` calls inside
+// `tab.evaluate` — which fire the click handler whether or not the element is
+// keyboard-focusable or keyboard-activatable — and the stub-DOM harness
+// (scripts/carousels.test.mjs) dispatches synthetic keydown events a stub DOM
+// cannot turn into a click, so no check anywhere proved a real keyboard
+// activates these controls: a control that stops being a focusable
+// `<button>`, or a handler that moves to pointer-only events, merged green
+// while keyboard users could no longer operate the site's most prominent
+// interactive components (WCAG 2.1.1, which the site's accessibility
+// statement targets). The keyboard step Tab-walks from the top of the page to
+// the carousel's Next button and presses Enter, then reaches the Space
+// target and presses Space, asserting each press actually advanced the
+// carousel. The two carousels need different Space targets:
+//   - the hero's script sets no tabIndex on its dots, so every dot stays in
+//     tab order and the walk can reach a dot whose slide is not current —
+//     Space on it must take the carousel to that dot's slide;
+//   - the projects dots carry a roving tabindex (`d.tabIndex = on ? 0 : -1`,
+//     the same pattern the ACMM tablist uses), so the only dot a walk can
+//     ever reach is the current slide's own and activating it cannot advance
+//     the carousel — Space is pressed on the Next button instead, the control
+//     the reach step already clicks with a pointer.
+// The selectors mirror HERO and CAROUSEL so the step queries what the
+// reduce-motion matrix already pins (the live-tree tests hold them equal).
+// `currentClass` marks how each carousel names its current slide: the
+// projects script toggles CAROUSEL.currentClass on it, while the hero toggles
+// the `hidden` attribute on every other slide, so the hero config carries no
+// currentClass and the step reads the slide that is not hidden. The projects
+// flow is scoped to CAROUSEL's viewportNames — the widths its track scrolls —
+// because the script's scroll-sync reverts `current` on a track that cannot
+// scroll; the hero flow mirrors HERO's bracketing widths (its slides toggle
+// `hidden`, which no scroll sync can revert).
+export const CAROUSEL_KEYBOARD = {
+  hero: {
+    page: HERO.page,
+    viewportNames: HERO.viewportNames,
+    root: HERO.root,
+    slide: HERO.slide,
+    next: "[data-hero-next]",
+    spaceTarget: "[data-hero-dots] button",
+  },
+  projects: {
+    page: CAROUSEL.page,
+    viewportNames: CAROUSEL.viewportNames,
+    root: CAROUSEL.root,
+    slide: CAROUSEL.slide,
+    next: CAROUSEL.next,
+    spaceTarget: CAROUSEL.next,
+    currentClass: CAROUSEL.currentClass,
+  },
 };
 
 // One problem per way the carousel can fail to reach its last slides. A track
@@ -216,6 +270,64 @@ export function motionProblems(page, viewport, flow, motion = MOTION) {
     if (flow.reach) {
       problems.push(...carouselProblems(page, viewport, flow.reach));
     }
+  }
+  return problems;
+}
+
+// One problem per way a carousel's keyboard activation can fail in a real
+// browser (#621). `flow` is what the browser reports after Tab-walking from
+// the top of the page and pressing real keys on the carousel's controls:
+//   { missing, slideCount,
+//     enter: { reached, tabs, focus, before, after },
+//     space: { reached, tabs, focus, index, before, after } }
+// where `enter.reached` means a real Tab walk landed focus on the carousel's
+// Next button (which alone proves the controls are keyboard-focusable — a
+// synthetic `.click()` fires the handler whatever the element is), `enter`
+// carries the slide index before and after Enter was pressed on it, and
+// `space` the same for the Space target the config names — a hero dot (whose
+// `index` is the slide it must select) or, on projects, the Next button
+// again. A script that never booted is named as the #451 shape (the hero
+// keeps its controls hidden without it, so the walk reports the reachability
+// break first); every other break is the #621 shape: the key press reached a
+// real focused button and the carousel still did not advance.
+export function carouselKeyboardProblems(page, viewport, flow, config = CAROUSEL_KEYBOARD.hero, keyboard = KEYBOARD) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  const spaceOnNext = config.spaceTarget === config.next;
+  const spaceLabel = spaceOnNext ? "the carousel's Next button" : "a slide dot";
+  const problems = [];
+  if (flow.missing?.length) {
+    problems.push(`${where}: the markup no longer carries ${flow.missing.join(", ")} — the carousel keyboard step cannot run`);
+    return problems;
+  }
+  const enter = flow.enter ?? {};
+  if (!enter.reached) {
+    problems.push(`${where}: Tab never reaches the carousel's Next button within ${keyboard.carouselMaxTabs} presses — the carousel controls are not keyboard-reachable (the #621 shape)`);
+    return problems;
+  }
+  if (!focusIndicated(enter.focus)) {
+    problems.push(`${where}: ${enter.focus?.label} shows no visible focus indication when keyboard-focused (outline ${JSON.stringify(enter.focus?.outlineWidth)} ${JSON.stringify(enter.focus?.outlineStyle)}, no box-shadow) — the focus styles are broken (the #506 shape)`);
+  }
+  if (enter.before === -1) {
+    problems.push(`${where}: the carousel marks no slide current before Enter — its script never booted (the #451 shape)`);
+  } else if (enter.after !== (enter.before + 1) % flow.slideCount) {
+    problems.push(`${where}: Enter on the carousel's Next button leaves the carousel on slide ${enter.after + 1} of ${flow.slideCount}, not the next slide — the button is not keyboard-activatable (the #621 shape)`);
+  }
+  const space = flow.space ?? {};
+  if (!space.reached) {
+    problems.push(`${where}: Tab never reaches ${spaceLabel} within ${keyboard.carouselMaxTabs} presses — the carousel's Space activation cannot be measured (the #621 shape)`);
+    return problems;
+  }
+  if (!focusIndicated(space.focus)) {
+    problems.push(`${where}: ${space.focus?.label} shows no visible focus indication when keyboard-focused (outline ${JSON.stringify(space.focus?.outlineWidth)} ${JSON.stringify(space.focus?.outlineStyle)}, no box-shadow) — the focus styles are broken (the #506 shape)`);
+  }
+  if (spaceOnNext) {
+    if (space.before === -1) {
+      problems.push(`${where}: the carousel marks no slide current before Space — its script never booted (the #451 shape)`);
+    } else if (space.after !== (space.before + 1) % flow.slideCount) {
+      problems.push(`${where}: Space on the carousel's Next button leaves the carousel on slide ${space.after + 1} of ${flow.slideCount}, not the next slide — Space does not activate the button (the #621 shape)`);
+    }
+  } else if (space.after !== space.index) {
+    problems.push(`${where}: Space on the dot for slide ${space.index + 1} leaves the carousel on slide ${space.after + 1} of ${flow.slideCount}, not that dot's slide — the dot is not keyboard-activatable (the #621 shape)`);
   }
   return problems;
 }

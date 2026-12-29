@@ -11,8 +11,9 @@
 // the fallback hero showing exactly its first slide, the dead controls the
 // .no-js rules must keep hidden, the level panels stacked in normal flow), as a
 // keyboard-focused control showing visible focus, as the dialog's focus trap
-// holding and wrapping, and as the ACMM tablist being reachable and operable
-// from the keyboard, what to report — is
+// holding and wrapping, as the ACMM tablist being reachable and operable
+// from the keyboard, and as the carousels' controls being reachable by Tab
+// and activatable with Enter and Space, what to report — is
 // pure and driven here against a fake driver and a fake tab; driving a real
 // browser for each engine through the same interface is CI's `viewport` job
 // (see README.md, Checks).
@@ -25,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, CAROUSEL_KEYBOARD, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselKeyboardProblems, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -189,6 +190,35 @@ function cleanAcmmKeyboardFlow(over = {}) {
   };
 }
 
+// A clean hero carousel keyboard flow: the Next button reached by Tab with a
+// visible focus indication, Enter advancing exactly one slide, and a dot
+// whose slide is not the current one reached first (the hero's dots precede
+// its Next button in the tab order and carry no roving tabindex) and
+// Space-activated onto its own slide.
+function cleanHeroCarouselKeyboardFlow(over = {}) {
+  return {
+    missing: [],
+    slideCount: 4,
+    enter: { reached: true, tabs: 21, focus: visibleLanding({ label: "button.hero-btn" }), before: 1, after: 2 },
+    space: { reached: true, tabs: 19, focus: visibleLanding({ label: "button.hero-dot" }), index: 1, before: 0, after: 1 },
+    ...over,
+  };
+}
+
+// A clean projects carousel keyboard flow: the Next button reached by Tab,
+// Enter advancing exactly one slide, and Space pressed on the same button
+// (the projects dots carry a roving tabindex, so only the current slide's
+// own dot is ever reachable) advancing it one more.
+function cleanProjectsCarouselKeyboardFlow(over = {}) {
+  return {
+    missing: [],
+    slideCount: 12,
+    enter: { reached: true, tabs: 15, focus: visibleLanding({ label: "button.car-btn" }), before: 3, after: 4 },
+    space: { reached: true, tabs: 15, focus: visibleLanding({ label: "button.car-btn" }), index: -1, before: 4, after: 5 },
+    ...over,
+  };
+}
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -220,13 +250,15 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
 // "no-js:engine:page@viewportName:scheme" for the no-JavaScript render)
 // report the given geometry; unscripted combinations are clean. It records
 // what it opened, which combinations were asked for the scheme marker, the
-// Tab walk, carousel reach, the story dialog's keyboard and pointer flows,
-// the ACMM tablist's pointer and keyboard flows, the hero carousel, the
-// default-motion flow and the no-JavaScript flow, and which handles closed.
+// Tab walk, the carousels' keyboard flow, carousel reach, the story dialog's
+// keyboard and pointer flows, the ACMM tablist's pointer and keyboard flows,
+// the hero carousel, the default-motion flow and the no-JavaScript flow, and
+// which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
   const schemeAsked = [];
   const walkAsked = [];
+  const carouselKeyboardAsked = [];
   const carouselAsked = [];
   const dialogKeyboardAsked = [];
   const dialogAsked = [];
@@ -245,6 +277,7 @@ function fakeDriver(scripted = {}) {
     opened,
     schemeAsked,
     walkAsked,
+    carouselKeyboardAsked,
     carouselAsked,
     dialogKeyboardAsked,
     dialogAsked,
@@ -274,6 +307,10 @@ function fakeDriver(scripted = {}) {
         async focusWalk() {
           walkAsked.push(key);
           return behaviour.walk ?? cleanFocusWalk();
+        },
+        async carouselKeyboardFlow() {
+          carouselKeyboardAsked.push(key);
+          return behaviour.carouselKeyboard ?? cleanHeroCarouselKeyboardFlow();
         },
         async carouselReach() {
           carouselAsked.push(key);
@@ -970,6 +1007,78 @@ test("acmmKeyboardProblems: selectors the markup no longer carries are named, an
   assert.match(problems[0], /the markup no longer carries \[data-acmm-tab\] — the ACMM keyboard step cannot run/);
 });
 
+test("carouselKeyboardProblems: a clean hero flow reports nothing, and the defaults are the hero config's", () => {
+  // Called with no config: the default parameter must be CAROUSEL_KEYBOARD.hero.
+  assert.deepEqual(carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, VIEWPORTS[0], cleanHeroCarouselKeyboardFlow()), []);
+});
+
+test("carouselKeyboardProblems: a clean projects flow reports nothing — Space on the Next button advancing one more slide", () => {
+  assert.deepEqual(carouselKeyboardProblems(CAROUSEL_KEYBOARD.projects.page, VIEWPORTS[2], cleanProjectsCarouselKeyboardFlow(), CAROUSEL_KEYBOARD.projects), []);
+});
+
+test("carouselKeyboardProblems: a Next button Tab never reaches is the #621 shape, and nothing downstream is asserted", () => {
+  const hero = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, VIEWPORTS[2], cleanHeroCarouselKeyboardFlow({ enter: { reached: false, tabs: 48, focus: null, before: -1, after: -1 }, space: { reached: false, tabs: 0, focus: null, index: -1, before: -1, after: -1 } }));
+  assert.equal(hero.length, 1);
+  assert.match(hero[0], /index\.html at a 1280px viewport: Tab never reaches the carousel's Next button within 48 presses — the carousel controls are not keyboard-reachable \(the #621 shape\)/);
+  const projects = carouselKeyboardProblems(CAROUSEL_KEYBOARD.projects.page, VIEWPORTS[2], cleanProjectsCarouselKeyboardFlow({ enter: { reached: false, tabs: 48, focus: null, before: -1, after: -1 }, space: { reached: false, tabs: 0, focus: null, index: -1, before: -1, after: -1 } }), CAROUSEL_KEYBOARD.projects);
+  assert.equal(projects.length, 1);
+  assert.match(projects[0], /^projects\/index\.html at a 1280px viewport: Tab never reaches the carousel's Next button/);
+});
+
+test("carouselKeyboardProblems: an Enter that does not advance, a Space that does not activate, and a dead script are each reported", () => {
+  const viewport = VIEWPORTS[0];
+  // Enter leaves the carousel where it was: the button is not keyboard-activatable.
+  const deadEnter = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ enter: { reached: true, tabs: 21, focus: visibleLanding({ label: "button.hero-btn" }), before: 1, after: 1 } }));
+  assert.equal(deadEnter.length, 1);
+  assert.match(deadEnter[0], /Enter on the carousel's Next button leaves the carousel on slide 2 of 4, not the next slide — the button is not keyboard-activatable \(the #621 shape\)/);
+  // Enter wraps past the last slide modulo the slide count, so a wrap-around pass is clean.
+  assert.deepEqual(carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ enter: { reached: true, tabs: 21, focus: visibleLanding({ label: "button.hero-btn" }), before: 3, after: 0 } })), [], "Enter from the last slide must wrap to the first");
+  // Space on a dot that does not select the dot's slide.
+  const deadDot = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ space: { reached: true, tabs: 19, focus: visibleLanding({ label: "button.hero-dot" }), index: 1, before: 0, after: 0 } }));
+  assert.equal(deadDot.length, 1);
+  assert.match(deadDot[0], /Space on the dot for slide 2 leaves the carousel on slide 1 of 4, not that dot's slide — the dot is not keyboard-activatable \(the #621 shape\)/);
+  // Space on the projects Next button that does not advance.
+  const deadSpace = carouselKeyboardProblems(CAROUSEL_KEYBOARD.projects.page, viewport, cleanProjectsCarouselKeyboardFlow({ space: { reached: true, tabs: 15, focus: visibleLanding({ label: "button.car-btn" }), index: -1, before: 4, after: 4 } }), CAROUSEL_KEYBOARD.projects);
+  assert.equal(deadSpace.length, 1);
+  assert.match(deadSpace[0], /Space on the carousel's Next button leaves the carousel on slide 5 of 12, not the next slide — Space does not activate the button \(the #621 shape\)/);
+  // A script that never booted marks no slide current: named as the #451 shape.
+  const deadScript = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ enter: { reached: true, tabs: 21, focus: visibleLanding({ label: "button.hero-btn" }), before: -1, after: -1 } }));
+  assert.equal(deadScript.length, 1);
+  assert.match(deadScript[0], /the carousel marks no slide current before Enter — its script never booted \(the #451 shape\)/);
+  const deadScriptSpace = carouselKeyboardProblems(CAROUSEL_KEYBOARD.projects.page, viewport, cleanProjectsCarouselKeyboardFlow({ space: { reached: true, tabs: 15, focus: visibleLanding({ label: "button.car-btn" }), index: -1, before: -1, after: -1 } }), CAROUSEL_KEYBOARD.projects);
+  assert.equal(deadScriptSpace.length, 1);
+  assert.match(deadScriptSpace[0], /the carousel marks no slide current before Space — its script never booted \(the #451 shape\)/);
+});
+
+test("carouselKeyboardProblems: a reached control without visible focus, and a Space target Tab never reaches, are each reported", () => {
+  const viewport = VIEWPORTS[2];
+  const invisible = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ enter: { reached: true, tabs: 21, focus: { label: "button.hero-btn", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" }, before: 1, after: 2 } }));
+  assert.equal(invisible.length, 1);
+  assert.match(invisible[0], /button\.hero-btn shows no visible focus indication when keyboard-focused/);
+  const invisibleDot = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ space: { reached: true, tabs: 19, focus: { label: "button.hero-dot", outlineWidth: "0px", outlineStyle: "none", boxShadow: "none" }, index: 1, before: 0, after: 1 } }));
+  assert.equal(invisibleDot.length, 1);
+  assert.match(invisibleDot[0], /button\.hero-dot shows no visible focus indication when keyboard-focused/);
+  // A Space target the walk never reached names the target per config: a dot
+  // on the hero, the Next button on projects.
+  const noDot = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, cleanHeroCarouselKeyboardFlow({ space: { reached: false, tabs: 0, focus: null, index: -1, before: -1, after: -1 } }));
+  assert.equal(noDot.length, 1);
+  assert.match(noDot[0], /Tab never reaches a slide dot within 48 presses — the carousel's Space activation cannot be measured \(the #621 shape\)/);
+  const noButton = carouselKeyboardProblems(CAROUSEL_KEYBOARD.projects.page, viewport, cleanProjectsCarouselKeyboardFlow({ space: undefined }), CAROUSEL_KEYBOARD.projects);
+  assert.equal(noButton.length, 1);
+  assert.match(noButton[0], /Tab never reaches the carousel's Next button within 48 presses — the carousel's Space activation cannot be measured/);
+  // A flow with no phases at all reports the reachability break rather than
+  // throwing on the missing enter and space objects.
+  const bare = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, viewport, { missing: [], slideCount: 4 });
+  assert.equal(bare.length, 1);
+  assert.match(bare[0], /Tab never reaches the carousel's Next button/);
+});
+
+test("carouselKeyboardProblems: selectors the markup no longer carries are named, and nothing else is asserted", () => {
+  const problems = carouselKeyboardProblems(CAROUSEL_KEYBOARD.hero.page, VIEWPORTS[0], cleanHeroCarouselKeyboardFlow({ missing: ["[data-hero-next]"] }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /the markup no longer carries \[data-hero-next\] — the carousel keyboard step cannot run/);
+});
+
 test("pageCoverageProblems: a content page the gate does not render is the #459 shape — it would ship with zero browser-rendered coverage", () => {
   assert.deepEqual(
     pageCoverageProblems(["404.html", "index.html", "new-page.html", "stories/index.html"], ["discord/index.html"], ["index.html", "stories/index.html", "404.html"]),
@@ -1101,10 +1210,48 @@ test("runGate: the story dialog's keyboard flow is driven wherever its pointer f
   assert.deepEqual(driver.acmmKeyboardAsked, driver.acmmAsked, "the ACMM keyboard step must cover exactly the combinations the tablist flow covers");
 });
 
+test("runGate: the carousel keyboard flow is driven on each carousel's page, at that carousel's widths, in matrix order", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  const heroKeys = (engine) => CAROUSEL_KEYBOARD.hero.viewportNames.flatMap((name) => SCHEMES.map((scheme) => `${engine.name}:${CAROUSEL_KEYBOARD.hero.page}@${name}:${scheme}`));
+  const projectsKeys = (engine) => CAROUSEL_KEYBOARD.projects.viewportNames.flatMap((name) => SCHEMES.map((scheme) => `${engine.name}:${CAROUSEL_KEYBOARD.projects.page}@${name}:${scheme}`));
+  assert.deepEqual(
+    driver.carouselKeyboardAsked,
+    ENGINES.flatMap((engine) => [...heroKeys(engine), ...projectsKeys(engine)]),
+  );
+  // The hero flow covers the hero step's own combinations, and the projects
+  // flow the reach step's — the keyboard twin cannot silently narrow.
+  assert.deepEqual(driver.carouselKeyboardAsked.filter((key) => key.includes(`:${CAROUSEL_KEYBOARD.hero.page}@`)), driver.heroAsked, "the hero keyboard step must cover exactly the combinations the hero step covers");
+  assert.deepEqual(driver.carouselKeyboardAsked.filter((key) => key.includes(`:${CAROUSEL_KEYBOARD.projects.page}@`)), driver.carouselAsked, "the projects keyboard step must cover exactly the combinations the reach step covers");
+  for (const name of CAROUSEL_KEYBOARD.hero.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `CAROUSEL_KEYBOARD.hero names viewport "${name}" but VIEWPORTS does not`);
+  }
+  for (const name of CAROUSEL_KEYBOARD.projects.viewportNames) {
+    assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `CAROUSEL_KEYBOARD.projects names viewport "${name}" but VIEWPORTS does not`);
+  }
+});
+
+test("runGate: a scripted carousel keyboard regression is reported under its engine, before that combination's pointer reach problems", async () => {
+  const driver = fakeDriver({
+    "chromium:index.html@mobile:dark": { carouselKeyboard: cleanHeroCarouselKeyboardFlow({ enter: { reached: true, tabs: 21, focus: visibleLanding({ label: "button.hero-btn" }), before: 0, after: 0 } }) },
+    "chromium:projects/index.html@tablet:dark": {
+      carouselKeyboard: cleanProjectsCarouselKeyboardFlow({ space: { reached: true, tabs: 15, focus: visibleLanding({ label: "button.car-btn" }), index: -1, before: 4, after: 4 } }),
+      carousel: { scrollable: true, slideCount: 12, current: 6, scrollLeft: 1920, maxScrollLeft: 2928, scrolls: 7 },
+    },
+  });
+  const problems = await runGate(driver);
+  assert.equal(problems.length, 4);
+  assert.match(problems[0], /^\[chromium\] index\.html at a 320px viewport: Enter on the carousel's Next button leaves the carousel on slide 1 of 4/);
+  assert.match(problems[1], /^\[chromium\] projects\/index\.html at a 768px viewport: Space on the carousel's Next button leaves the carousel on slide 5 of 12/);
+  assert.match(problems[2], /^\[chromium\] projects\/index\.html at a 768px viewport: after clicking Next through every slide the current slide is 6/);
+  assert.match(problems[3], /^\[chromium\] projects\/index\.html at a 768px viewport: the carousel track stopped at 1920px of its 2928px maximum scroll/);
+});
+
 test("runGate: keyboard: null opts every keyboard step out without dropping the pointer flows", async () => {
   const driver = fakeDriver();
   assert.deepEqual(await runGate(driver, { keyboard: null }), []);
   assert.deepEqual(driver.walkAsked, [], "keyboard: null skips the Tab walk");
+  assert.deepEqual(driver.carouselKeyboardAsked, [], "keyboard: null skips the carousel keyboard flow");
   assert.deepEqual(driver.dialogKeyboardAsked, [], "keyboard: null skips the dialog keyboard flow");
   assert.deepEqual(driver.acmmKeyboardAsked, [], "keyboard: null skips the ACMM keyboard flow");
   assert.deepEqual(
@@ -1713,6 +1860,80 @@ test("live tree: the gate queries the hero carousel selectors the markup carries
   for (const name of HERO.viewportNames) {
     assert.ok(VIEWPORTS.some((viewport) => viewport.name === name), `HERO names viewport "${name}" but VIEWPORTS does not`);
   }
+});
+
+test("live tree: the carousel keyboard step queries the controls each carousel's markup carries, and the configs mirror the matrix's", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const projects = readFileSync(join(ROOT, "projects/index.html"), "utf8");
+  // The ids and attribute names each selector needs present in the markup.
+  const tokens = (selector) => [...selector.matchAll(/#([\w-]+)|\[([^\]=]+)/g)].map((m) => m[1] ?? m[2]);
+  for (const selector of [CAROUSEL_KEYBOARD.hero.root, CAROUSEL_KEYBOARD.hero.slide, CAROUSEL_KEYBOARD.hero.next, CAROUSEL_KEYBOARD.hero.spaceTarget]) {
+    for (const token of tokens(selector)) {
+      assert.ok(index.includes(token), `index.html no longer carries ${token} (from ${selector})`);
+    }
+  }
+  for (const selector of [CAROUSEL_KEYBOARD.projects.root, CAROUSEL_KEYBOARD.projects.slide, CAROUSEL_KEYBOARD.projects.next]) {
+    for (const token of tokens(selector)) {
+      assert.ok(projects.includes(token), `projects/index.html no longer carries ${token} (from ${selector})`);
+    }
+  }
+  // The mirrored selectors and pages must not drift from the configs the
+  // reduce-motion matrix already pins to the markup.
+  assert.equal(CAROUSEL_KEYBOARD.hero.page, HERO.page, "CAROUSEL_KEYBOARD.hero.page must mirror HERO.page");
+  assert.deepEqual(CAROUSEL_KEYBOARD.hero.viewportNames, HERO.viewportNames, "CAROUSEL_KEYBOARD.hero.viewportNames must mirror HERO.viewportNames");
+  assert.equal(CAROUSEL_KEYBOARD.hero.root, HERO.root, "CAROUSEL_KEYBOARD.hero.root must mirror HERO.root");
+  assert.equal(CAROUSEL_KEYBOARD.hero.slide, HERO.slide, "CAROUSEL_KEYBOARD.hero.slide must mirror HERO.slide");
+  assert.equal(CAROUSEL_KEYBOARD.projects.page, CAROUSEL.page, "CAROUSEL_KEYBOARD.projects.page must mirror CAROUSEL.page");
+  assert.deepEqual(CAROUSEL_KEYBOARD.projects.viewportNames, CAROUSEL.viewportNames, "CAROUSEL_KEYBOARD.projects.viewportNames must mirror CAROUSEL.viewportNames");
+  assert.equal(CAROUSEL_KEYBOARD.projects.root, CAROUSEL.root, "CAROUSEL_KEYBOARD.projects.root must mirror CAROUSEL.root");
+  assert.equal(CAROUSEL_KEYBOARD.projects.slide, CAROUSEL.slide, "CAROUSEL_KEYBOARD.projects.slide must mirror CAROUSEL.slide");
+  assert.equal(CAROUSEL_KEYBOARD.projects.next, CAROUSEL.next, "CAROUSEL_KEYBOARD.projects.next must mirror CAROUSEL.next");
+  assert.equal(CAROUSEL_KEYBOARD.projects.currentClass, CAROUSEL.currentClass, "CAROUSEL_KEYBOARD.projects.currentClass must mirror CAROUSEL.currentClass");
+  assert.ok(PAGES.includes(CAROUSEL_KEYBOARD.hero.page), "the hero keyboard page must be one the gate renders");
+  assert.ok(PAGES.includes(CAROUSEL_KEYBOARD.projects.page), "the projects keyboard page must be one the gate renders");
+});
+
+test("live tree: the carousel keyboard step's Space targets rely on the dot contracts each page script implements", () => {
+  const index = readFileSync(join(ROOT, "index.html"), "utf8");
+  const projects = readFileSync(join(ROOT, "projects/index.html"), "utf8");
+  // The hero script builds one button per slide, in slide order, appending
+  // them to the dots wrap, and clicking one goes to that slide — the contract
+  // the Space phase relies on when it expects the carousel on the activated
+  // dot's own slide. It also sets no tabIndex on its dots (unlike the
+  // projects script below), so every dot stays in the tab order and the walk
+  // can reach one whose slide is not current.
+  assert.ok(index.includes("var dots = slides.map(function (slide, i) {"), "the hero script no longer builds one dot per slide");
+  assert.ok(index.includes("dotsWrap.appendChild(button);"), "the hero script no longer appends its dots to the dots wrap in slide order");
+  assert.ok(index.includes("button.addEventListener('click', function () { goTo(i, true); restart(); });"), "clicking a hero dot no longer goes to that dot's slide");
+  // The projects dots carry a roving tabindex — only the current slide's own
+  // dot is ever in the tab order, so no walk can reach a dot whose
+  // activation would advance the carousel. If this pin fails, the projects
+  // Space target must be re-checked, not silently kept as the Next button.
+  assert.ok(projects.includes("d.tabIndex = on ? 0 : -1"), "the projects dots no longer carry a roving tabindex — the projects Space target must be re-checked");
+});
+
+test("live tree: the carousel keyboard bound leaves room for the controls the step walks to", () => {
+  // carouselMaxTabs has to walk from the top of the page to the furthest
+  // control either carousel step targets: the hero's Next button, which sits
+  // behind the hero slide's links, the prev button and every script-built
+  // dot. The markup's focusable-tag count before each Next button is the
+  // fast-suite proxy for the real Tab distance (hidden-slide links are not
+  // focusable, so the hero count overcounts — conservative for a bound that
+  // must exceed the distance, never equal it).
+  assert.ok(KEYBOARD.carouselMaxTabs >= 1, "carouselMaxTabs must press Tab at least once, or the walk reports nothing");
+  const focusableBefore = (page, selector) => {
+    const html = readFileSync(join(ROOT, page), "utf8");
+    return (html.slice(0, html.indexOf(selector.slice(1, -1))).match(/<a\s|<button|<input|<select|<textarea/g) ?? []).length;
+  };
+  const heroDots = (readFileSync(join(ROOT, "index.html"), "utf8").match(/data-hero-slide\b/g) ?? []).length;
+  const heroDistance = focusableBefore(CAROUSEL_KEYBOARD.hero.page, CAROUSEL_KEYBOARD.hero.next) + heroDots;
+  const projectsDistance = focusableBefore(CAROUSEL_KEYBOARD.projects.page, CAROUSEL_KEYBOARD.projects.next);
+  assert.ok(heroDistance > 0, "index.html carries no focusable tags before the hero Next button — the bound pin would pass vacuously");
+  assert.ok(projectsDistance > 0, "projects/index.html carries no focusable tags before the projects Next button — the bound pin would pass vacuously");
+  assert.ok(
+    KEYBOARD.carouselMaxTabs > Math.max(heroDistance, projectsDistance),
+    `carouselMaxTabs (${KEYBOARD.carouselMaxTabs}) must exceed the ${heroDistance} focusables before the hero Next button and the ${projectsDistance} before the projects one, or the walk cannot reach the controls`,
+  );
 });
 
 test("live tree: the default-motion step queries the selectors the markup carries, on a page, viewport and scheme the matrix renders", () => {

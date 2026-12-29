@@ -29,8 +29,9 @@ in both color schemes (dark and light), plus one render per engine with default 
 (the `viewport` job running `scripts/viewport-layout.mjs`, which catches viewport layout
 regressions the static gates cannot see, drives the Share-your-story dialog's open →
 validate → prefilled-issue flow in a real browser, and presses real keys — a Tab walk
-asserting visible focus indication, the dialog's focus trap and Escape contract, and
-the ACMM tablist's keyboard operability, #506). It is the one gate with a local
+asserting visible focus indication, the dialog's focus trap and Escape contract, the
+ACMM tablist's keyboard operability, #506, and both carousels' controls being
+Tab-reachable and Enter/Space-activatable, #621). It is the one gate with a local
 dependency, so run it locally only when changing page layout: `npm ci && npx playwright
 install chromium webkit firefox`, then `node scripts/viewport-layout.mjs` (the Playwright version is
 pinned in `package.json` / `package-lock.json` and rotated by Dependabot).

@@ -282,8 +282,17 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   in `style.css` fails instead of shipping; the Share-your-story dialog is walked
   through with real Tab presses (focus must stay inside the dialog, wrap at both ends —
   its trap filters focusables by real `offsetParent` geometry a stub DOM cannot feed
-  in — and Escape must close it and restore focus to the opener); and the ACMM tablist
-  must be reachable by Tab and operable with ArrowRight and Enter, no pointer involved.
+  in — and Escape must close it and restore focus to the opener); the ACMM tablist
+  must be reachable by Tab and operable with ArrowRight and Enter, no pointer involved;
+  and both carousels' controls must be reachable by Tab and activatable with Enter and
+  Space (#621) — every carousel flow before this dispatched synthetic `.click()` calls,
+  which fire the handler whatever the element's focusability, so a control that stopped
+  being a focusable `<button>` or a handler that moved to pointer-only events would have
+  merged green while keyboard users could no longer operate the hero or the projects
+  carousel (WCAG 2.1.1): the gate Tab-walks to each carousel's Next button, presses
+  Enter, walks on to a Space target (a hero slide dot, or the Next button again on the
+  projects carousel, whose dots keep a roving tabindex) and presses Space, asserting
+  each press actually advanced the carousel.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
@@ -300,7 +309,10 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   asserted exactly on the rendered pages that link `style.css` (so a scheme cannot be
   silently dropped, #470), that the runtime-error collector's
   ignored prefixes track `check-links.sh`'s project sites, and that the carousel,
-  story-dialog, ACMM and hero selectors still exist in the markup, and pins the CLI's
+  story-dialog, ACMM and hero selectors still exist in the markup, and that the
+  carousels' keyboard verdicts — a Next button Tab never reaches, an Enter or Space
+  that does not advance the carousel, a Space target the walk cannot reach — are each
+  reported (#621), and pins the CLI's
   install hint when Playwright is absent, and holds the Playwright pin to one version
   across `package.json`, `package-lock.json` and that hint. It also drives the
   default-motion render's decision logic (#491) — a motion emulation that did not

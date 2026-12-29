@@ -339,10 +339,17 @@ export function noJsProblems(page, viewport, flow, noJs = NO_JS) {
 //     tabindex keeps exactly one tab in the tab order, index.html carries
 //     roughly forty focusables ahead of it), then ArrowRight must move the
 //     selection and the focus, and Enter must activate the focused level's
-//     panel — the tablist operated end-to-end without a pointer.
+//     panel — the tablist operated end-to-end without a pointer;
+//   - the carousel flow (viewport-layout_carousel.mjs's CAROUSEL_KEYBOARD,
+//     #621) reuses the two carousels' selectors — `carouselMaxTabs` bounds the
+//     Tab presses it takes to walk from the top of the page to the hero's Next
+//     button, the furthest control either step targets (index.html carries
+//     roughly thirty-five focusables ahead of it, script-built dots included),
+//     then Enter and Space must each advance the carousel.
 export const KEYBOARD = {
   walkMaxTabs: 8,
   acmmMaxTabs: 60,
+  carouselMaxTabs: 48,
 };
 
 // Whether a keyboard-focused control's computed style shows a visible focus
@@ -351,7 +358,9 @@ export const KEYBOARD = {
 // `1px auto`), or a box-shadow (the carousel dots and ACMM cards replace the
 // outline with one). The same computed-style technique the scheme marker uses
 // for `--bg`, applied to the focus cascade no stub DOM can render.
-function focusIndicated(landing) {
+// Exported for viewport-layout_carousel.mjs's carousel keyboard step (#621),
+// which asserts the same indication on the carousel controls its walk reaches.
+export function focusIndicated(landing) {
   const outlineWidth = parseFloat(landing?.outlineWidth);
   return (
     (landing?.outlineStyle !== "none" && Number.isFinite(outlineWidth) && outlineWidth > 0) ||
