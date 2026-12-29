@@ -84,9 +84,14 @@ when that
 job is red and no recent
 deploy explains it; for a bad commit, use the [rollback runbook](release-rollback.md).
 
-One destination is deliberately absent from the probe above: the live meeting doc.
-`/agenda/` is a content page now, not a shortcut redirect, so the doc's own reachability
-is checked only by the weekly link-rot check, through the live-doc links on `/agenda/`.
+The job also probes the live agenda doc — the Google Doc behind `/agenda/`'s primary
+call to action, which the destination probe above cannot reach because `/agenda/` is a
+content page, not a shortcut redirect — in its anonymous preview form, and fails unless
+it answers HTTP 200 with the document's title in the body: a live, link-shared doc
+answers 200, a deleted doc or a broken document id answers 404, and a sharing change
+that still answers 200 serves a permission page without the title. The doc URL is
+derived from the committed `agenda/index.html` and pinned in the job, so a retargeted
+call to action fails the gate rather than silently retargeting the probe (#642).
 
 ## Who is affected
 
@@ -112,8 +117,9 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages, rendering assets, featured talks, shortcut destinations, the
-   insecure-origin redirect and the unknown-path 404 mapping` line tells one path
+   `N of M probed pages, rendering assets, featured talks, shortcut destinations,
+   the live agenda doc, the insecure-origin redirect and the unknown-path 404
+   mapping` line tells one path
    (or asset, or talk, or destination) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
@@ -150,6 +156,7 @@ incident, not two.
 | A rendering asset fails: the stylesheet or a self-hosted font returns 404, an empty body, or (stylesheet) a soft-404 body while every probed page stays 200 | The deployed build dropped or replaced a rendering asset (#484) — a Pages build or serving difference between the committed tree and the live origin, which the page probes' HTML markers cannot see | `curl -sI https://hivecommons.dev/style.css` and the fonts under `assets/fonts/`; compare the served bytes with the committed file; check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
 | A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
 | A shortcut destination fails: the probe names an external URL (a shortcut redirect's meta-refresh target) that answered a status its `DEST_STATUS_ALLOW` entry does not declare — an expired Discord invite answering 404, a renamed YouTube or Twitch channel — while every probed page on this site stays 200 | The external service the shortcut points at is gone, moved or answering differently — not this repo's Pages deploy (#487) | Not a Pages problem: the redirect page itself serves fine. curl the named URL: if the service moved or the invite expired, update the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; if the service legitimately answers a new status to a plain curl, widen its `DEST_STATUS_ALLOW` entry in the availability job with the reason |
+| The live agenda doc fails: the Google Doc behind `/agenda/`'s primary call to action answers a status other than 200, or 200 without the document's title marker, while every probed page on this site stays 200 | The doc was deleted, its sharing was changed, it was renamed, or the call to action was retargeted to a new document id without updating the pins — not this repo's Pages deploy (#642) | Not a Pages problem: the `/agenda/` page serves fine and a redeploy fixes nothing. Open the doc from the page's button: if the doc moved to a new document id, update the link on `agenda/index.html`, the `LIVEDOC_URL` pin in the availability job and the `LIVE_DOC_URL` pin in `scripts/agenda-archive.test.mjs` together; if it was renamed, update `LIVEDOC_TITLE_MARKER` in the availability job; if its sharing was changed, restore link access in the doc's Share settings |
 | The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (#496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
 | The unknown-path 404 mapping fails: the nonexistent path the probe requests (`404-probe-nonexistent`) answers a status other than 404, or 404 without the custom error page's body, while every valid path stays green | The Pages build or serving layer stopped routing unknown paths to the custom 404 page — a `_config.yml`/permalink change, a build where `404.html` landed at the wrong depth, or a Pages platform behavior change (#616) | curl the probe's nonexistent path on the live origin for its status and body, and compare the body with the committed `404.html`; check `_config.yml` and the newest `github-pages` deployment (the deploy-check row above) for a change that moved or dropped the error page, and re-deploy or use the [rollback runbook](release-rollback.md); if unknown paths answer 200, treat typo'd and stale URLs as indexable duplicates and fix forward |
 | A front-door origin fails: `scripts/web-origins.mjs` reports a probe URL on an origin outside the apex (the hosted-Hive app, the docs site, spektacular.dev, dibs) answering non-200, slower than 10 seconds, or with a certificate expiring in under 14 days, while every apex probe stays green | That origin is served by another repository or service, not this one (#508) | Look up the origin's row in [the web-origin map](web-origins.md) for the repository or service that serves it and triage there (its hosting, DNS and certificate); nothing in this repository can fix it. If the origin was moved or retired, update its row, the homepage JSON-LD and `llms.txt` in the same change |

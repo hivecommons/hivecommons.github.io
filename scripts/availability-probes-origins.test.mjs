@@ -6,7 +6,10 @@
 // every shortcut redirect's destination — the external origin its
 // meta-refresh sends visitors to — must answer one of the statuses its
 // DEST_STATUS_ALLOW entry declares (#487), with the runbook covering each
-// symptom. One of four files of the gate (split in
+// symptom; and the live agenda Google Doc behind /agenda/'s primary call to
+// action — a content-page link, not a shortcut destination — must answer
+// HTTP 200 with its title in its anonymous preview form (#642), with the
+// runbook covering that symptom too. One of four files of the gate (split in
 // #561 so concurrent PRs stop colliding on one file): the overview, the
 // shared parsing helpers and the probe-list rules live in
 // scripts/availability-probes.test.mjs, which this file imports. Each rule
@@ -788,6 +791,224 @@ test("fixture: a runbook that mentions destination probing in the intro and cove
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for a failing shortcut destination (the probe now fails on it)"], noRow.join("\n"));
 });
 
+// --- the live agenda Google Doc (#642) ---------------------------------------
+
+// The live agenda Google Doc a page links: the first docs.google.com
+// document URL in its HTML (the id-bearing prefix; the /edit suffix and any
+// sharing query are dropped), or null when the page links no Google Doc.
+// The same derivation the availability job runs, so the two cannot drift.
+export function agendaDocUrl(html) {
+  const m = /https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]+)/.exec(html);
+  return m ? m[0] : null;
+}
+
+// /agenda/ is a content page, not a shortcut redirect, so the destination
+// probe above never requests the Google Doc its primary call to action
+// sends visitors to: the doc's reachability was checked only by the weekly
+// link check (a warning on PRs and pushes), a detection window of up to 7
+// days for the page's primary button (#642). The job must therefore derive
+// the doc URL from the committed agenda/index.html (the same anti-rot
+// derivation as the body markers and the asset list), pin it — the
+// DEST_STATUS_ALLOW contract: the pin, the page's link and the LIVE_DOC_URL
+// pin in scripts/agenda-archive.test.mjs must move together, so a
+// retargeted call to action fails the gate rather than silently retargeting
+// the probe — and request the doc's /preview form, the form that serves the
+// document to anonymous requests (/edit may route through sign-in),
+// requiring HTTP 200 with the document's title in the body (a deleted doc
+// or a nonexistent document id answers 404; a sharing change that still
+// answers 200 serves a permission page without the title), counting the
+// failure into the same summary so it reaches availability-alert unchanged.
+export function liveDocProbeProblems(yaml, { agendaHtml } = {}) {
+  const problems = [];
+  if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  const lines = script.split("\n");
+  // Backslash continuations joined so the multi-line curl over the doc's
+  // preview form is one line.
+  const joined = script.replace(/\\\r?\n/g, " ").split("\n");
+  if (!lines.some((l) => /grep|sed/.test(l) && l.includes("agenda/index.html"))) {
+    problems.push("the probe does not derive the live agenda doc URL from the committed agenda/index.html: a hardcoded URL rots when the call to action is retargeted (#642)");
+  }
+  if (!lines.some((l) => l.includes("-z") && l.includes('"$agenda_doc_url"'))) {
+    problems.push('the live-doc probe has no empty-derivation guard ([[ -z "$agenda_doc_url" ]]): with the call to action gone from agenda/index.html it would pass vacuously (#642)');
+  }
+  const pinned = /^\s*LIVEDOC_URL="(https:\/\/docs\.google\.com\/document\/d\/[A-Za-z0-9_-]+)"$/m.exec(script);
+  if (!pinned) {
+    problems.push('the probe declares no LIVEDOC_URL pin: retargeting the call to action on agenda/index.html would silently retarget the probe instead of failing for a deliberate pin update (#642)');
+  }
+  if (!lines.some((l) => l.includes('"$agenda_doc_url"') && l.includes("!=") && l.includes('"$LIVEDOC_URL"'))) {
+    problems.push('the probe does not cross-check the derived doc URL against the LIVEDOC_URL pin ([ "$agenda_doc_url" != "$LIVEDOC_URL" ]): a page whose link drifted from the pin would be probed anyway (#642)');
+  }
+  if (!joined.some((l) => l.includes("curl") && l.includes("/preview"))) {
+    problems.push("the probe never curls the live agenda doc's /preview form (the form that serves the document to anonymous requests; /edit may route through sign-in) (#642)");
+  }
+  if (!lines.some((l) => l.includes("::error::") && /live agenda doc/i.test(l) && l.includes("expected 200"))) {
+    problems.push("the probe does not fail the live agenda doc on a non-200 answer: a deleted or unshared doc (a 404 from the preview form) would pass silently (#642)");
+  }
+  if (!/^\s*LIVEDOC_TITLE_MARKER="[^"]+"/m.test(script)) {
+    problems.push('the probe declares no LIVEDOC_TITLE_MARKER: a sharing change that answers 200 with a permission page would pass — the title is the only content signal (#642)');
+  }
+  if (!lines.some((l) => l.includes("grep -qF") && l.includes('"$LIVEDOC_TITLE_MARKER"') && l.includes('"$body"'))) {
+    problems.push('the probe does not require the fetched live-doc body to carry the title marker (grep -qF "$LIVEDOC_TITLE_MARKER" "$body"): a permission page served with 200 would pass (#642)');
+  }
+  if (!lines.some((l) => l.includes("::error::") && l.includes("$LIVEDOC_TITLE_MARKER"))) {
+    problems.push("the probe reports no wrong-content live-doc errors: a 200 permission page would fail only the job's exit code with no symptom to triage (#642)");
+  }
+  if (!/notfound_probed \+ livedoc_probed/.test(script)) {
+    problems.push("the final failure summary does not count the live agenda doc alongside the other probes (#642)");
+  }
+  if (agendaHtml !== undefined) {
+    const linked = agendaDocUrl(agendaHtml);
+    if (!linked) {
+      problems.push("agenda/index.html links no Google Doc: /agenda/'s primary call to action must link the live agenda doc (#642)");
+    } else if (pinned && pinned[1] !== linked) {
+      problems.push(`agenda/index.html links ${linked} but the availability job pins ${pinned[1]}: retargeting the live agenda doc must update the link, the LIVEDOC_URL pin and the LIVE_DOC_URL pin in scripts/agenda-archive.test.mjs together (#642)`);
+    }
+  }
+  return problems;
+}
+
+// The probe can now fail on the live agenda doc; the runbook intro must say
+// the job probes it, and its triage table must cover the symptom, pointing
+// at the Google Doc rather than this repo's Pages deploy.
+export function runbookLiveDocProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/live agenda doc/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also probes the live agenda doc behind /agenda/'s primary call to action (the #642 signal)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /live agenda doc/i.test(l) && /deleted|unshared|sharing|renamed|moved/i.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for the live agenda doc failing (the probe now fails on it)");
+  }
+  return problems;
+}
+
+const LIVEDOC_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          body="$(mktemp)"
+          err="$(mktemp)"
+          failed=0
+          LIVEDOC_URL="https://docs.google.com/document/d/fixture-doc-id-000"
+          LIVEDOC_TITLE_MARKER="Fixture Meeting Notes"
+          livedoc_probed=0
+          agenda_doc_url="$(grep -Eo 'https://docs\\.google\\.com/document/d/[A-Za-z0-9_-]+' agenda/index.html | head -n 1 || true)"
+          if [[ -z "$agenda_doc_url" ]]; then
+            echo "::error::agenda/index.html links no Google Doc"
+            failed=$((failed + 1))
+          elif [[ "$agenda_doc_url" != "$LIVEDOC_URL" ]]; then
+            echo "::error::agenda/index.html links $agenda_doc_url, not the pinned $LIVEDOC_URL"
+            failed=$((failed + 1))
+          else
+            livedoc_probed=$((livedoc_probed + 1))
+            status_time=$(curl --silent --show-error --fail --output "$body" \\
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \\
+              --retry 2 --retry-delay 5 "$agenda_doc_url/preview" 2>"$err" || true)
+            status="\${status_time%% *}"
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Live agenda doc $agenda_doc_url/preview returned HTTP $status (expected 200)"
+              failed=$((failed + 1))
+            elif ! grep -qF "$LIVEDOC_TITLE_MARKER" "$body"; then
+              echo "::error::Live agenda doc $agenda_doc_url/preview returned HTTP 200 without the title marker $LIVEDOC_TITLE_MARKER"
+              failed=$((failed + 1))
+            fi
+          fi
+          echo "$failed of $((redirect_probed + notfound_probed + livedoc_probed)) probed"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+const FIXTURE_AGENDA_HTML = '<a class="btn btn-primary" href="https://docs.google.com/document/d/fixture-doc-id-000/edit?usp=sharing">Edit the live agenda</a>';
+
+test("fixture: agendaDocUrl reads the doc URL from a page's link, dropping the edit suffix and query", () => {
+  assert.equal(agendaDocUrl(FIXTURE_AGENDA_HTML), "https://docs.google.com/document/d/fixture-doc-id-000");
+  assert.equal(agendaDocUrl('<a href="https://docs.google.com/document/d/another-id/edit">doc</a>'), "https://docs.google.com/document/d/another-id");
+  assert.equal(agendaDocUrl('<a href="https://example.com/">no doc</a>'), null);
+});
+
+test("fixture: a probe that derives, pins, cross-checks, previews and title-checks the doc passes", () => {
+  assert.deepEqual(liveDocProbeProblems(LIVEDOC_CHECK_YAML, { agendaHtml: FIXTURE_AGENDA_HTML }), []);
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(liveDocProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = LIVEDOC_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(liveDocProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+test("fixture: a hardcoded URL, a dropped empty-derivation guard or a missing pin is reported", () => {
+  const hardcoded = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace("agenda/index.html", "https://docs.google.com/document/d/fixture-doc-id-000"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(hardcoded, ["the probe does not derive the live agenda doc URL from the committed agenda/index.html: a hardcoded URL rots when the call to action is retargeted (#642)"], hardcoded.join("\n"));
+  const unguarded = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace('if [[ -z "$agenda_doc_url" ]]; then', "if false; then"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(unguarded, ['the live-doc probe has no empty-derivation guard ([[ -z "$agenda_doc_url" ]]): with the call to action gone from agenda/index.html it would pass vacuously (#642)'], unguarded.join("\n"));
+  const unpinned = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace('LIVEDOC_URL="https://docs.google.com/document/d/fixture-doc-id-000"', 'OTHER="x"'), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(unpinned, ["the probe declares no LIVEDOC_URL pin: retargeting the call to action on agenda/index.html would silently retarget the probe instead of failing for a deliberate pin update (#642)"], unpinned.join("\n"));
+});
+
+test("fixture: a dropped pin cross-check or a preview curl retargeted to /edit is reported", () => {
+  const noCross = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace('elif [[ "$agenda_doc_url" != "$LIVEDOC_URL" ]]; then', "elif false; then"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(noCross, ['the probe does not cross-check the derived doc URL against the LIVEDOC_URL pin ([ "$agenda_doc_url" != "$LIVEDOC_URL" ]): a page whose link drifted from the pin would be probed anyway (#642)'], noCross.join("\n"));
+  const noPreview = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replaceAll('"$agenda_doc_url/preview"', '"$agenda_doc_url/edit"'), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(noPreview, ["the probe never curls the live agenda doc's /preview form (the form that serves the document to anonymous requests; /edit may route through sign-in) (#642)"], noPreview.join("\n"));
+});
+
+test("fixture: a silent status failure, a missing marker or an unapplied marker is reported", () => {
+  const silentStatus = liveDocProbeProblems(LIVEDOC_CHECK_YAML.split("\n").filter((l) => !l.includes("(expected 200)")).join("\n"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(silentStatus, ["the probe does not fail the live agenda doc on a non-200 answer: a deleted or unshared doc (a 404 from the preview form) would pass silently (#642)"], silentStatus.join("\n"));
+  const unmarked = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace('LIVEDOC_TITLE_MARKER="Fixture Meeting Notes"', "LIVEDOC_TITLE_MARKER="), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(unmarked, ['the probe declares no LIVEDOC_TITLE_MARKER: a sharing change that answers 200 with a permission page would pass — the title is the only content signal (#642)'], unmarked.join("\n"));
+  const unapplied = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace('elif ! grep -qF "$LIVEDOC_TITLE_MARKER" "$body"; then', "elif false; then"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(unapplied, ['the probe does not require the fetched live-doc body to carry the title marker (grep -qF "$LIVEDOC_TITLE_MARKER" "$body"): a permission page served with 200 would pass (#642)'], unapplied.join("\n"));
+});
+
+test("fixture: a silent wrong-content failure or a summary that drops the doc is reported", () => {
+  const silentMarker = liveDocProbeProblems(LIVEDOC_CHECK_YAML.split("\n").filter((l) => !l.includes("without the title marker")).join("\n"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(silentMarker, ["the probe reports no wrong-content live-doc errors: a 200 permission page would fail only the job's exit code with no symptom to triage (#642)"], silentMarker.join("\n"));
+  const noSummary = liveDocProbeProblems(LIVEDOC_CHECK_YAML.replace("notfound_probed + livedoc_probed", "notfound_probed"), { agendaHtml: FIXTURE_AGENDA_HTML });
+  assert.deepEqual(noSummary, ["the final failure summary does not count the live agenda doc alongside the other probes (#642)"], noSummary.join("\n"));
+});
+
+test("fixture: a page that links no doc, or links a doc the pin does not name, is reported", () => {
+  const noLink = liveDocProbeProblems(LIVEDOC_CHECK_YAML, { agendaHtml: '<a href="https://example.com/">no doc</a>' });
+  assert.deepEqual(noLink, ["agenda/index.html links no Google Doc: /agenda/'s primary call to action must link the live agenda doc (#642)"], noLink.join("\n"));
+  const retargeted = liveDocProbeProblems(LIVEDOC_CHECK_YAML, { agendaHtml: '<a href="https://docs.google.com/document/d/a-different-doc-id/edit">doc</a>' });
+  assert.deepEqual(retargeted, ["agenda/index.html links https://docs.google.com/document/d/a-different-doc-id but the availability job pins https://docs.google.com/document/d/fixture-doc-id-000: retargeting the live agenda doc must update the link, the LIVEDOC_URL pin and the LIVE_DOC_URL pin in scripts/agenda-archive.test.mjs together (#642)"], retargeted.join("\n"));
+});
+
+const LIVEDOC_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and also probes the live agenda doc —
+the Google Doc behind the /agenda/ page's primary call to action — in its anonymous
+preview form, failing unless it answers HTTP 200 with the document's title.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| The live agenda doc fails: the doc behind the call to action was deleted, unshared or renamed | the Google Doc moved or its sharing changed | fix the doc or update the link and pins together |
+`;
+
+test("fixture: a runbook that mentions the live agenda doc in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookLiveDocProblems(LIVEDOC_RUNBOOK), []);
+  const noIntro = runbookLiveDocProblems(LIVEDOC_RUNBOOK.replace(/ and also probes[\s\S]*?document's title\./, "."));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also probes the live agenda doc behind /agenda/'s primary call to action (the #642 signal)"], noIntro.join("\n"));
+  const noRow = runbookLiveDocProblems(LIVEDOC_RUNBOOK.replace("| The live agenda doc fails: the doc behind the call to action was deleted, unshared or renamed | the Google Doc moved or its sharing changed | fix the doc or update the link and pins together |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for the live agenda doc failing (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow ---
 
 test("links.yml availability probe times every request, fails slow origins and unmasks retries", () => {
@@ -836,4 +1057,18 @@ test("the committed redirect pages yield https destinations the derivation can p
 
 test("runbooks/availability-failure.md says the job probes the shortcut destinations and covers the destination-failure symptom", () => {
   assert.deepEqual(runbookDestinationProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe checks the live agenda Google Doc behind /agenda/'s primary call to action", () => {
+  assert.deepEqual(
+    liveDocProbeProblems(readFileSync(WORKFLOW, "utf8"), {
+      agendaHtml: readFileSync(join(ROOT, "agenda", "index.html"), "utf8"),
+    }),
+    [],
+    "the availability probe in .github/workflows/links.yml no longer checks the live agenda Google Doc: /agenda/ is a content page, so the destination probe never reaches the doc its primary call to action sends visitors to, and a deleted, unshared or moved doc keeps every 6-hourly check green for up to a week while the page's primary button 404s for every visitor (#642)",
+  );
+});
+
+test("runbooks/availability-failure.md says the job probes the live agenda doc and covers the failing-doc symptom", () => {
+  assert.deepEqual(runbookLiveDocProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

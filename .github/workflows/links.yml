@@ -375,6 +375,64 @@ jobs:
             fi
             echo "Shortcut destination $dest (from ${dest_shortcuts[$dest]}) returned HTTP $status in ${duration}s"
           done
+          # The live agenda Google Doc (#642): /agenda/'s primary call to
+          # action sends both organizers and contributors to the working
+          # document for the community meeting, but /agenda/ is a content
+          # page, not a shortcut redirect, so the destination probe above
+          # (#487) never requests it — its rows come exclusively from
+          # meta-refresh pages. The doc's reachability was checked only by
+          # scripts/check-links.sh as an ordinary external link (a warning on
+          # PRs and pushes, a failure only on the weekly run), so a deleted
+          # doc, a sharing change or a copy to a new document id left the
+          # page's primary button 404ing for every visitor for up to 7 days
+          # while every 6-hourly probe stayed green. Derive the doc URL from
+          # the committed agenda/index.html (the same anti-rot derivation as
+          # expected_title and the rendering-asset list) and require it to
+          # match the LIVEDOC_URL pin — the DEST_STATUS_ALLOW contract: a
+          # retargeted call to action must update the pin in the same PR,
+          # enforced on the PR by scripts/availability-probes-origins.test.mjs
+          # — then probe the doc's /preview form, which serves the document to
+          # anonymous requests (/edit may route through sign-in), and require
+          # HTTP 200 with the document's title in the body: the observed live
+          # answer for a shared doc, while a deleted doc or a nonexistent
+          # document id answers 404 and a sharing change that still answers
+          # 200 serves a permission page without the title. No slow-origin
+          # threshold: the latency measures Google, not this site's origin. A
+          # masked retry is still worth a warning.
+          LIVEDOC_URL="https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0"
+          LIVEDOC_TITLE_MARKER="Hive Commons Community Meeting Information, Agenda, and Notes"
+          livedoc_probed=0
+          agenda_doc_url="$(grep -Eo 'https://docs\.google\.com/document/d/[A-Za-z0-9_-]+' agenda/index.html | head -n 1 || true)"
+          if [[ -z "$agenda_doc_url" ]]; then
+            echo "::error::agenda/index.html links no Google Doc: /agenda/'s primary call to action is the live agenda doc, and the probe cannot check it (#642)"
+            failed=$((failed + 1))
+          elif [[ "$agenda_doc_url" != "$LIVEDOC_URL" ]]; then
+            echo "::error::agenda/index.html links $agenda_doc_url, not the pinned $LIVEDOC_URL: retargeting the live agenda doc must update the link, the LIVEDOC_URL pin here and the LIVE_DOC_URL pin in scripts/agenda-archive.test.mjs together (#642)"
+            failed=$((failed + 1))
+          else
+            livedoc_probed=$((livedoc_probed + 1))
+            status_time=$(curl --silent --show-error --fail --output "$body" \
+              --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+              --retry 2 --retry-delay 5 "$agenda_doc_url/preview" 2>"$err" || true)
+            status="${status_time%% *}"
+            duration="${status_time#* }"
+            if [[ "$status" != 200 ]]; then
+              echo "::error::Live agenda doc $agenda_doc_url/preview returned HTTP $status (expected 200: the doc behind /agenda/'s primary call to action is deleted or unshared, #642)"
+              if [[ -s "$err" ]]; then
+                sed 's/^/  /' "$err"
+              fi
+              failed=$((failed + 1))
+            elif ! grep -qF "$LIVEDOC_TITLE_MARKER" "$body"; then
+              echo "::error::Live agenda doc $agenda_doc_url/preview returned HTTP 200 without the document's title marker \"$LIVEDOC_TITLE_MARKER\" (a sharing change serving a permission page, or the wrong document?)"
+              failed=$((failed + 1))
+            else
+              if [[ -s "$err" ]]; then
+                echo "::warning::The live agenda doc answered HTTP 200 only after curl retried past a transient fault — not a clean first-try pass (#518)"
+                sed 's/^/  /' "$err"
+              fi
+              echo "Live agenda doc $agenda_doc_url/preview returned HTTP $status in ${duration}s"
+            fi
+          fi
           # Insecure-origin enforcement (#502): every probe above speaks TLS, so
           # a repo-admin turning Pages' "Enforce HTTPS" off would serve the site
           # over plain HTTP to any visitor arriving on the insecure scheme while
@@ -455,7 +513,7 @@ jobs:
             echo "$notfound_url returned HTTP $notfound_status with the custom error page's body in ${duration}s"
           fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed)) probed pages, rendering assets, featured talks, shortcut destinations, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed + livedoc_probed)) probed pages, rendering assets, featured talks, shortcut destinations, the live agenda doc, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
             exit 1
           fi
       - name: Check the custom domain's TLS certificate expiry

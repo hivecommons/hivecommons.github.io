@@ -68,7 +68,8 @@
 // rules with their fixtures; the response-body checks live in
 // availability-probes-content.test.mjs, the rendering-asset and featured-talk
 // probes in availability-probes-assets.test.mjs, and the origin-level checks
-// (insecure origin, slow origins, shortcut destinations) in
+// (insecure origin, slow origins, shortcut destinations, the live agenda
+// doc) in
 // availability-probes-origins.test.mjs. The sibling files import the helpers
 // and constants from here; every function keeps its export and every test
 // moved with the code it covers, so the split changes no behaviour.

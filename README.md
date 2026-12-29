@@ -712,7 +712,14 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `DEST_STATUS_ALLOW` entry declares — a destination with no entry fails rather
   than being silently skipped, the allowlist must cover exactly the committed
   destinations with 2xx/3xx codes, and the runbook covers the symptom (#487); the
-  probe also times
+  probe also derives the live agenda Google Doc's URL from the committed
+  `agenda/index.html` — pinned to a `LIVEDOC_URL` the gate keeps matched to the
+  page's link, the `DEST_STATUS_ALLOW` contract — and requests the doc's
+  anonymous preview form, failing unless it answers HTTP 200 with the document's
+  title, because `/agenda/` is a content page so the destination probe never
+  reaches its primary call to action's target and the weekly link check was the
+  doc's only reachability check (#642);
+  the probe also times
   every request (`%{time_total}` in the curl write-out, the duration in each per-URL
   log line), fails any page or rendering asset that answers 200 slower than a bounded
   10-second slow-origin threshold, and reports a 200 that arrived only after a retry
@@ -728,7 +735,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   deployed, not that unknown paths map to it (#616); and the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and
+  rendering-asset, unavailable-talk, shortcut-destination, live-agenda-doc,
+  insecure-origin and
   unknown-path-404 symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
@@ -737,7 +745,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   rules in `scripts/availability-probes.test.mjs`, the response-body checks in
   `scripts/availability-probes-content.test.mjs`, the rendering-asset and featured-talk
   probes in `scripts/availability-probes-assets.test.mjs`, and the origin-level checks
-  (insecure origin, slow origins, shortcut destinations) in
+  (insecure origin, slow origins, shortcut destinations, the live agenda doc) in
   `scripts/availability-probes-origins.test.mjs`.
 - `node --test scripts/deploy-freshness.test.mjs` — self-test of
   `scripts/deploy-freshness.mjs`, the deployment-freshness step the scheduled
@@ -1142,9 +1150,17 @@ destination answers one of the statuses the workflow's `DEST_STATUS_ALLOW` allow
 declares for it, so an expired Discord invite or a renamed YouTube channel shows red
 within one 6-hour probe instead of waiting for the weekly link check, which is the only
 place destination reachability was checked before (and only as a warning on PRs)
-(issue #487). The live meeting doc is no longer a shortcut destination — `/agenda` is a
-content page — so the doc's own reachability is checked only by the weekly link check,
-through the live-doc links on `/agenda/`.
+(issue #487). The live agenda Google Doc — the working document behind `/agenda/`'s
+primary call to action, which the destination probe cannot reach because `/agenda/` is a
+content page, not a shortcut redirect — is probed the same way every 6 hours (issue
+#642): the job derives the doc URL from the committed `agenda/index.html` and pins it
+(so a retargeted call to action fails the gate rather than silently retargeting the
+probe), requests the doc's anonymous preview form — the form that serves the document
+without sign-in — and fails unless it answers HTTP 200 with the document's title in the
+body: a live doc answers 200, a deleted doc or broken document id answers 404, and a
+sharing change that still answers 200 serves a permission page without the title, so a
+deleted, unshared or moved doc shows red within one 6-hour probe instead of 404ing the
+page's primary button for every visitor for up to a week.
 The job also fetches the insecure origin `http://hivecommons.dev/`
 and fails unless it answers with the 301/308 redirect to the https site that Pages gives
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
