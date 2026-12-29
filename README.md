@@ -446,11 +446,13 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   held-meeting entry on that page resolves to a committed notes page (so a meeting
   archived without its index entry — or an index entry pointing at nothing — fails
   instead of shipping a broken record; the check exempts `meeting-skip` entries,
-  which deliberately resolve to no page); every biweekly slot where no meeting was
-  held is recorded as one of those dated `meeting-skip` entries, carrying the skipped
+  which deliberately resolve to no page); the `meeting-skip` entries that record
+  skipped slots are gated for shape, not completeness — each carries the skipped
   date as `<time datetime="YYYY-MM-DD">`, "no meeting" wording and a `data-resumes`
   date strictly after the skip and not itself a skipped slot, with no slot recorded as
-  both held and skipped; the archive list — held meetings and skipped slots interleaved —
+  both held and skipped (the gate has no cadence knowledge, so recording every skipped
+  slot is the runbook's "Recording a skipped meeting" path, not a check); the archive
+  list — held meetings and skipped slots interleaved —
   stays one chronology, newest first; and the index links the live Google Doc that
   remains the editing surface between meetings. Each rule has a fixture self-test.
   Zero dependencies.
