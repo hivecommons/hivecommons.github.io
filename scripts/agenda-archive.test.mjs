@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 // Static gate over the meeting-record archive (the /agenda pages). The archive
 // is the community's canonical meeting record (#514): one dated directory per
-// meeting under agenda/, listed on agenda/index.html, with the Google Doc kept
-// as the live-editing surface. Nothing else notices when a meeting is archived
-// without its index entry (a page no visitor can reach), when an index entry
-// points at a page that was never committed or was renamed (a dead archive
-// link on a canonical page), when a new page drifts off the YYYY-MM-DD
-// permalink scheme the runbook documents, or when the live-doc link — the only
-// path from the archive back to the editing surface — is dropped from the
-// index while the doc remains the working surface. Each rule has a fixture
-// self-test. Zero dependencies.
+// held meeting under agenda/ plus one dated skip entry per deliberately
+// skipped biweekly slot (#615), all listed on agenda/index.html, with the
+// Google Doc kept as the live-editing surface. Nothing else notices when a
+// meeting is archived without its index entry (a page no visitor can reach),
+// when an index entry points at a page that was never committed or was
+// renamed (a dead archive link on a canonical page), when a new page drifts
+// off the YYYY-MM-DD permalink scheme the runbook documents, or when the
+// live-doc link — the only path from the archive back to the editing
+// surface — is dropped from the index while the doc remains the working
+// surface. Nothing else notices either when a skip entry loses its skipped
+// date, its "no meeting" wording or its data-resumes date, when a skip claims
+// meetings resume on or before the skipped slot or on a slot that is itself
+// skipped, when one slot is recorded as both held and skipped, or when the
+// interleaved list stops being one newest-first chronology. Each rule has a
+// fixture self-test. Zero dependencies.
 // Usage: node --test scripts/agenda-archive.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";

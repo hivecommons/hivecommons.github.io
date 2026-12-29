@@ -22,7 +22,8 @@ when hive ships, renames or drops a backend, update the snapshot and the band (c
 `index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
 
 The community meeting record lives at `/agenda` — `agenda/index.html` plus one dated
-notes page per meeting (`agenda/<date>/index.html`). The Google Doc stays the live-editing
+notes page per held meeting (`agenda/<date>/index.html`) and one dated skip entry per
+biweekly slot where no meeting was held. The Google Doc stays the live-editing
 surface for the next meeting's agenda; after each meeting the notes are archived to a
 permanent page, following `runbooks/archive-meeting-notes.md`.
 
@@ -441,10 +442,16 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/agenda-archive.test.mjs` — static gate over the meeting-record
   archive: every committed notes page (`index.html` in a dated folder under `agenda/`) follows the
-  `YYYY-MM-DD` permalink scheme, every notes page is listed on `agenda/index.html` and every
-  archive entry on that page resolves to a committed notes page (so a meeting
+  `YYYY-MM-DD` permalink scheme, every notes page is listed on `agenda/index.html`, and every
+  held-meeting entry on that page resolves to a committed notes page (so a meeting
   archived without its index entry — or an index entry pointing at nothing — fails
-  instead of shipping a broken record), and the index links the live Google Doc that
+  instead of shipping a broken record; the check exempts `meeting-skip` entries,
+  which deliberately resolve to no page); every biweekly slot where no meeting was
+  held is recorded as one of those dated `meeting-skip` entries, carrying the skipped
+  date as `<time datetime="YYYY-MM-DD">`, "no meeting" wording and a `data-resumes`
+  date strictly after the skip and not itself a skipped slot, with no slot recorded as
+  both held and skipped; the archive list — held meetings and skipped slots interleaved —
+  stays one chronology, newest first; and the index links the live Google Doc that
   remains the editing surface between meetings. Each rule has a fixture self-test.
   Zero dependencies.
 - `node --test scripts/page-404.test.mjs` — static gate over the custom error page, which
