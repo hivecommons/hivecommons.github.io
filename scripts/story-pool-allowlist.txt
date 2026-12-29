@@ -1,0 +1,10 @@
+# Repositories the site lists as projects that are deliberately outside the
+# story-solicitation board's candidate pool (CANDIDATE_REPOS in
+# scripts/story-solicitation.mjs). The pool parity check in
+# scripts/story-solicitation.test.mjs fails when a repository the site's
+# project surfaces name or link is neither in that pool nor named here, so a
+# new project listing cannot leave the board's pool behind again (#614, after
+# colony drifted the same way in #607). Resolving a repository named there
+# means adding it to the pool, or adding it below with a comment saying why it
+# stays out. One repository name per line.
+.github  # the org's profile repository (code-of-conduct link in the page footers), not a project
