@@ -22,8 +22,11 @@ A repository named there ships but appears nowhere in the project cards or
    `SoftwareApplication` nodes in step (`scripts/jsonld-contract.test.mjs`). In the same
    change, add the name to `PROJECT_NAMES` in `scripts/carousels.test.mjs` (that file fails
    otherwise), to the `story-projects` datalist in `stories/index.html`, the story form's
-   project choices (`scripts/page-markup.test.mjs` fails otherwise), and to the
-   "The family also includes ..." sentence in `index.html`, which no test checks. Merging that
+   project choices (`scripts/page-markup.test.mjs` fails otherwise), to the
+   "The family also includes ..." sentence in `index.html`, which no test checks, and to
+   `CANDIDATE_REPOS` in `scripts/story-solicitation.mjs` so the story-solicitation board
+   scans it (`scripts/story-solicitation.test.mjs` fails otherwise; a repository deliberately
+   outside the board's pool goes to `scripts/story-pool-allowlist.txt` instead). Merging that
    change clears the drift; the next weekly run comments the recovery on the tracking
    issue and closes it.
 2. **It is deliberately unlisted** (a tap, a redirect utility, an internal tool). Add its
