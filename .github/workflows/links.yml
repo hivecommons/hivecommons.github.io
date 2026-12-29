@@ -103,6 +103,28 @@ jobs:
             refs="$(sed -n 's/.*url(\([^)]*\)).*$/\1/p' "${css#/}" | tr -d "\"'" | grep -E '^/[^/]' || true)"
             asset_paths="$asset_paths $refs"
           done <<< "$stylesheets"
+          # Shortcut redirect pages' own URLs (#648): the four shortcuts the
+          # page loop below used to hand-list were the only redirect pages
+          # whose own live-origin URL any check requested. The destination
+          # probe (#487) follows the committed pages' refresh targets, so it
+          # never requests a page's own URL, and check-build-output.sh (#464)
+          # covers the build side pre-deploy only — so a MAP rename or removal
+          # that strands every external mention of the old URL (talk slides,
+          # calendar invites, emails), or a Pages build/serving difference on
+          # those paths, passed every 6-hourly probe green. Derive every
+          # committed redirect page's own URL from the checkout — the same
+          # enumeration the destination probe uses, the same anti-rot
+          # derivation as expected_title and the rendering-asset list — so a
+          # shortcut added to the MAP is probed from its first scheduled run
+          # and a removed one leaves no stale probe behind. The leading ./
+          # is stripped when present (GNU grep prints it; some greps do not)
+          # and the origin prepended, so the mapping holds either way.
+          redirect_urls="$(grep -rl 'http-equiv="refresh"' --include='index.html' --exclude-dir=.git . \
+            | sed -e 's|^\./||' -e 's|/index\.html$|/|' -e 's|^|https://hivecommons.dev/|' | sort)"
+          if [[ -z "$redirect_urls" ]]; then
+            echo "::error::No shortcut redirect pages found in the checkout: the redirect-page probe would pass vacuously (#648)"
+            exit 1
+          fi
           # Slow origins and masked retries (#518): recording only the final
           # HTTP status let a degraded origin that answered 200 in 10-25s pass
           # every 6-hourly check green until the 30s --max-time cliff turned it
@@ -173,13 +195,11 @@ jobs:
                      https://hivecommons.dev/news/ https://hivecommons.dev/news/feed.xml \
                      https://hivecommons.dev/talks/ \
                      https://hivecommons.dev/agenda/ \
-                     https://hivecommons.dev/docs/ https://hivecommons.dev/code/ \
-                     https://hivecommons.dev/discord/ https://hivecommons.dev/join/ \
                      https://hivecommons.dev/llms.txt https://hivecommons.dev/sitemap.xml \
                      https://hivecommons.dev/robots.txt https://hivecommons.dev/.well-known/security.txt \
                      https://hivecommons.dev/404.html \
                      https://hivecommons.dev/software-factory/ \
-                     https://hivecommons.dev/benchmarks/; do
+                     https://hivecommons.dev/benchmarks/ $redirect_urls; do
             # `|| true` keeps a curl transport failure (DNS, TLS, timeout) from
             # tripping `set -e` before the ::error:: line below is printed;
             # --write-out still yields 000 in that case, which fails the != 200 test.

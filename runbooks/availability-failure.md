@@ -2,8 +2,11 @@
 
 The **Link check** workflow (`.github/workflows/links.yml`) runs its `availability`
 job on a 6-hour schedule and on manual dispatch. It requests the live homepage,
-`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/accessibility/`, `/news/`, its Atom feed `/news/feed.xml`, `/talks/`, `/agenda/`, `/docs/`,
-the `/code/`, `/discord/` and `/join/` shortcut redirects,
+`/stories/`, the `/projects/` and `/integrations/` catalog pages, `/accessibility/`, `/news/`, its Atom feed `/news/feed.xml`, `/talks/`, `/agenda/`, every shortcut
+redirect page the committed tree defines — `/calendar/`, `/code/`, `/discord/`, `/doc/`,
+`/docs/`, `/github/`, `/join/`, `/join_us/`, `/joinus/`, `/meet/`, `/twitch/`, `/tv/`,
+`/youtube/`, each derived from the checkout so a shortcut added to or removed from
+the `MAP` in `make-redirects.sh` cannot leave the probe list stale (#648) —
 `/llms.txt`, `/sitemap.xml`, `/robots.txt`, `/.well-known/security.txt`, `/404.html`,
 the software-factory project site (/software-factory/) and the benchmarks project site
 (/benchmarks/) over HTTPS and fails unless every one returns HTTP 200 — and, because a
@@ -154,6 +157,7 @@ incident, not two.
 | Custom domain fails, default host works | `CNAME` missing or altered, DNS change, or expired/unprovisioned certificate | Confirm `CNAME` reads `hivecommons.dev`; review Settings → Pages for DNS or HTTPS warnings; re-save the custom domain to re-trigger certificate provisioning |
 | Certificate check fails: the apex certificate has fewer than 14 days of validity left (or is already expired), or the check reports `hivecommons.dev` is served a certificate that does not cover it (the `*.github.io` fallback, #566) | GitHub's automatic renewal of the Pages certificate for the custom domain has stalled or failed (#497) | Review Settings → Pages for DNS or HTTPS warnings; confirm the custom domain's DNS records still point at Pages; re-save the custom domain to re-trigger certificate provisioning — the site stays up until the certificate actually expires, so act before it does |
 | One or two paths return 404 | Redirect page or top-level page removed or renamed | Fix the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; do not hand-edit generated redirect pages |
+| A shortcut redirect page's own URL returns 404 or wrong content while every other probed page stays 200 and the shortcut's destination probe stays green | The shortcut was removed or renamed in the `MAP` without keeping the old path as an alias — every external mention of the old URL (talk slides, calendar invites, emails) now 404s — or the deployed build dropped the page (#648) | Confirm the committed page exists (`scripts/check-redirects.sh` verifies the `MAP` and the committed pages agree); if the shortcut was renamed, re-add the old path as a `MAP` entry pointing at the same target so the old URL keeps resolving, and re-run `./make-redirects.sh`; if the committed page is present but the live origin 404s, check the newest `github-pages` deployment (the deploy-check row above) and re-deploy, or use the [rollback runbook](release-rollback.md) |
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | The software-factory document exceeds its pinned size allowance: the probe reports a 200 whose byte count is over the front door's first-load budget's allowance | The sibling repo grew the document the homepage's opening section embeds — its copy-and-push deploy path carries no pull request or checks, so the growth lands on the live domain unreviewed (#633) | Read the served size (`curl -s https://hivecommons.dev/software-factory/ \| wc -c`) and the sibling repo's latest push; the fix belongs in `hivecommons/software-factory` — nothing here can shrink the document. If the growth is legitimate, raise `SIBLING_IFRAME_BUDGET_BYTES` in `scripts/viewport-layout_weight.mjs` deliberately and keep the total first-load budget honest |
