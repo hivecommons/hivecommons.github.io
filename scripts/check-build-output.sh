@@ -48,6 +48,7 @@ ROOT_ARTIFACTS=(
   index.html               # homepage
   stories/index.html       # the stories page
   news/index.html          # the release-feed recency page
+  news/feed.xml            # that page's Atom feed (#619)
   projects/index.html      # the project family catalog (#517)
   integrations/index.html  # the integration catalog (#517)
   accessibility/index.html # the accessibility statement

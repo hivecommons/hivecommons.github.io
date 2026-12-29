@@ -518,18 +518,22 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
 - `node --test scripts/news-releases.test.mjs` — static gate over the `/news/`
   releases list, the region between the `news-releases` markers in `news/index.html`
   that `scripts/update-news.mjs` generates from the org's public GitHub releases
-  (#504): the markers appear exactly once; every entry is a repository/tag pair under
+  (#504), and over the Atom feed the same run writes to `news/feed.xml` (#619):
+  the markers appear exactly once; every entry is a repository/tag pair under
   the org whose links, ISO-8601 UTC `datetime` and `Month D, YYYY` rendering agree;
   the entries are newest-first and never newer than the list's `data-generated-at`
-  stamp; the "generated on" note carries the same stamp; and the stamp is within its
+  stamp; the "generated on" note carries the same stamp; the feed carries that same
+  stamp and the same entries, in the same order, as the page it mirrors; and the
+  stamp is within its
   14-day staleness bound — the surface exists because hand-copied dated content rots
   (#492, #493, #495), so a stalled refresh fails CI here instead of quietly serving a
   stale front door. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/update-news.test.mjs` — self-test of the generator behind that
-  list: every network shape is injected (a fake `fetchJson`, in-memory files, a fixed
+  list and its feed: every network shape is injected (a fake `fetchJson`, in-memory files, a fixed
   clock), so the repository pagination, the private, fork and Homebrew-tap exclusions, the
   newest-release-per-repository pick (drafts skipped), the ordering and cap, the marker splice (and its
-  refusal to run against missing, doubled or reversed markers), the write-only-on-change
+  refusal to run against missing, doubled or reversed markers), the Atom serialization,
+  the write-only-on-change
   flow and the `GH_TOKEN`-aware API reader are asserted offline; the live API is
   exercised only by the News refresh workflow. Zero dependencies.
 - `node --test scripts/page-csp.test.mjs` — static gate over the
@@ -825,7 +829,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   `pages-build.test.mjs`'s static model: the `build` job runs it over the `_site/`
   directory its `jekyll build` just produced, requiring every artifact the site
   publishes to be present and non-empty — the content pages (`index.html`,
-  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `news/index.html`, `accessibility/index.html`, `404.html`), every `make-redirects.sh` MAP shortcut page,
+  `projects/index.html`, `integrations/index.html`, `stories/index.html`, `news/index.html`, `accessibility/index.html`, `404.html`), the `/news/` Atom feed
+  (`news/feed.xml`), every `make-redirects.sh` MAP shortcut page,
   the root text assets (`sitemap.xml`, `robots.txt`, `llms.txt`, `style.css`),
   `.well-known/security.txt`, every committed file under `assets/` and every
   committed file under `agenda/` (the meeting-record archive index plus one
@@ -1310,7 +1315,7 @@ when listing a project.
 
 **Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`. When the automation itself fails, which otherwise shows only as a red run on the already-merged PR that triggered it, the workflow opens (or comments on) one tracking issue, `close-linked-issues: automation failing`, and closes that issue again on the first green run on a merged PR, mirroring the Link check workflow's alert and recovery behaviour; see the [close-linked-issues runbook](runbooks/close-linked-issues-failure.md).
 
-**News refresh** (`.github/workflows/news.yml`) — Regenerates the `/news/` releases list from the org's public GitHub releases weekly (cron `31 7 * * 1`) and on manual dispatch from the Actions tab, and opens or updates a pull request on the `news/refresh` branch with the regenerated `news/index.html` (it never commits straight to `main`; merging that pull request is how the list stays current, and `scripts/news-releases.test.mjs` fails once the committed list passes its staleness bound). It runs only on the schedule and on manual dispatch, never on a pull request or push. The refresh pull request is opened with the workflow's own token, and GitHub starts no checks for a pull request opened or updated that way, so the required checks stay pending until a maintainer closes and reopens it: do that before merging. A failed scheduled run opens, or comments on, the tracking issue `news refresh: weekly scheduled run failing`, which the next green scheduled run closes. When a run fails or the list goes stale, follow the [News refresh runbook](runbooks/news-refresh-failure.md).
+**News refresh** (`.github/workflows/news.yml`) — Regenerates the `/news/` releases list from the org's public GitHub releases weekly (cron `31 7 * * 1`) and on manual dispatch from the Actions tab, and opens or updates a pull request on the `news/refresh` branch with the regenerated `news/index.html` and the Atom feed the same run writes, `news/feed.xml` (it never commits straight to `main`; merging that pull request is how the list and its feed stay current, and `scripts/news-releases.test.mjs` fails once the committed list passes its staleness bound). It runs only on the schedule and on manual dispatch, never on a pull request or push. The refresh pull request is opened with the workflow's own token, and GitHub starts no checks for a pull request opened or updated that way, so the required checks stay pending until a maintainer closes and reopens it: do that before merging. A failed scheduled run opens, or comments on, the tracking issue `news refresh: weekly scheduled run failing`, which the next green scheduled run closes. When a run fails or the list goes stale, follow the [News refresh runbook](runbooks/news-refresh-failure.md).
 
 **Incident response** — When a bad deploy or incident impacts visitors of `hivecommons.dev` (broken pages, dead redirects, domain issues), use the [postmortem template](runbooks/postmortem-template.md) to document it blamelessly and fact-based. Coordinate recovery using the [release-rollback runbook](runbooks/release-rollback.md).
 
