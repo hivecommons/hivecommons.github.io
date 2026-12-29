@@ -36,7 +36,16 @@ also fetches the insecure origin `http://hivecommons.dev/` and fails unless it a
 with a 301/308 redirect to the https site — the answer Pages gives while the repository's
 "Enforce HTTPS" setting is on; with it off, the insecure origin serves the site over
 plain HTTP to any visitor arriving on the insecure scheme and nothing else would notice
-(#502). The apex `https://hivecommons.dev/` is the site's only supported address: the
+(#502). The job also requests one guaranteed-nonexistent path (`404-probe-nonexistent`,
+a fixed string absent from the tree) and fails unless it answers exactly HTTP 404 with
+the custom error page's body — the soft-404 pattern `scripts/check-links.sh` applies —
+because every other request is a valid path plus `/404.html` itself, and a direct fetch
+of `/404.html` is served with HTTP 200 like any file: it proves the error page was
+deployed, not that unknown paths map to it, so a build or serving change that stops
+routing unknown paths to the custom page — or answers 200 on them instead — would leave
+every scheduled check green while visitors following a stale external link or a typo get
+the generic platform error page with no path back to the site (#616). The apex
+`https://hivecommons.dev/` is the site's only supported address: the
 `www` hostname is retired (#566), so the job does not probe it. The job
 also checks the deployment itself is current
 (issue #442): it fails when the newest `github-pages` deployment failed, is stuck,
@@ -94,9 +103,9 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages, rendering assets, featured talks, shortcut destinations and the
-   insecure-origin redirect` line tells one path (or asset, or talk, or destination)
-   from every path directly.
+   `N of M probed pages, rendering assets, featured talks, shortcut destinations, the
+   insecure-origin redirect and the unknown-path 404 mapping` line tells one path
+   (or asset, or talk, or destination) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.
@@ -132,6 +141,7 @@ incident, not two.
 | A featured talk is unavailable: the oEmbed probe returns a non-200 for a YouTube video id while every page and rendering-asset probe stays 200 | The talk's video was deleted or made private on YouTube — the embed endpoint still answers HTTP 200 with an error player, so only oEmbed sees it (#510) | Not a Pages problem: the page serves fine and a redeploy fixes nothing. The video's owner (the talk's speaker or the channel that published it) must restore the video or provide a replacement; if the talk is gone for good, replace the embed in `index.html` and update `scripts/featured-video.test.mjs` |
 | A shortcut destination fails: the probe names an external URL (a shortcut redirect's meta-refresh target) that answered a status its `DEST_STATUS_ALLOW` entry does not declare — an expired Discord invite answering 404, a renamed YouTube or Twitch channel — while every probed page on this site stays 200 | The external service the shortcut points at is gone, moved or answering differently — not this repo's Pages deploy (#487) | Not a Pages problem: the redirect page itself serves fine. curl the named URL: if the service moved or the invite expired, update the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; if the service legitimately answers a new status to a plain curl, widen its `DEST_STATUS_ALLOW` entry in the availability job with the reason |
 | The insecure origin `http://hivecommons.dev/` fails: it answers 200 over plain HTTP instead of a 301/308, or redirects to another http URL | The repository's Pages "Enforce HTTPS" setting is off (#502) — a repo-admin toggle GitHub can also leave unset when the custom-domain certificate has problems (#496/#497) | A repository admin turns it on in Settings → Pages (Enforce HTTPS); if GitHub refuses because the certificate is not provisioned, re-save the custom domain to re-trigger provisioning (see the custom-domain row above) and re-enable enforcement after it |
+| The unknown-path 404 mapping fails: the nonexistent path the probe requests (`404-probe-nonexistent`) answers a status other than 404, or 404 without the custom error page's body, while every valid path stays green | The Pages build or serving layer stopped routing unknown paths to the custom 404 page — a `_config.yml`/permalink change, a build where `404.html` landed at the wrong depth, or a Pages platform behavior change (#616) | curl the probe's nonexistent path on the live origin for its status and body, and compare the body with the committed `404.html`; check `_config.yml` and the newest `github-pages` deployment (the deploy-check row above) for a change that moved or dropped the error page, and re-deploy or use the [rollback runbook](release-rollback.md); if unknown paths answer 200, treat typo'd and stale URLs as indexable duplicates and fix forward |
 | A front-door origin fails: `scripts/web-origins.mjs` reports a probe URL on an origin outside the apex (the hosted-Hive app, the docs site, spektacular.dev, dibs) answering non-200, slower than 10 seconds, or with a certificate expiring in under 14 days, while every apex probe stays green | That origin is served by another repository or service, not this one (#508) | Look up the origin's row in [the web-origin map](web-origins.md) for the repository or service that serves it and triage there (its hosting, DNS and certificate); nothing in this repository can fix it. If the origin was moved or retired, update its row, the homepage JSON-LD and `llms.txt` in the same change |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 

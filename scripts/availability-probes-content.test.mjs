@@ -2,8 +2,15 @@
 // Response-body checks of the availability-probes gate (#439): a 200 is not
 // proof the right bytes were served — a parked domain or a placeholder page
 // answers 200 too — so the probe must keep each fetched body and fail on
-// wrong content, and the runbook's triage table must cover the symptom. One
-// of four files of the gate (split in #561 so concurrent PRs stop colliding
+// wrong content, and the runbook's triage table must cover the symptom. The
+// same blind spot sits on the not-found side of the origin (#616): every
+// probed URL is a valid path plus /404.html by direct URL, and a direct
+// fetch of /404.html is served with HTTP 200 like any file, so nothing
+// observes how unknown paths are served — the probe must request one
+// guaranteed-nonexistent path and require both halves of the mapping (HTTP
+// 404 exactly, and the custom error page's body), with the runbook covering
+// that symptom too. One of
+// four files of the gate (split in #561 so concurrent PRs stop colliding
 // on one file): the overview, the shared parsing helpers and the probe-list
 // rules live in scripts/availability-probes.test.mjs, which this file
 // imports. Each rule has a fixture self-test. Zero dependencies.
@@ -12,7 +19,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { availabilityScript, ROOT, WORKFLOW, CHECKER, RUNBOOK } from "./availability-probes.test.mjs";
+import { availabilityScript, isProjectSitePath, projectSitePrefixes, siteUrlToFile, ROOT, WORKFLOW, CHECKER, RUNBOOK } from "./availability-probes.test.mjs";
 
 // A 200 is not proof the right bytes were served (#439): a parked domain or a
 // placeholder page answers 200 too. The probe must keep each fetched body and
@@ -38,9 +45,11 @@ export function bodyCheckProblems(yaml, { checker, indexHtml } = {}) {
     problems.push("the probe does not derive SOFT_404_RE from scripts/check-links.sh (one definition; a copy hardcoded in the workflow rots)");
   }
   // Lines applying SOFT_404_RE to a stylesheet (the rendering-asset probe,
-  // #484) carry the `*.css` scope and are not page probes: no 404.html skip
-  // applies to them.
-  const softLines = script.split("\n").filter((l) => l.includes('grep -Eq "$SOFT_404_RE"') && !l.includes("*.css"));
+  // #484) carry the `*.css` scope, and the unknown-path probe (#616) asserts
+  // the inverse — the error page's body must appear on a nonexistent path
+  // (`! grep -Eq`) — so neither is a page probe: no 404.html skip applies to
+  // them, and the not-found assertion has its own rule below.
+  const softLines = script.split("\n").filter((l) => l.includes('grep -Eq "$SOFT_404_RE"') && !l.includes("*.css") && !/!\s*grep -Eq/.test(l));
   if (!softLines.length) {
     problems.push('the probe does not apply SOFT_404_RE to the fetched page body (grep -Eq "$SOFT_404_RE")');
   }
@@ -78,6 +87,88 @@ export function runbookWrongContentProblems(markdown) {
     return ["runbooks/availability-failure.md has no triage row for a 200 with wrong content (the probe now fails on it)"];
   }
   return [];
+}
+
+// --- unknown-path 404 mapping (#616) -----------------------------------------
+
+// The probe list requests only valid paths plus /404.html by direct URL, and
+// a direct fetch of /404.html is served with HTTP 200 like any file — it
+// proves the error page was deployed, not that unknown paths map to it. If
+// the Pages build or serving stops routing unknown paths to the custom 404
+// page (a _config.yml/permalink change, a build where 404.html lands at the
+// wrong depth, a Pages platform behavior change), every visitor following a
+// stale external link or a typo gets the generic platform error page with no
+// path back to the site — the custom page's link back to / is the recovery
+// path — while every scheduled check stays green; if unknown paths answer
+// HTTP 200 with real content instead, typo'd and stale URLs become silently
+// indexable duplicates. The job must therefore request one
+// guaranteed-nonexistent path and assert both halves of the mapping: the
+// status is exactly HTTP 404, and the body matches SOFT_404_RE (the custom
+// error page, not the platform default and not a 200). The path must be a
+// fixed site path that resolves to no committed page and sits under no
+// PROJECT_SITES prefix (a sibling repo's serving is not this origin's), so
+// it cannot silently become real or point at another origin, and the failure
+// must count into the same summary so it reaches availability-alert
+// unchanged.
+export function notFoundProbeProblems(yaml, { root = ROOT, checker } = {}) {
+  const problems = [];
+  const job = /^\s{2}availability:\s*$([\s\S]*?)(?=^\s{2}\S|(?![\s\S]))/m.exec(yaml);
+  if (!job) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return ["availability job has no `run: |` script to check"];
+  const lines = script.split("\n");
+  // Backslash continuations joined so the not-found curl is one line.
+  const joined = script.replace(/\\\r?\n/g, " ").split("\n");
+  // Unanchored leading whitespace: availabilityScript keeps residual indent
+  // on stripped lines when the availability job carries steps after the run
+  // block (the block capture runs past the run block into them).
+  const assignment = /^\s*notfound_url="(https:\/\/hivecommons\.dev\/[^"]+)"/m.exec(script);
+  if (!assignment) {
+    return [...problems, "the probe defines no notfound_url: no nonexistent path is ever requested, so the live origin's 404-serving behavior is unobserved (#616)"];
+  }
+  const url = assignment[1];
+  const path = url.slice("https://hivecommons.dev".length);
+  if (!/^\/[a-z0-9-]+(?:\/[a-z0-9-]+)*\/$/.test(path)) {
+    problems.push(`notfound_url ${url} is not a bare lowercase /-rooted directory path: keep it a fixed simple string so it cannot collide with a real page's shape`);
+  }
+  if (siteUrlToFile(url, root) !== null) {
+    problems.push(`notfound_url ${url} resolves to a committed page: the "nonexistent" path exists in the tree, so the probe no longer observes unknown-path serving (retarget it to a path nothing serves)`);
+  }
+  if (checker !== undefined && isProjectSitePath(path, projectSitePrefixes(checker))) {
+    problems.push(`notfound_url ${url} sits under a PROJECT_SITES prefix: a sibling Pages repo serves that path, so its 404 behavior is not this origin's (#616)`);
+  }
+  if (!joined.some((l) => l.includes("curl") && l.includes('"$notfound_url"'))) {
+    problems.push('the probe never curls the nonexistent path ("$notfound_url"): the live origin\'s 404-serving behavior stays unobserved (#616)');
+  }
+  if (!lines.some((l) => l.includes("[[") && l.includes('"$notfound_status"') && l.includes("!= 404"))) {
+    problems.push('the unknown-path probe does not require HTTP 404 exactly ("$notfound_status" != 404): a 200 on unknown paths makes typo\'d and stale URLs silently indexable duplicates, and any other status is a broken mapping (#616)');
+  }
+  if (!lines.some((l) => /!\s*grep -Eq "\$SOFT_404_RE"/.test(l))) {
+    problems.push('the unknown-path probe does not require the custom error page\'s body (! grep -Eq "$SOFT_404_RE"): the platform default error page served on unknown paths would pass (#616)');
+  }
+  if (!lines.some((l) => l.includes("::error::") && l.includes("$notfound_url"))) {
+    problems.push("the unknown-path probe reports no errors: a broken 404 mapping would pass silently (#616)");
+  }
+  if (!/redirect_probed \+ notfound_probed/.test(script)) {
+    problems.push("the final failure summary does not count the unknown-path probe alongside the pages, rendering assets, featured talks, shortcut destinations and the insecure-origin redirect (#616)");
+  }
+  return problems;
+}
+
+// The probe can now fail on the unknown-path 404 mapping; the runbook intro
+// must say the job requests a nonexistent path and requires its 404 answer,
+// and its triage table must cover the broken-mapping symptom.
+export function runbookNotFoundProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/nonexistent|unknown path/i.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also requests a nonexistent path and requires its 404 answer (the #616 signal)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /nonexistent|unknown path/i.test(l) && /404/.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for the unknown-path 404 mapping failing (the probe now fails on it)");
+  }
+  return problems;
 }
 
 const BODY_CHECK_YAML = `name: x
@@ -165,6 +256,19 @@ test("fixture: a soft-404 pattern that is hardcoded, unapplied, or applied to th
   assert.deepEqual(unguarded, ["the soft-404 check must skip /404.html, the one probed page meant to carry not-found wording"], unguarded.join("\n"));
 });
 
+test("fixture: the unknown-path probe's inverted soft-404 assertion needs no /404.html skip, and cannot stand in for the page loop's check", () => {
+  const withNotfound = BODY_CHECK_YAML.replace(
+    "          done\n",
+    '          done\n          if [[ "$notfound_status" == 404 ]] && ! grep -Eq "$SOFT_404_RE" "$body"; then\n            continue\n          fi\n',
+  );
+  assert.deepEqual(bodyCheckProblems(withNotfound, { checker: BODY_CHECKER, indexHtml: BODY_INDEX }), []);
+  const onlyInverted = BODY_CHECK_YAML
+    .replace('if [[ "$url" != https://hivecommons.dev/404.html ]] && grep -Eq "$SOFT_404_RE" "$body"; then\n', "true\n")
+    .replace("          done\n", '          done\n          ! grep -Eq "$SOFT_404_RE" "$body"\n');
+  const p = bodyCheckProblems(onlyInverted, { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
+  assert.deepEqual(p, ['the probe does not apply SOFT_404_RE to the fetched page body (grep -Eq "$SOFT_404_RE")'], p.join("\n"));
+});
+
 test("fixture: a <title> assertion that is missing, underived or unscoped is reported", () => {
   const underived = bodyCheckProblems(BODY_CHECK_YAML.replace(/expected_title=.*\n/, 'expected_title="Hive Commons"\n'), { checker: BODY_CHECKER, indexHtml: BODY_INDEX });
   assert.deepEqual(underived, ["the probe does not derive the homepage's expected <title> from the committed index.html"], underived.join("\n"));
@@ -189,6 +293,121 @@ test("fixture: a triage row for a 200 with wrong content passes; prose mentions 
   assert.deepEqual(runbookWrongContentProblems("The probe may report a 200 with wrong content, but only in prose.\n"), [missing]);
 });
 
+// --- unknown-path 404 mapping fixtures (#616) ---------------------------------
+
+// Unlike BODY_CHECKER, carries a PROJECT_SITES prefix so the rule's
+// sibling-site check has something to see.
+const NOTFOUND_CHECKER = `SOFT_404_RE="Page Not Found"
+
+PROJECT_SITES=(
+  /software-factory/
+)
+`;
+
+const NOTFOUND_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          SOFT_404_RE="$(sed -n 's/^SOFT_404_RE="\\([^"]*\\)".*$/\\1/p' scripts/check-links.sh)"
+          body="$(mktemp)"
+          err="$(mktemp)"
+          probed=0
+          failed=0
+          for url in https://hivecommons.dev/ https://hivecommons.dev/404.html; do
+            status=$(curl --silent --show-error --fail --output "$body" \\
+              --write-out '%{http_code} %{time_total}' "$url" 2>"$err" || true)
+            probed=$((probed + 1))
+          done
+          redirect_probed=0
+          notfound_probed=0
+          notfound_url="https://hivecommons.dev/404-probe-nonexistent/"
+          status_time=$(curl --silent --show-error --fail-with-body --output "$body" \\
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \\
+            --retry 2 --retry-delay 5 "$notfound_url" 2>"$err" || true)
+          notfound_status="\${status_time%% *}"
+          if [[ "$notfound_status" != 404 ]]; then
+            echo "::error::Live page $notfound_url returned HTTP $notfound_status (expected 404)"
+            if [[ -s "$err" ]]; then
+              sed 's/^/  /' "$err"
+            fi
+            failed=$((failed + 1))
+          elif ! grep -Eq "$SOFT_404_RE" "$body"; then
+            echo "::error::Live page $notfound_url returned HTTP 404 without the custom error page's body"
+            failed=$((failed + 1))
+          fi
+          echo "$failed of $((probed + redirect_probed + notfound_probed)) probed"
+  links:
+    steps:
+      - run: for url in https://example.com/; do echo "$url"; done
+`;
+
+test("fixture: a probe that requests a nonexistent path, requires 404 and the error page's body passes", () => {
+  assert.deepEqual(notFoundProbeProblems(NOTFOUND_CHECK_YAML, { checker: NOTFOUND_CHECKER }), []);
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(notFoundProbeProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n"), ["links.yml has no availability job"]);
+  const noRun = NOTFOUND_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(notFoundProbeProblems(noRun), ["availability job has no `run: |` script to check"]);
+});
+
+test("fixture: a probe with no notfound_url, or one that never curls it, is reported", () => {
+  const none = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace(/notfound_url=.*\n/, 'other_url="https://hivecommons.dev/404-probe-nonexistent/"\n'), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(none, ["the probe defines no notfound_url: no nonexistent path is ever requested, so the live origin's 404-serving behavior is unobserved (#616)"], none.join("\n"));
+  const uncalled = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace('5 "$notfound_url" 2>"$err"', '5 "$url" 2>"$err"'), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(uncalled, ['the probe never curls the nonexistent path ("$notfound_url"): the live origin\'s 404-serving behavior stays unobserved (#616)'], uncalled.join("\n"));
+});
+
+test("fixture: a notfound_url that resolves to a committed page, sits under a project site, or is not a simple path is reported", () => {
+  const real = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace("https://hivecommons.dev/404-probe-nonexistent/", "https://hivecommons.dev/stories/"), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(real, ['notfound_url https://hivecommons.dev/stories/ resolves to a committed page: the "nonexistent" path exists in the tree, so the probe no longer observes unknown-path serving (retarget it to a path nothing serves)'], real.join("\n"));
+  const sibling = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace("https://hivecommons.dev/404-probe-nonexistent/", "https://hivecommons.dev/software-factory/nonexistent/"), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(sibling, ["notfound_url https://hivecommons.dev/software-factory/nonexistent/ sits under a PROJECT_SITES prefix: a sibling Pages repo serves that path, so its 404 behavior is not this origin's (#616)"], sibling.join("\n"));
+  const fancy = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace("https://hivecommons.dev/404-probe-nonexistent/", "https://hivecommons.dev/404_Probe.XYZ/"), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(fancy, ["notfound_url https://hivecommons.dev/404_Probe.XYZ/ is not a bare lowercase /-rooted directory path: keep it a fixed simple string so it cannot collide with a real page's shape"], fancy.join("\n"));
+});
+
+test("fixture: a missing 404-status assertion, body assertion, error report or summary count is reported", () => {
+  const noStatus = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace('if [[ "$notfound_status" != 404 ]]; then', 'if [[ "$notfound_status" != 403 ]]; then'), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(noStatus, ['the unknown-path probe does not require HTTP 404 exactly ("$notfound_status" != 404): a 200 on unknown paths makes typo\'d and stale URLs silently indexable duplicates, and any other status is a broken mapping (#616)'], noStatus.join("\n"));
+  const noBody = notFoundProbeProblems(NOTFOUND_CHECK_YAML.split("\n").filter((l) => !l.includes('elif ! grep -Eq "$SOFT_404_RE" "$body"')).join("\n"), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(noBody, ['the unknown-path probe does not require the custom error page\'s body (! grep -Eq "$SOFT_404_RE"): the platform default error page served on unknown paths would pass (#616)'], noBody.join("\n"));
+  const silent = notFoundProbeProblems(NOTFOUND_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::")).join("\n"), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(silent, ["the unknown-path probe reports no errors: a broken 404 mapping would pass silently (#616)"], silent.join("\n"));
+  const noSummary = notFoundProbeProblems(NOTFOUND_CHECK_YAML.replace("redirect_probed + notfound_probed", "redirect_probed"), { checker: NOTFOUND_CHECKER });
+  assert.deepEqual(noSummary, ["the final failure summary does not count the unknown-path probe alongside the pages, rendering assets, featured talks, shortcut destinations and the insecure-origin redirect (#616)"], noSummary.join("\n"));
+});
+
+const NOTFOUND_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and also requests one
+guaranteed-nonexistent path, failing unless it answers exactly 404 with the
+custom error page's body.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| The unknown-path 404 mapping fails: the nonexistent path answers a status other than 404 | the build stopped routing unknown paths to the custom 404 page | compare the served body with the committed error page |
+`;
+
+test("fixture: a runbook that mentions the nonexistent-path probe in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookNotFoundProblems(NOTFOUND_RUNBOOK), []);
+  const noIntro = runbookNotFoundProblems(NOTFOUND_RUNBOOK.replace(/ and also requests one\nguaranteed-nonexistent path, failing unless it answers exactly 404 with the\ncustom error page's body\./, "."));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also requests a nonexistent path and requires its 404 answer (the #616 signal)"], noIntro.join("\n"));
+  const noRow = runbookNotFoundProblems(NOTFOUND_RUNBOOK.replace("| The unknown-path 404 mapping fails: the nonexistent path answers a status other than 404 | the build stopped routing unknown paths to the custom 404 page | compare the served body with the committed error page |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for the unknown-path 404 mapping failing (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow ---
 
 test("links.yml availability probe keeps the body and fails a wrong-content 200 with markers derived from the checkout", () => {
@@ -204,4 +423,16 @@ test("links.yml availability probe keeps the body and fails a wrong-content 200 
 
 test("runbooks/availability-failure.md triage table covers a 200 with wrong content", () => {
   assert.deepEqual(runbookWrongContentProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe requests a nonexistent path and requires its 404 mapping", () => {
+  assert.deepEqual(
+    notFoundProbeProblems(readFileSync(WORKFLOW, "utf8"), { checker: readFileSync(CHECKER, "utf8") }),
+    [],
+    "the availability probe in .github/workflows/links.yml never requests a nonexistent path: a build or serving change that stops routing unknown paths to the custom 404 page keeps every scheduled check green while visitors following a stale link or a typo get the generic platform error page with no path back to the site (#616)",
+  );
+});
+
+test("runbooks/availability-failure.md says the job requests a nonexistent path and covers the broken-mapping symptom", () => {
+  assert.deepEqual(runbookNotFoundProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

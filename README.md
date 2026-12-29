@@ -666,10 +666,16 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   stderr (#518); the probe also fetches the insecure origin `http://hivecommons.dev/`
   and requires the 301/308 redirect to the https site Pages answers with while
   "Enforce HTTPS" is on, so a repo-admin turning that setting off cannot serve plain
-  HTTP with every check green (#502); and the intro of
+  HTTP with every check green (#502); the probe also requests one
+  guaranteed-nonexistent path (a fixed string absent from the tree, which the gate
+  keeps nonexistent) and requires exactly HTTP 404 with the custom error page's body —
+  every other request is a valid path plus `/404.html` itself, and a direct fetch of
+  `/404.html` is served with HTTP 200 like any file, so it proves the error page was
+  deployed, not that unknown paths map to it (#616); and the intro of
   `runbooks/availability-failure.md` names exactly the probed paths (the homepage in prose,
   every other probe verbatim) and its triage table covers the wrong-content,
-  rendering-asset, unavailable-talk, shortcut-destination and insecure-origin symptoms, so
+  rendering-asset, unavailable-talk, shortcut-destination, insecure-origin and
+  unknown-path-404 symptoms, so
   the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies. One gate in four files, split so
@@ -1086,6 +1092,15 @@ and fails unless it answers with the 301/308 redirect to the https site that Pag
 while the repository's "Enforce HTTPS" setting is on — with the setting off, the insecure
 origin serves the site over plain HTTP to any visitor arriving on the insecure scheme and
 nothing else would notice, because every other probe speaks TLS (issue #502).
+The job also requests one guaranteed-nonexistent path (`404-probe-nonexistent`, a fixed
+string absent from the tree) and fails unless it answers exactly HTTP 404 with the custom
+error page's body: every other request is a valid path plus `/404.html` itself, and a
+direct fetch of `/404.html` is served with HTTP 200 like any file — it proves the error
+page was deployed, not that unknown paths map to it — so a Pages build or serving change
+that stops routing unknown paths to the custom page, or answers 200 on them instead,
+would keep every scheduled check green while visitors following a stale external link or
+a typo get the generic platform error page with no path back to the site, and typo'd or
+stale URLs become silently indexable duplicates (issue #616).
 The apex `https://hivecommons.dev/` is the site's only supported address: the `www`
 hostname is retired (issue #566), so no probe reads it.
 Connection/TLS errors and timeouts also fail the job. Every request is timed

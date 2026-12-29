@@ -374,8 +374,52 @@ jobs:
             fi
             echo "http://hivecommons.dev/ returned HTTP $insecure_status to $insecure_location in ${duration}s"
           fi
+          # Unknown-path 404 mapping (#616): every URL above is a valid path
+          # plus /404.html by direct URL, and a direct fetch of /404.html is
+          # served with HTTP 200 like any file — it proves the error page was
+          # deployed, not that unknown paths map to it. If the Pages build or
+          # serving stops routing unknown paths to the custom 404 page (a
+          # _config.yml/permalink change, a build where 404.html lands at the
+          # wrong depth, a Pages platform behavior change), every visitor
+          # following a stale external link or a typo gets the generic
+          # platform error page with no path back to the site — the custom
+          # page's link back to / is the recovery path — while every check
+          # here stays green; if unknown paths ever answer HTTP 200 with real
+          # content instead, typo'd and stale URLs become silently indexable
+          # duplicates. Request one guaranteed-nonexistent path (a fixed
+          # string absent from the tree; the availability-probes gate fails
+          # if it ever resolves to a committed page, so it cannot silently
+          # become real) and require both halves of the mapping: the status
+          # is exactly HTTP 404, and the body matches
+          # SOFT_404_RE — the custom error page is what unknown paths serve,
+          # not the platform default and not a 200. --fail-with-body rather
+          # than plain --fail: the body of the error response is the thing
+          # being asserted here, and --fail discards it (404 is not a
+          # retryable status, so --retry does not mask it). Counts into the
+          # same summary so a failure reaches availability-alert like every
+          # other probe failure.
+          notfound_probed=0
+          notfound_url="https://hivecommons.dev/404-probe-nonexistent/"
+          status_time=$(curl --silent --show-error --fail-with-body --output "$body" \
+            --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
+            --retry 2 --retry-delay 5 "$notfound_url" 2>"$err" || true)
+          notfound_status="${status_time%% *}"
+          duration="${status_time#* }"
+          notfound_probed=$((notfound_probed + 1))
+          if [[ "$notfound_status" != 404 ]]; then
+            echo "::error::Live page $notfound_url returned HTTP $notfound_status (expected 404: unknown paths must answer 404 — a 200 makes typo'd and stale URLs silently indexable duplicates — and any other status is a broken mapping)"
+            if [[ -s "$err" ]]; then
+              sed 's/^/  /' "$err"
+            fi
+            failed=$((failed + 1))
+          elif ! grep -Eq "$SOFT_404_RE" "$body"; then
+            echo "::error::Live page $notfound_url returned HTTP 404 without the custom error page's body (the platform default error page, or the deployed 404 page no longer matches SOFT_404_RE): visitors following a stale link or a typo get no path back to the site"
+            failed=$((failed + 1))
+          else
+            echo "$notfound_url returned HTTP $notfound_status with the custom error page's body in ${duration}s"
+          fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed)) probed pages, rendering assets, featured talks, shortcut destinations and the insecure-origin redirect did not return HTTP 200, the right content, a timely response or the expected https redirect"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed)) probed pages, rendering assets, featured talks, shortcut destinations, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
             exit 1
           fi
       - name: Check the custom domain's TLS certificate expiry
