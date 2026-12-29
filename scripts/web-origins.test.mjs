@@ -171,3 +171,46 @@ test("fixture: runbookProblems requires a front-door triage row pointing at the 
   assert.deepEqual(runbookProblems("| Symptom | Cause | Action |\n|---|---|---|\n| A front-door origin fails | x | see [map](web-origins.md) |\n"), []);
   assert.equal(runbookProblems("| Symptom | Cause | Action |\n|---|---|---|\n| front-door fails | x | y |\n").length, 1);
 });
+
+test("fixture: parseMap reads an optional Expected marker column and treats a dash as none", () => {
+  const map = [
+    "| Origin | Probe URL | Served from | Named by | Expected marker | Tier |",
+    "|--------|-----------|-------------|----------|-----------------|------|",
+    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | docs | nav | `<title>Docs</title>` | front-door |",
+    "| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | dibs | llms | - | front-door |",
+  ].join("\n");
+  assert.deepEqual(parseMap(map), [
+    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", marker: "<title>Docs</title>" },
+    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door" },
+  ]);
+  assert.deepEqual(mapProblems(parseMap(map)), []);
+});
+
+test("fixture: parseMap treats a row too short to reach the Expected marker column as having no marker", () => {
+  const map = [
+    "| Origin | Probe URL | Served from | Named by | Expected marker | Tier |",
+    "|--------|-----------|-------------|----------|-----------------|------|",
+    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | front-door |",
+  ].join("\n");
+  assert.deepEqual(parseMap(map), [
+    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door" },
+  ]);
+});
+
+test("fixture: probeProblems fails a 200 whose body lacks the row's marker and passes one that has it", () => {
+  const row = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", status: 200, seconds: 0.2, marker: "<title>Docs</title>" };
+  assert.deepEqual(probeProblems({ ...row, body: "<html><title>Docs</title></html>" }), []);
+  assert.match(probeProblems({ ...row, body: "<html>This domain is parked</html>" })[0], /lacks the expected marker/);
+  assert.deepEqual(probeProblems({ ...row, marker: undefined, body: "anything" }), [], "a row without a marker is not body-checked");
+});
+
+test("fixture: probe keeps the served body so a marker can be checked", async () => {
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<title>Docs</title>"); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const result = await probe(`http://127.0.0.1:${server.address().port}/`, { retryDelayMs: 1 });
+    assert.equal(result.body, "<title>Docs</title>");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

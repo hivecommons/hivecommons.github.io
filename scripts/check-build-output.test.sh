@@ -47,6 +47,7 @@ write_pages() {
   echo '<p>home</p>'              > "$1/index.html"
   echo '<p>stories</p>'           > "$1/stories/index.html"
   echo '<p>news</p>'              > "$1/news/index.html"
+  echo '<feed/>'                  > "$1/news/feed.xml"
   echo '<p>projects</p>'          > "$1/projects/index.html"
   echo '<p>integrations</p>'      > "$1/integrations/index.html"
   echo '<p>accessibility</p>'     > "$1/accessibility/index.html"
@@ -110,7 +111,7 @@ seed_tree "$root"
 seed_output "$root"
 run_gate "$root"
 expect_rc 0 "complete output passes"
-expect_out 'Checked 16 published artifacts\. Errors: 0\.' "all sixteen artifacts counted"
+expect_out 'Checked 17 published artifacts\. Errors: 0\.' "all seventeen artifacts counted"
 
 echo "case: a missing content page is reported"
 root="$(new_tree missing-page)"
@@ -181,7 +182,7 @@ seed_tree "$root"
 seed_output "$root"
 run_gate "$root" --compare
 expect_rc 0 "identical output passes --compare"
-expect_out 'Compared 16 published artifacts against the committed tree \(0 allowlisted\)\. Errors: 0\.' "all sixteen artifacts compared"
+expect_out 'Compared 17 published artifacts against the committed tree \(0 allowlisted\)\. Errors: 0\.' "all seventeen artifacts compared"
 
 echo "case: a page the build transformed fails --compare and is named"
 root="$(new_tree transformed)"
@@ -223,7 +224,7 @@ echo '/* rewritten by a future legitimate transformation */' > "$root/_site/styl
 sed -i 's/^TRANSFORMED_ALLOWLIST=(/TRANSFORMED_ALLOWLIST=(\n  style.css/' "$root/scripts/check-build-output.sh"
 run_gate "$root" --compare
 expect_rc 0 "allowlisted transformation passes --compare"
-expect_out 'Compared 15 published artifacts against the committed tree \(1 allowlisted\)\. Errors: 0\.' "the skip is counted, not silent"
+expect_out 'Compared 16 published artifacts against the committed tree \(1 allowlisted\)\. Errors: 0\.' "the skip is counted, not silent"
 expect_no_out 'style\.css is not byte-identical' "the allowlisted artifact is not reported"
 
 echo "case: --list prints exactly the expected artifacts"
@@ -239,7 +240,7 @@ for rel in index.html stories/index.html accessibility/index.html 404.html sitem
            assets/logo.png assets/fonts/x.woff2; do
   if grep -qx "$rel" <<<"$OUT"; then pass "--list names $rel"; else fail "--list names $rel"; fi
 done
-if [[ "$(grep -c . <<<"$OUT")" -eq 16 ]]; then pass "--list names exactly sixteen artifacts"; else fail "--list names exactly sixteen artifacts (got $(grep -c . <<<"$OUT"))"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
+if [[ "$(grep -c . <<<"$OUT")" -eq 17 ]]; then pass "--list names exactly seventeen artifacts"; else fail "--list names exactly seventeen artifacts (got $(grep -c . <<<"$OUT"))"; printf '%s\n' "$OUT" | sed 's/^/    | /'; fi
 
 echo "case: the result does not depend on the caller's cwd"
 root="$(new_tree other-cwd)"
@@ -272,12 +273,12 @@ done
 map_count="$(grep -cE '^[[:space:]]*\[[^]]+\]="' "$REPO/make-redirects.sh")"
 asset_count="$(find "$REPO/assets" -type f | wc -l)"
 agenda_count="$(find "$REPO/agenda" -type f | wc -l)"
-root_artifacts=12
+root_artifacts=13
 listed="$(grep -c . <<<"$OUT")"
 if (( listed == root_artifacts + map_count + asset_count + agenda_count )); then
-  pass "list size $listed matches 12 root artifacts + $map_count MAP pages + $asset_count assets + $agenda_count agenda pages"
+  pass "list size $listed matches 13 root artifacts + $map_count MAP pages + $asset_count assets + $agenda_count agenda pages"
 else
-  fail "list size $listed does not match 12 root artifacts + $map_count MAP pages + $asset_count assets + $agenda_count agenda pages"
+  fail "list size $listed does not match 13 root artifacts + $map_count MAP pages + $asset_count assets + $agenda_count agenda pages"
   printf '%s\n' "$OUT" | sed 's/^/    | /'
 fi
 

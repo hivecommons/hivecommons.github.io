@@ -12,7 +12,11 @@
 // 200 within SLOW_SECONDS, then reads the origin's TLS certificate and
 // requires the same minimum validity scripts/cert-expiry.mjs requires of the
 // apex. A failure flows into the availability-alert tracking issue like any
-// probe failure. Zero dependencies.
+// probe failure. A row may also pin an expected marker (the served page's
+// <title> or a short sentinel string): the probe then keeps the response body
+// and requires the marker in it, so a parked domain, placeholder page or stale
+// deploy that answers 200 is caught (#623). A row without a marker keeps the
+// status, latency and certificate checks only. Zero dependencies.
 // Usage: node scripts/web-origins.mjs
 //   WEB_ORIGINS_MAP overrides the map path for ad-hoc runs.
 import { readFileSync } from "node:fs";
@@ -34,16 +38,24 @@ export const TIERS = ["apex", "front-door"];
 export const SLOW_SECONDS = 10;
 
 // Rows of the map's table: `{ origin, probe, tier }` for every row whose first
-// cell is a backticked https origin. Header and separator rows are skipped.
+// cell is a backticked https origin, plus `marker` when the table has an
+// "Expected marker" column and the row fills it with a backticked string (a
+// bare dash or an empty cell means no marker). Header and separator rows are
+// skipped.
 export function parseMap(markdown) {
   const rows = [];
+  let markerColumn = -1;
   for (const line of markdown.split("\n")) {
     if (!line.trim().startsWith("|")) continue;
     const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    if (/^origin$/i.test(cells[0])) markerColumn = cells.findIndex((c) => /^expected marker$/i.test(c));
     const origin = /^`(https:\/\/[^`]+)`$/.exec(cells[0]);
     if (!origin || cells.length < 3) continue;
     const probe = /^`([^`]+)`$/.exec(cells[1]);
-    rows.push({ origin: origin[1], probe: probe ? probe[1] : "", tier: cells[cells.length - 1] });
+    const row = { origin: origin[1], probe: probe ? probe[1] : "", tier: cells[cells.length - 1] };
+    const marker = markerColumn >= 0 ? /^`([^`]+)`$/.exec(cells[markerColumn] ?? "") : null;
+    if (marker) row.marker = marker[1];
+    rows.push(row);
   }
   return rows;
 }
@@ -85,13 +97,18 @@ export function linkedOrigins(text, domains = REGISTERED_DOMAINS) {
 }
 
 // Problems for one probed URL: `status` (0 on a transport failure), `seconds`
-// the response time, `error` the transport error message if any.
-export function probeProblems({ origin, probe, status, seconds, error }) {
+// the response time, `error` the transport error message if any, `body` the
+// served text and `marker` the row's expected marker (checked only when both
+// the row has a marker and the fetch kept a body).
+export function probeProblems({ origin, probe, status, seconds, error, body, marker }) {
   if (status !== 200) {
     return [`front-door origin ${origin}: ${probe} returned HTTP ${status || "000"}${error ? ` (${error})` : ""} (expected 200) — follow runbooks/availability-failure.md`];
   }
   if (seconds >= SLOW_SECONDS) {
     return [`front-door origin ${origin}: ${probe} answered 200 in ${seconds.toFixed(1)}s, over the ${SLOW_SECONDS}-second slow-origin threshold`];
+  }
+  if (marker && typeof body === "string" && !body.includes(marker)) {
+    return [`front-door origin ${origin}: ${probe} answered 200 but its body lacks the expected marker "${marker}" (a parked, placeholder or stale page?) — compare with the marker column in runbooks/web-origins.md (#623)`];
   }
   return [];
 }
@@ -110,8 +127,8 @@ export async function fetchOnce(url) {
   const started = performance.now();
   try {
     const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30000), headers: { "user-agent": "hivecommons-availability-probe/1.0 (+https://hivecommons.dev)" } });
-    await res.arrayBuffer();
-    return { status: res.status, seconds: (performance.now() - started) / 1000 };
+    const body = await res.text();
+    return { status: res.status, seconds: (performance.now() - started) / 1000, body };
   } catch (err) {
     return { status: 0, seconds: (performance.now() - started) / 1000, error: err.cause?.code || err.message };
   }

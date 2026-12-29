@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Self-test for scripts/update-news.mjs, the generator behind the /news/
-// releases list (#504). Everything network-shaped is injected (a fake
-// fetchJson, in-memory files, a fixed clock), so the parser, the ordering and
-// capping, the marker splice and the CLI flow are asserted offline; the API
-// itself is exercised only by the News refresh workflow. Every branch of the
-// tool runs under this suite (coverage-floor.test.mjs holds it there).
+// releases list and its Atom feed (#504, #619). Everything network-shaped is
+// injected (a fake fetchJson, in-memory files, a fixed clock), so the parser,
+// the ordering and capping, the marker splice, the feed serialization and the
+// CLI flow are asserted offline; the API itself is exercised only by the News
+// refresh workflow. Every branch of the tool runs under this suite
+// (coverage-floor.test.mjs holds it there).
 // Usage: node --test scripts/update-news.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,13 +15,17 @@ import { join } from "node:path";
 import {
   ENTRY_LIMIT,
   END_MARKER,
+  FEED_PATH,
+  FEED_URL,
   ORG,
+  PAGE_URL,
   START_MARKER,
   collectReleases,
   defaultFetchJson,
   escapeHtml,
   formatDate,
   releaseEntry,
+  renderFeed,
   renderRegion,
   run,
   spliceRegion,
@@ -174,6 +179,55 @@ test("renderRegion renders an empty feed as an empty list, not a fabricated entr
   assert.match(region, /<p class="news-note">/);
 });
 
+test("renderFeed emits the Atom document news-releases.test.mjs gates", () => {
+  const feed = renderFeed([releaseEntry(RELEASE)], "2026-12-22T16:00:00.000Z");
+  assert.equal(
+    feed,
+    [
+      `<?xml version="1.0" encoding="utf-8"?>`,
+      `<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">`,
+      `  <title>Hive Commons — What's new</title>`,
+      `  <subtitle>Recent releases across Hive Commons projects, newest first, generated from the org's public GitHub release feed.</subtitle>`,
+      `  <id>${FEED_URL}</id>`,
+      `  <link rel="alternate" href="${PAGE_URL}"/>`,
+      `  <link rel="self" href="${FEED_URL}"/>`,
+      `  <updated>2026-12-22T16:00:00.000Z</updated>`,
+      `  <entry>`,
+      `    <title>crux v0.5.0</title>`,
+      `    <id>https://github.com/${ORG}/crux/releases/tag/v0.5.0</id>`,
+      `    <link rel="alternate" href="https://github.com/${ORG}/crux/releases/tag/v0.5.0"/>`,
+      `    <published>2026-12-15T01:31:36Z</published>`,
+      `    <updated>2026-12-15T01:31:36Z</updated>`,
+      `    <summary>The newest published release of crux.</summary>`,
+      `  </entry>`,
+      `</feed>`,
+      ``,
+    ].join("\n"),
+  );
+});
+
+test("renderFeed serializes every entry in page order, carries the page's stamp, and honors injected addresses", () => {
+  const older = { ...RELEASE, tag_name: "v0.4.0", html_url: `https://github.com/${ORG}/crux/releases/tag/v0.4.0`, published_at: "2026-12-10T00:00:00Z" };
+  const feed = renderFeed([releaseEntry(RELEASE), releaseEntry(older)], "2026-12-22T16:00:00.000Z");
+  // One <entry> per release, in the order the page renders them, each release
+  // dated by its own publish time while the feed head carries the stamp.
+  assert.equal((feed.match(/<entry>/g) ?? []).length, 2);
+  assert.ok(feed.indexOf("v0.5.0") < feed.indexOf("v0.4.0"), "newest entry first, like the page");
+  assert.match(feed, /<updated>2026-12-22T16:00:00\.000Z<\/updated>\n  <entry>/);
+  assert.match(feed, /<published>2026-12-15T01:31:36Z<\/published>\n    <updated>2026-12-15T01:31:36Z<\/updated>/);
+  // The addresses are injectable so the gate's fixtures can point elsewhere.
+  const elsewhere = renderFeed([], "2026-12-22T16:00:00.000Z", { feedUrl: "https://example.test/feed.xml", pageUrl: "https://example.test/news/" });
+  assert.match(elsewhere, /<id>https:\/\/example\.test\/feed\.xml<\/id>/);
+  assert.match(elsewhere, /<link rel="alternate" href="https:\/\/example\.test\/news\/"\/>/);
+  assert.equal(elsewhere.includes("<entry>"), false);
+});
+
+test("renderFeed keeps the feed paths and addresses the site publishes", () => {
+  assert.equal(FEED_PATH, "news/feed.xml");
+  assert.equal(FEED_URL, "https://hivecommons.dev/news/feed.xml");
+  assert.equal(PAGE_URL, "https://hivecommons.dev/news/");
+});
+
 test("spliceRegion replaces only the bytes between the markers", () => {
   const page = `<section>\n  ${START_MARKER}\nold region\n  ${END_MARKER}\n</section>\n`;
   const spliced = spliceRegion(page, renderRegion([releaseEntry(RELEASE)], "2026-12-22T16:00:00.000Z"));
@@ -190,7 +244,7 @@ test("spliceRegion refuses a page whose markers are missing, doubled or reversed
   await assert.rejects(async () => spliceRegion(`${END_MARKER}${START_MARKER}`, region), /appears before/);
 });
 
-test("run writes the regenerated page and reports the entry count", async () => {
+test("run writes the regenerated page and its Atom feed from one stamp, and reports the entry count", async () => {
   const page = `page\n${START_MARKER}\nstale\n${END_MARKER}\n`;
   const written = [];
   const fetchJson = async (path) => {
@@ -203,14 +257,18 @@ test("run writes the regenerated page and reports the entry count", async () => 
     writeFile: (p, s) => written.push([p, s]),
     now: () => "2026-12-22T16:00:00.000Z",
     pagePath: "news/index.html",
+    feedPath: "news/feed.xml",
   });
   assert.deepEqual(result, { entries: 1, changed: true });
-  assert.equal(written.length, 1);
-  assert.equal(written[0][0], "news/index.html");
+  assert.deepEqual(written.map(([p]) => p), ["news/index.html", "news/feed.xml"]);
   assert.ok(written[0][1].includes('data-generated-at="2026-12-22T16:00:00.000Z"'));
+  // The feed carries the same stamp the page's region does, so the two
+  // surfaces cannot disagree about when they were generated.
+  assert.match(written[1][1], /<updated>2026-12-22T16:00:00\.000Z<\/updated>/);
+  assert.match(written[1][1], /<title>crux v0\.5\.0<\/title>/);
 });
 
-test("run leaves the file alone when the refresh changes nothing", async () => {
+test("run leaves the files alone when the refresh changes nothing", async () => {
   const fetchJson = async (path) => {
     if (path.startsWith("/orgs/")) return [{ name: "crux", fork: false }];
     return [RELEASE];
@@ -218,16 +276,21 @@ test("run leaves the file alone when the refresh changes nothing", async () => {
   const clock = () => "2026-12-22T16:00:00.000Z";
   const files = new Map([["news/index.html", `page\n${START_MARKER}\nstale\n${END_MARKER}\n`]]);
   const readWrite = {
-    readFile: () => files.get("news/index.html"),
+    readFile: (p) => files.get(p),
     writeFile: (p, s) => files.set(p, s),
     now: clock,
     pagePath: "news/index.html",
+    feedPath: "news/feed.xml",
   };
   await run({ fetchJson, ...readWrite });
-  const once = files.get("news/index.html");
+  const oncePage = files.get("news/index.html");
+  const onceFeed = files.get("news/feed.xml");
   const result = await run({ fetchJson, ...readWrite });
   assert.deepEqual(result, { entries: 1, changed: false });
-  assert.equal(files.get("news/index.html"), once);
+  assert.equal(files.get("news/index.html"), oncePage);
+  // The feed is deterministic: re-running with the same entries and stamp
+  // rewrites identical bytes, so a quiet week keeps the diff quiet.
+  assert.equal(files.get("news/feed.xml"), onceFeed);
 });
 
 test("defaultFetchJson authenticates with GH_TOKEN when present and fails loudly on HTTP errors", async () => {
@@ -286,12 +349,19 @@ test("run reads, writes and stamps through the real file system and clock by def
   const dir = mkdtempSync(join(tmpdir(), "update-news-"));
   try {
     const pagePath = join(dir, "index.html");
+    const feedPath = join(dir, "feed.xml");
     writeFileSync(pagePath, `<section>\n  ${START_MARKER}\nold\n${END_MARKER}\n</section>\n`);
-    const result = await run({ fetchJson: async () => [], pagePath });
+    const result = await run({ fetchJson: async () => [], pagePath, feedPath });
     assert.deepEqual(result, { entries: 0, changed: true });
     const written = readFileSync(pagePath, "utf8");
     assert.match(written, /data-generated-at="\d{4}-\d{2}-\d{2}T[^"]*Z"/);
     assert.equal(written.includes("\nold\n"), false);
+    // The feed is written even when the org answers with no releases: an
+    // empty feed is a broken recency surface, and news-releases.test.mjs
+    // fails on it rather than the generator papering over it.
+    const feed = readFileSync(feedPath, "utf8");
+    assert.match(feed, /<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/);
+    assert.equal(feed.includes("<entry>"), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

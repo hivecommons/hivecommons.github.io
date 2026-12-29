@@ -13,13 +13,13 @@ that a committed page or `llms.txt` links to must have a row here. Each row need
 probe URL that answers HTTP 200 and a tier, so an origin cannot go live on the front
 door without monitoring.
 
-| Origin | Probe URL | Served from | Named by | Tier |
-|--------|-----------|-------------|----------|------|
-| `https://hivecommons.dev` | `https://hivecommons.dev/` | this repository (GitHub Pages) | every page | apex |
-| `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the homepage's "Request a Hive →" CTA, the Hive JSON-LD `url`, `llms.txt` | front-door |
-| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | the nav's Docs link, the `/docs` and `/doc` shortcuts, the "Self-host instead" CTA, `llms.txt` | front-door |
-| `https://spektacular.dev` | `https://spektacular.dev/` | `hivecommons/spektacular-website` | the Spektacular hero slide's "Get started" button, its JSON-LD `url`, `llms.txt` | front-door |
-| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | the dibs entry in `llms.txt` | front-door |
+| Origin | Probe URL | Served from | Named by | Expected marker | Tier |
+|--------|-----------|-------------|----------|-----------------|------|
+| `https://hivecommons.dev` | `https://hivecommons.dev/` | this repository (GitHub Pages) | every page | - | apex |
+| `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the homepage's "Request a Hive →" CTA, the Hive JSON-LD `url`, `llms.txt` | - | front-door |
+| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | the nav's Docs link, the `/docs` and `/doc` shortcuts, the "Self-host instead" CTA, `llms.txt` | - | front-door |
+| `https://spektacular.dev` | `https://spektacular.dev/` | `hivecommons/spektacular-website` | the Spektacular hero slide's "Get started" button, its JSON-LD `url`, `llms.txt` | - | front-door |
+| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | the dibs entry in `llms.txt` | - | front-door |
 
 The two paths on the apex that sibling repositories serve, /software-factory/ and
 /benchmarks/, are paths and not origins. The `PROJECT_SITES` list in
@@ -38,6 +38,14 @@ deploy-freshness check already watch them (see
   1. The probe URL must answer HTTP 200 within 10 seconds over valid TLS.
   2. The origin's certificate must have at least 14 days of validity left. This is the
      same threshold `scripts/cert-expiry.mjs` applies to the apex.
+
+  A row with an **Expected marker** (#623) gets a third check: the served body must
+  contain that string, so a parked domain, placeholder page or stale deploy that answers
+  200 fails. Write the marker in backticks as the page's `<title>` text or a short
+  sentinel string, taken from the owning repository's published page (the way the apex
+  derives its expected title from `index.html`). A `-` means no marker is pinned yet and
+  the row keeps the checks above only. Fill a marker in only after reading it from the
+  owning repository's page; a guessed marker turns every run red.
 
   A failure goes into the `availability: live-site probe failing` tracking issue, like
   any other probe failure. The [availability runbook](availability-failure.md) has the
