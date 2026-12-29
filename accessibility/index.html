@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-e2g5HkZP+fghbsY1m7moq4GopOo7zRRaAHNyQ2Q7oSI='; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Accessibility — Hive Commons</title>
-<meta name="description" content="The hivecommons.dev accessibility statement: our WCAG 2.1 AA target, what the site's checks enforce on every change, the limitations we know about, and how to report an accessibility problem.">
+<meta name="description" content="The hivecommons.dev accessibility statement: our WCAG 2.1 AA target for the pages this repository serves, what its checks enforce on every change, the limitations we know about, and how to report an accessibility problem.">
 <link rel="canonical" href="https://hivecommons.dev/accessibility/">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -14,12 +14,12 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Hive Commons">
 <meta property="og:title" content="Accessibility — Hive Commons">
-<meta property="og:description" content="hivecommons.dev targets WCAG 2.1 AA. The site's own checks enforce color contrast and visible keyboard focus on every change; known limitations and the reporting channel are listed here.">
+<meta property="og:description" content="The pages this repository serves on hivecommons.dev target WCAG 2.1 AA. Its checks enforce color contrast and visible keyboard focus on every change; known limitations and the reporting channel are listed here.">
 <meta property="og:url" content="https://hivecommons.dev/accessibility/">
 <meta property="og:image" content="https://hivecommons.dev/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Accessibility — Hive Commons">
-<meta name="twitter:description" content="hivecommons.dev targets WCAG 2.1 AA. The site's own checks enforce color contrast and visible keyboard focus on every change; known limitations and the reporting channel are listed here.">
+<meta name="twitter:description" content="The pages this repository serves on hivecommons.dev target WCAG 2.1 AA. Its checks enforce color contrast and visible keyboard focus on every change; known limitations and the reporting channel are listed here.">
 <meta name="twitter:image" content="https://hivecommons.dev/og.png">
 <script>document.documentElement.classList.replace('no-js', 'js');</script>
 <link rel="stylesheet" href="/style.css">
@@ -59,8 +59,8 @@
     <div class="wrap">
       <p class="kicker">Accessibility statement</p>
       <h1 id="accessibility-title">Accessibility</h1>
-      <p class="lede">hivecommons.dev targets <a href="https://www.w3.org/TR/WCAG21/">WCAG 2.1</a> Level AA. This page is the public record of that target: what the site's own checks enforce on every change, what we know is not covered yet, and how to tell us when something is wrong.</p>
-      <p class="hero-note">We do not claim full conformance today. The gates below are what is actually enforced, and the <a href="#limitations-title">known limitations</a> are listed rather than implied away.</p>
+      <p class="lede">The pages served from this repository on hivecommons.dev target <a href="https://www.w3.org/TR/WCAG21/">WCAG 2.1</a> Level AA. This page is the public record of that target: what the repository's own checks enforce on every change, what we know is not covered yet, and how to tell us when something is wrong.</p>
+      <p class="hero-note">We do not claim full conformance today. The commitment covers the pages this repository serves — the gates below are what is actually enforced, and the <a href="#limitations-title">known limitations</a>, including the pages on this domain that sit outside those gates, are listed rather than implied away.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/hivecommons/hivecommons.github.io/issues/new?template=site_problem.yml">Report an accessibility problem</a>
         <a class="btn btn-quiet" href="https://www.w3.org/TR/WCAG21/">Read the WCAG 2.1 standard</a>
@@ -73,7 +73,7 @@
       <div class="band-head">
         <p class="kicker">What we enforce</p>
         <h2 id="commitment-title">Checks that run on every change</h2>
-        <p class="band-lede">The site is a static GitHub Pages repository with no build step, so the commitment is enforced where the site is made: in the repository's own checks, which every pull request must pass. They landed as the contrast gate (<a href="https://github.com/hivecommons/hivecommons.github.io/pull/443">#443</a>), the focus-indicator assertions (<a href="https://github.com/hivecommons/hivecommons.github.io/pull/455">#455</a>) and the rendered-viewport gate (<a href="https://github.com/hivecommons/hivecommons.github.io/pull/432">#432</a>) with the structure checks built around it.</p>
+        <p class="band-lede">The site is a static GitHub Pages repository with no build step, so the commitment is enforced where the site is made: in this repository's own checks, which every pull request must pass. What they gate is this repository's tree — every page it serves; two pages on this domain are served by sibling repositories and sit outside them, and they are listed below. The gates landed as the contrast gate (<a href="https://github.com/hivecommons/hivecommons.github.io/pull/443">#443</a>), the focus-indicator assertions (<a href="https://github.com/hivecommons/hivecommons.github.io/pull/455">#455</a>) and the rendered-viewport gate (<a href="https://github.com/hivecommons/hivecommons.github.io/pull/432">#432</a>) with the structure checks built around it.</p>
       </div>
       <div class="pillars">
         <div class="pillar">
@@ -105,7 +105,11 @@
       <div class="story-grid">
         <article class="story-card">
           <h3>Third-party embeds</h3>
-          <p>The site embeds surfaces whose accessibility Hive Commons does not control and cannot gate: the YouTube player for featured talks, the Twitch stream, and the Google Calendar embed behind the <a href="/calendar">/calendar</a> shortcut. We gate what this site serves, not what those services render inside their frames.</p>
+          <p>The site embeds surfaces whose accessibility Hive Commons does not control and cannot gate: the YouTube player for featured talks, the Twitch stream, and the Google Calendar embed behind the <a href="/calendar">/calendar</a> shortcut. We gate what this repository serves, not what those services render inside their frames.</p>
+        </article>
+        <article class="story-card">
+          <h3>Pages on this domain served by other repositories</h3>
+          <p>Two pages on hivecommons.dev are deployed from sibling repositories rather than this one: the <a href="/software-factory/">software factory walkthrough</a>, which the homepage embeds in its opening section, and the <a href="/benchmarks/">live benchmarks</a>. This repository's checks never load them, so their accessibility sits outside the commitment above — what is verified about them here is availability only. A report that falls here is still welcome; it changes the priority.</p>
         </article>
       </div>
     </div>
