@@ -173,6 +173,12 @@ test("linkedRepoNames reads repo names from both surfaces, drops trailing punctu
   assert.deepEqual([...linkedRepoNames('<a href="https://github.com/other/app">', "", "other")], ["app"]);
 });
 
+test("linkedRepoNames does not count a link into a repository's issue tracker as listing it (#641)", () => {
+  const html = '<a href="https://github.com/hivecommons/site.io/issues/new?template=site_problem.yml">Report</a> <a href="https://github.com/hivecommons/tracker/issues">i</a>';
+  assert.deepEqual([...linkedRepoNames(html, "")], []);
+  assert.deepEqual([...linkedRepoNames('<a href="https://github.com/hivecommons/hive/issues-dashboard">x</a>', "")], ["hive"]);
+});
+
 test("linkTargets collects absolute URLs from hrefs, markdown and bare prose, dropping the site's own root", () => {
   const targets = linkTargets(HOMEPAGE_HTML, LLMS_TXT);
   assert.ok(targets.has("https://github.com/hivecommons/benchmarks"));

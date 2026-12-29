@@ -282,3 +282,13 @@ test("404.html: pages with their own not-found copy do not exist (no soft-404 co
   walk(ROOT);
   assert.deepEqual(offenders, [], "these pages would be flagged as soft-404s by check-links.sh");
 });
+
+// A visitor who lands here after a dead link or shortcut redirect — the first
+// problem type the Website problem form lists — must have a way to report it
+// (#641): the 404 page is where that failure is experienced.
+export const SITE_PROBLEM_FORM = "https://github.com/hivecommons/hivecommons.github.io/issues/new?template=site_problem.yml";
+
+test("404.html: links the Website problem form so a visitor can report the dead link that brought them here", () => {
+  const urls = pageUrls(readFileSync(PAGE, "utf8"));
+  assert.ok(urls.some(({ tag, attr, url }) => tag === "a" && attr === "href" && url === SITE_PROBLEM_FORM), `404.html has no <a href="${SITE_PROBLEM_FORM}">`);
+});
