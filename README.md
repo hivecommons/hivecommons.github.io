@@ -289,10 +289,11 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   which fire the handler whatever the element's focusability, so a control that stopped
   being a focusable `<button>` or a handler that moved to pointer-only events would have
   merged green while keyboard users could no longer operate the hero or the projects
-  carousel (WCAG 2.1.1): the gate Tab-walks to each carousel's Next button, presses
-  Enter, walks on to a Space target (a hero slide dot, or the Next button again on the
-  projects carousel, whose dots keep a roving tabindex) and presses Space, asserting
-  each press actually advanced the carousel.
+  carousel (WCAG 2.1.1): the gate Tab-walks the controls and presses Space and Enter
+  on what the walk reaches — on the hero a slide dot comes before the Next button, so
+  Space fires there first and must make that dot's slide current, then Enter on the
+  Next button must advance the slide; on the projects carousel, whose dots keep a
+  roving tabindex, both presses land on the Next button and each must advance the slide.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
