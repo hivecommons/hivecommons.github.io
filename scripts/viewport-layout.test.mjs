@@ -13,7 +13,9 @@
 // keyboard-focused control showing visible focus, as the dialog's focus trap
 // holding and wrapping, as the ACMM tablist being reachable and operable
 // from the keyboard, and as the carousels' controls being reachable by Tab
-// and activatable with Enter and Space, what to report — is
+// and activatable with Enter and Space, and as the front door's first-load
+// bytes fitting the weight budget minus the sibling iframe's pinned
+// allowance (#633), what to report — is
 // pure and driven here against a fake driver and a fake tab; driving a real
 // browser for each engine through the same interface is CI's `viewport` job
 // (see README.md, Checks).
@@ -26,7 +28,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, CAROUSEL_KEYBOARD, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselKeyboardProblems, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, CAROUSEL_KEYBOARD, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, WEIGHT, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselKeyboardProblems, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, firstLoadBudgetProblems, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -219,6 +221,25 @@ function cleanProjectsCarouselKeyboardFlow(over = {}) {
   };
 }
 
+// A clean first-load weight measurement (#633): the front door's own
+// first-load bytes, at the realistic end of what an engine transfers today
+// (the document, the stylesheet, the font faces its rendered text uses, the
+// eager images and possibly the favicon — the static worst case across all
+// of those is ~643KB), comfortably inside the budget minus the sibling
+// iframe's pinned allowance. `requests` only rides the driver's log; the
+// decision reads `bytes` alone.
+function cleanWeightMeasurement(over = {}) {
+  return {
+    bytes: 500000,
+    requests: [
+      { path: "/index.html", bytes: 67344 },
+      { path: "/style.css", bytes: 43247 },
+      { path: "/assets/fonts/IBMPlexSans-normal-400.woff2", bytes: 45712 },
+    ],
+    ...over,
+  };
+}
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -252,7 +273,8 @@ function pageCoverageProblems(contentPages, redirectPages, pages) {
 // what it opened, which combinations were asked for the scheme marker, the
 // Tab walk, the carousels' keyboard flow, carousel reach, the story dialog's
 // keyboard and pointer flows, the ACMM tablist's pointer and keyboard flows,
-// the hero carousel, the default-motion flow and the no-JavaScript flow, and
+// the hero carousel, the front door's first-load weight (#633), the
+// default-motion flow and the no-JavaScript flow, and
 // which handles closed.
 function fakeDriver(scripted = {}) {
   const opened = [];
@@ -265,6 +287,7 @@ function fakeDriver(scripted = {}) {
   const acmmAsked = [];
   const acmmKeyboardAsked = [];
   const heroAsked = [];
+  const weightAsked = [];
   const motionOpened = [];
   const motionAsked = [];
   const motionClosed = [];
@@ -284,6 +307,7 @@ function fakeDriver(scripted = {}) {
     acmmAsked,
     acmmKeyboardAsked,
     heroAsked,
+    weightAsked,
     motionOpened,
     motionAsked,
     motionClosed,
@@ -297,6 +321,10 @@ function fakeDriver(scripted = {}) {
       opened.push(key);
       const behaviour = scripted[key] ?? {};
       return {
+        async transferredBytes() {
+          weightAsked.push(key);
+          return behaviour.weight ?? cleanWeightMeasurement();
+        },
         async schemeMarker() {
           schemeAsked.push(key);
           return behaviour.scheme ?? CLEAN_SCHEME_MARKERS[scheme];
@@ -741,6 +769,36 @@ test("heroProblems: selectors the markup no longer carries are named", () => {
   assert.match(problems[0], /the markup no longer carries \[data-hero-carousel\]/);
 });
 
+test("firstLoadBudgetProblems: a front door whose own first-load bytes fit the budget minus the sibling allowance reports nothing", () => {
+  assert.deepEqual(firstLoadBudgetProblems(WEIGHT.page, VIEWPORTS[2], cleanWeightMeasurement()), []);
+  // The ceiling is inclusive: the measured bytes may equal the budget minus
+  // the allowance exactly, and the request list is never asserted.
+  assert.deepEqual(firstLoadBudgetProblems(WEIGHT.page, VIEWPORTS[2], cleanWeightMeasurement({ bytes: WEIGHT.budgetBytes - WEIGHT.siblingBudgetBytes })), []);
+});
+
+test("firstLoadBudgetProblems: own first-load bytes that, with the sibling iframe's allowance, exceed the budget are the #633 shape", () => {
+  const problems = firstLoadBudgetProblems(WEIGHT.page, VIEWPORTS[2], cleanWeightMeasurement({ bytes: WEIGHT.budgetBytes - WEIGHT.siblingBudgetBytes + 1 }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], new RegExp(`^index\\.html at a 1280px viewport: the front door's first load transferred ${WEIGHT.budgetBytes - WEIGHT.siblingBudgetBytes + 1} bytes of this site's own resources, which with the ${WEIGHT.siblingBudgetBytes}-byte allowance for the sibling-served software-factory iframe exceeds the ${WEIGHT.budgetBytes}-byte first-load budget pinned in scripts/viewport-layout_weight\\.mjs \\(#633\\)`));
+});
+
+test("firstLoadBudgetProblems: a measurement it cannot read as a byte count is reported, not silently passed", () => {
+  const missing = firstLoadBudgetProblems(WEIGHT.page, VIEWPORTS[2], { bytes: undefined, requests: [] });
+  assert.equal(missing.length, 1);
+  assert.match(missing[0], /the first-load weight step read undefined bytes, not a byte count it can compare against the budget/);
+  const negative = firstLoadBudgetProblems(WEIGHT.page, VIEWPORTS[2], cleanWeightMeasurement({ bytes: -1 }));
+  assert.equal(negative.length, 1);
+  assert.match(negative[0], /the first-load weight step read -1 bytes, not a byte count it can compare against the budget/);
+});
+
+test("WEIGHT: pinned to the front door at one width, with a budget that reserves the sibling iframe's allowance", () => {
+  assert.equal(WEIGHT.page, "index.html", "the budget guards the front door, the page every visitor loads first");
+  assert.deepEqual(WEIGHT.viewportNames, ["desktop"]);
+  assert.ok(VIEWPORTS.some((viewport) => viewport.name === WEIGHT.viewportNames[0]), "the weight step's viewport name must be one the matrix renders");
+  assert.ok(WEIGHT.budgetBytes > WEIGHT.siblingBudgetBytes, "the budget must leave room for this site's own bytes after the sibling iframe's allowance");
+  assert.ok(PAGES.includes(WEIGHT.page), "the weight step's page must be one the matrix renders");
+});
+
 test("motionProblems: a clean default-motion flow reports nothing", () => {
   assert.deepEqual(motionProblems(MOTION.page, VIEWPORTS[2], cleanMotionFlow()), []);
 });
@@ -1125,6 +1183,25 @@ test("runGate: the scheme marker is asserted only on the pages that link the sit
     driver.schemeAsked,
     ENGINES.flatMap((engine) => SCHEME_MARKER.pages.flatMap((page) => VIEWPORTS.flatMap((viewport) => SCHEMES.map((scheme) => `${engine.name}:${page}@${viewport.name}:${scheme}`)))),
   );
+});
+
+test("runGate: the first-load weight is measured on the front door at the desktop width in every engine and color scheme, and nowhere else (#633)", async () => {
+  const driver = fakeDriver();
+  await runGate(driver);
+  assert.deepEqual(
+    driver.weightAsked,
+    ENGINES.flatMap((engine) => SCHEMES.map((scheme) => `${engine.name}:${WEIGHT.page}@${WEIGHT.viewportNames[0]}:${scheme}`)),
+  );
+});
+
+test("runGate: a front door over the first-load budget is reported with the engine that measured it, and `weight: null` opts the step out", async () => {
+  const over = fakeDriver({ "chromium:index.html@desktop:dark": { weight: cleanWeightMeasurement({ bytes: WEIGHT.budgetBytes - WEIGHT.siblingBudgetBytes + 1 }) } });
+  const problems = await runGate(over);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0], /^\[chromium\] index\.html at a 1280px viewport: the front door's first load transferred \d+ bytes of this site's own resources/);
+  const optedOut = fakeDriver();
+  await runGate(optedOut, { weight: null });
+  assert.deepEqual(optedOut.weightAsked, []);
 });
 
 test("runGate: the carousel is asserted only on its page, and only at the widths its track scrolls", async () => {
@@ -2140,11 +2217,11 @@ test("live tree: CI's viewport job installs exactly the engines the gate renders
 test("CLI without Playwright installed prints the install hint and fails", () => {
   const dir = mkdtempSync(join(tmpdir(), "viewport-layout-"));
   try {
-    // A copy of the entry and the three modules it imports (#553), so the
+    // A copy of the entry and the four modules it imports (#553), so the
     // spawned process (which inherits NODE_V8_COVERAGE from the suite)
     // reports its coverage against the copy, not against scripts/ — the same
     // trick update-csp-hashes.test.mjs uses.
-    for (const name of ["viewport-layout.mjs", "viewport-layout_carousel.mjs", "viewport-layout_engines.mjs", "viewport-layout_hero.mjs"]) {
+    for (const name of ["viewport-layout.mjs", "viewport-layout_carousel.mjs", "viewport-layout_engines.mjs", "viewport-layout_hero.mjs", "viewport-layout_weight.mjs"]) {
       copyFileSync(join(ROOT, "scripts", name), join(dir, name));
     }
     const result = spawnSync(process.execPath, [join(dir, "viewport-layout.mjs")], { encoding: "utf8" });

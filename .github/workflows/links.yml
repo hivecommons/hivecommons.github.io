@@ -61,6 +61,26 @@ jobs:
             echo "::error::Could not derive the soft-404 pattern from scripts/check-links.sh or the homepage <title> from index.html"
             exit 1
           fi
+          # The front door's first-load budget (#633): the software-factory
+          # document the homepage's opening section embeds as an iframe is
+          # the front door's dominant first-load cost, and it is served by a
+          # sibling Pages repo whose documented deploy path is a
+          # copy-and-push with no pull request and no checks — so its weight
+          # can grow on the live domain while every check in this repository
+          # stays green. The probe below already fetches the document; it
+          # must also fail when the served bytes exceed the allowance the
+          # repository's budget pins for it, so the growth shows red within
+          # one 6-hour probe — with zero visitor tracking (#480) and no
+          # request logs, this probe is the only signal that can ever
+          # arrive. The pin is derived from the module that owns the budget
+          # (the same one-definition rule as SOFT_404_RE from
+          # check-links.sh), so the workflow and the viewport gate's
+          # hermetic measurement cannot drift apart.
+          sibling_budget="$(sed -n 's/^export const SIBLING_IFRAME_BUDGET_BYTES = \([0-9]\+\).*/\1/p' scripts/viewport-layout_weight.mjs)"
+          if [[ -z "$sibling_budget" ]]; then
+            echo "::error::Could not derive SIBLING_IFRAME_BUDGET_BYTES from scripts/viewport-layout_weight.mjs (the probe must bound the software-factory document's size)"
+            exit 1
+          fi
           # Rendering assets (#484): every probed page can return 200 HTML
           # with the right <title> while the assets the site needs to render
           # are 404'd or wrong on the deployed origin — the viewport job
@@ -155,6 +175,22 @@ jobs:
               echo "::error::Live homepage returned HTTP 200 without the committed <title> \"$expected_title\" (parked domain or placeholder page?)"
               failed=$((failed + 1))
               continue
+            fi
+            # The software-factory document's size is the sibling half of the
+            # front door's first-load budget (#633): the viewport gate bounds
+            # the bytes this repository serves, and this bounds the bytes the
+            # sibling repo serves into the homepage's opening iframe — the
+            # one sibling document the front door embeds, which no pull
+            # request here can review. Scoped to the software-factory probe
+            # only: the benchmarks project site is linked from the homepage,
+            # not embedded in it.
+            if [[ "$url" == https://hivecommons.dev/software-factory/ ]]; then
+              sibling_bytes=$(wc -c < "$body")
+              if (( sibling_bytes > sibling_budget )); then
+                echo "::error::Live page $url returned HTTP 200 with a ${sibling_bytes}-byte document, over the ${sibling_budget}-byte allowance of the front door's first-load budget pinned in scripts/viewport-layout_weight.mjs (#633) — the sibling repo grew the document the homepage embeds"
+                failed=$((failed + 1))
+                continue
+              fi
             fi
             echo "$url returned HTTP $status in ${duration}s"
           done

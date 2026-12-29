@@ -63,6 +63,15 @@ covers the sibling Pages project repos that serve the two project sites (issue
 #511): each sibling's newest `github-pages` deployment must have succeeded and be
 current against that sibling's own `main`, so a stalled sibling build serving the
 homepage hero's stale iframe content fails the job the same way. The job also
+bounds the software-factory document's size: the homepage's opening section
+embeds the software-factory project site (/software-factory/) as an iframe,
+that document is the front door's dominant first-load cost, and the sibling
+repo deploys it with a
+copy-and-push that no pull request here reviews — so the probe fails when the
+served document exceeds the byte allowance the repository's first-load budget
+pins for it in `scripts/viewport-layout_weight.mjs` (#633), the live-side
+half of the budget the viewport job's hermetic measurement enforces on this
+repository's own bytes. The job also
 probes the front-door origins outside the apex — the origins the committed pages
 and `llms.txt` send visitors to that this repository does not serve, each mapped
 with a tier in [the web-origin map](web-origins.md): the hosted-Hive app behind
@@ -131,6 +140,7 @@ incident, not two.
 | One or two paths return 404 | Redirect page or top-level page removed or renamed | Fix the `MAP` in `make-redirects.sh` and re-run `./make-redirects.sh`; do not hand-edit generated redirect pages |
 | Only the software-factory project site (/software-factory/) fails | That path is served by the sibling `hivecommons/software-factory` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
 | Only the benchmarks project site (/benchmarks/) fails | That path is served by the sibling `hivecommons/benchmarks` Pages repo, not this one | Triage in that repo's Pages settings and latest build; nothing here can fix it |
+| The software-factory document exceeds its pinned size allowance: the probe reports a 200 whose byte count is over the front door's first-load budget's allowance | The sibling repo grew the document the homepage's opening section embeds — its copy-and-push deploy path carries no pull request or checks, so the growth lands on the live domain unreviewed (#633) | Read the served size (`curl -s https://hivecommons.dev/software-factory/ \| wc -c`) and the sibling repo's latest push; the fix belongs in `hivecommons/software-factory` — nothing here can shrink the document. If the growth is legitimate, raise `SIBLING_IFRAME_BUDGET_BYTES` in `scripts/viewport-layout_weight.mjs` deliberately and keep the total first-load budget honest |
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
 | Pages answer 200 but the run fails the slow-origin threshold: one or more URLs answered in more than 10 seconds | Pages/CDN degradation — the origin is alive but slow, invisible to a status-only probe until it crosses the 30-second timeout (#518) | Read each URL's recorded duration in the run's log and compare with earlier runs; check <https://www.githubstatus.com/> for a Pages incident; escalate only if it persists across consecutive runs |
 | Deploy check fails: the newest `github-pages` deployment is failed or errored, stuck pending, or stalled behind `main` past the 48-hour window | A Pages build failed after a merge (the site keeps serving the last successful build), or the deployment pipeline stopped picking up pushes to `main` (#442) | Read the deployment and its build: `gh api repos/hivecommons/hivecommons.github.io/pages/builds/latest` (its `status` and `commit`); re-run the failed build from the repository's Pages settings or by pushing; for a commit whose build is genuinely broken, fix forward or use the [rollback runbook](release-rollback.md) |

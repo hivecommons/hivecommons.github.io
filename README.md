@@ -298,6 +298,21 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   Space fires there first and must make that dot's slide current, then Enter on the
   Next button must advance the slide; on the projects carousel, whose dots keep a
   roving tabindex, both presses land on the Next button and each must advance the slide.
+  And it asserts the front door's first-load weight budget (#633): the render of
+  `index.html` at the desktop width sums the bytes its same-origin responses
+  transfer — the document, the stylesheet, the font faces the engine's rendered
+  text actually uses, the eager images, the favicon if the engine fetches one —
+  and fails when they, plus the allowance pinned for the sibling-served
+  software-factory iframe, exceed the budget `scripts/viewport-layout_weight.mjs`
+  pins (the sibling project sites the local server cannot serve are excluded the
+  way the runtime-error collector excludes them; that iframe's live size is bounded
+  by the same allowance in the 6-hourly availability probe, because no pull request
+  here can review the sibling repo's copy-and-push deploys). Delivered performance
+  was the one visitor-experience axis with no gate and — at zero visitor tracking
+  (#480) — no possible real-user signal, while a weight incident had already
+  shipped once (#110 committed a 336,799-byte `logo.png`); transferred bytes are
+  exactly the cost a visitor pays and are deterministic per pinned browser
+  version, so the budget is a bytes ceiling, not a render-timing bound.
 - `node --test scripts/viewport-layout.test.mjs` — fixture self-test of the
   rendered-viewport gate: drives its decision logic (overflow verdicts, carousel reach,
   the story-dialog flow, the ACMM tablist activation — a dead tab click, an invisible
@@ -1283,6 +1298,26 @@ so the same change has to relax them on purpose:
 `<script src>`, and the per-page Content-Security-Policy verified by
 `scripts/page-csp.test.mjs` (`default-src 'none'`, hash-only `script-src`)
 blocks the beacon until the policy is amended.
+
+The same zero-tracking decision is why the front door's delivered performance
+is committed to a budget rather than measured from visitors: with no
+measurement script and no request logs, no real-user performance signal can
+ever arrive, so a synthetic ceiling is the only possible one. The homepage's
+first load commits to transferring at most 1,000,000 bytes, of which at most
+250,000 may be the software-factory document the opening section embeds as an
+iframe — the front door's dominant single cost, served by the sibling
+[`hivecommons/software-factory`](https://github.com/hivecommons/software-factory)
+Pages repo whose documented deploy path is a copy-and-push with no pull
+request, so its weight can grow on the live domain without any review. Both
+halves are enforced, not just stated: the `viewport` job's real-browser render
+of the homepage sums the bytes this repository itself serves and fails past
+the budget minus the iframe's allowance, and the 6-hourly availability probe
+fails when the live iframe document exceeds its allowance — the growth shows
+red within one probe instead of silently drifting. The pins live in
+`scripts/viewport-layout_weight.mjs`; raising either is a deliberate edit a
+reviewer sees. See [issue
+#633](https://github.com/hivecommons/hivecommons.github.io/issues/633) for
+the decision record.
 
 ## Contributor-story solicitation
 

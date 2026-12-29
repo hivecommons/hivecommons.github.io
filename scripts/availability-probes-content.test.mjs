@@ -9,7 +9,12 @@
 // observes how unknown paths are served — the probe must request one
 // guaranteed-nonexistent path and require both halves of the mapping (HTTP
 // 404 exactly, and the custom error page's body), with the runbook covering
-// that symptom too. One of
+// that symptom too. The probe must also bound the software-factory
+// document's size against the front door's first-load budget (#633): that
+// document is the front door's dominant first-load cost and is served by a
+// sibling Pages repo whose deploy path carries no pull request, so its
+// growth is invisible to every other check — the rules and their why live
+// with the siblingBudgetProblems function below. One of
 // four files of the gate (split in #561 so concurrent PRs stop colliding
 // on one file): the overview, the shared parsing helpers and the probe-list
 // rules live in scripts/availability-probes.test.mjs, which this file
@@ -408,6 +413,162 @@ test("fixture: a runbook that mentions the nonexistent-path probe in the intro a
   assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for the unknown-path 404 mapping failing (the probe now fails on it)"], noRow.join("\n"));
 });
 
+// --- software-factory size allowance (#633) -----------------------------------
+
+// The homepage's opening section embeds /software-factory/ as a same-origin
+// iframe, and that document is the front door's dominant first-load cost —
+// larger than the site's own stylesheet and homepage combined. It is served
+// by a sibling Pages repo whose documented deploy path is a copy-and-push
+// with no pull request and no checks, so its weight can grow on the live
+// domain while every check in this repository stays green (#630 audits that
+// repo's accessibility boundary; this is the weight half). The 6-hourly probe
+// already fetches the document and keeps its body, so it must also fail when
+// the served bytes exceed the allowance the repository's first-load budget
+// pins for the iframe — with zero visitor tracking (#480) and no request
+// logs, this probe is the only signal that can ever arrive. The allowance
+// must be derived from the module that owns the budget
+// (scripts/viewport-layout_weight.mjs — the same one-definition rule as
+// SOFT_404_RE from check-links.sh), so the workflow and the viewport gate's
+// hermetic measurement cannot drift apart; the comparison must be scoped to
+// the software-factory probe, the one sibling document the front door embeds
+// (the benchmarks project site is linked from the homepage, not embedded in
+// it); and an unparseable pin must fail the job rather than silently
+// disabling the check.
+export function siblingBudgetProblems(yaml, { weightModule } = {}) {
+  const problems = [];
+  const job = /^\s{2}availability:\s*$([\s\S]*?)(?=^\s{2}\S|(?![\s\S]))/m.exec(yaml);
+  if (!job) return ["links.yml has no availability job"];
+  const script = availabilityScript(yaml);
+  if (!script) return [...problems, "availability job has no `run: |` script to check"];
+  const lines = script.split("\n");
+  if (!lines.some((l) => l.includes("sibling_budget=") && l.includes("viewport-layout_weight.mjs"))) {
+    problems.push("the probe does not derive the software-factory size allowance from scripts/viewport-layout_weight.mjs (one definition with the viewport gate's budget; a copy hardcoded in the workflow rots)");
+  }
+  if (!lines.some((l) => l.includes('-z "$sibling_budget"'))) {
+    problems.push('the probe does not fail when the allowance derivation comes up empty ([[ -z "$sibling_budget" ]]): a drifted pin would silently disable the size check');
+  }
+  if (!lines.some((l) => l.includes("wc -c") && l.includes('"$body"'))) {
+    problems.push('the probe does not measure the fetched software-factory body\'s size (wc -c < "$body"): a sibling repo that grew the homepage\'s iframe passes every scheduled check green (#633)');
+  }
+  if (!/\(\(\s*sibling_bytes\s*>\s*sibling_budget\s*\)\)/.test(script)) {
+    problems.push("the probe never compares the software-factory document's size against the derived allowance ((( sibling_bytes > sibling_budget ))): the sibling's growth would pass unreported (#633)");
+  }
+  if (!lines.some((l) => /==\s*https:\/\/hivecommons\.dev\/software-factory\//.test(l))) {
+    problems.push("the size comparison must be scoped to the software-factory probe (== https://hivecommons.dev/software-factory/), the one sibling document the front door embeds — benchmarks is linked, not embedded");
+  }
+  if (!lines.some((l) => l.includes("::error::") && l.includes("first-load budget"))) {
+    problems.push("the over-budget software-factory document is not reported with an error annotation naming the first-load budget: the growth would fail the job with no symptom to triage (#633)");
+  }
+  if (weightModule !== undefined && !/export const SIBLING_IFRAME_BUDGET_BYTES = \d+/.test(weightModule)) {
+    problems.push("scripts/viewport-layout_weight.mjs no longer exports SIBLING_IFRAME_BUDGET_BYTES = <number>; the workflow derivation and this rule both need it");
+  }
+  return problems;
+}
+
+// The probe can now fail on the software-factory document exceeding its
+// pinned allowance; the runbook intro must say the job bounds that
+// document's size, and its triage table must cover the over-budget symptom.
+export function runbookSiblingBudgetProblems(markdown) {
+  const problems = [];
+  const intro = markdown.split(/^## /m)[0];
+  if (!/software-factory[\s\S]*first-load budget|first-load budget[\s\S]*software-factory/.test(intro)) {
+    problems.push("the runbook intro does not say the availability job also bounds the software-factory document's size against the front door's first-load budget (the #633 signal)");
+  }
+  const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
+  if (!rows.some((l) => /software-factory/.test(l) && /(allowance|first-load budget)/.test(l))) {
+    problems.push("runbooks/availability-failure.md has no triage row for the software-factory document exceeding its pinned size allowance (the probe now fails on it)");
+  }
+  return problems;
+}
+
+const SIBLING_CHECK_YAML = `name: x
+jobs:
+  availability:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789012345678901234567890123456789 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check live Pages availability
+        shell: bash
+        run: |
+          SOFT_404_RE="$(sed -n 's/^SOFT_404_RE="\\([^"]*\\)".*$/\\1/p' scripts/check-links.sh)"
+          sibling_budget="$(sed -n 's/^export const SIBLING_IFRAME_BUDGET_BYTES = \\([0-9]\\+\\).*/\\1/p' scripts/viewport-layout_weight.mjs)"
+          if [[ -z "$sibling_budget" ]]; then
+            echo "::error::Could not derive SIBLING_IFRAME_BUDGET_BYTES from scripts/viewport-layout_weight.mjs"
+            exit 1
+          fi
+          body="$(mktemp)"
+          for url in https://hivecommons.dev/ https://hivecommons.dev/software-factory/; do
+            status=$(curl --silent --show-error --fail --output "$body" "$url" || true)
+            if [[ "$url" == https://hivecommons.dev/software-factory/ ]]; then
+              sibling_bytes=$(wc -c < "$body")
+              if (( sibling_bytes > sibling_budget )); then
+                echo "::error::Live page $url returned HTTP 200 with a document over the allowance of the front door's first-load budget"
+                continue
+              fi
+            fi
+          done
+  links:
+    steps:
+      - run: echo hi
+`;
+
+const SIBLING_WEIGHT_MODULE = "export const SIBLING_IFRAME_BUDGET_BYTES = 250000;\n";
+
+test("fixture: a probe that derives the allowance from the weight module, guards the derivation and compares the body size passes", () => {
+  assert.deepEqual(siblingBudgetProblems(SIBLING_CHECK_YAML, { weightModule: SIBLING_WEIGHT_MODULE }), []);
+});
+
+test("fixture: an absent availability job or run block is reported, not crashed on", () => {
+  assert.deepEqual(siblingBudgetProblems("name: x\njobs:\n  links:\n    steps:\n      - run: echo hi\n", { weightModule: SIBLING_WEIGHT_MODULE }), ["links.yml has no availability job"]);
+  const noRun = SIBLING_CHECK_YAML.replace(/      - name: Check live Pages availability[\s\S]*?^  links:/m, "  links:");
+  assert.deepEqual(siblingBudgetProblems(noRun, { weightModule: SIBLING_WEIGHT_MODULE }), ["availability job has no `run: |` script to check"], "a run-less job reports only the missing script");
+});
+
+test("fixture: a hardcoded allowance, an unguarded derivation or a missing size measurement is reported", () => {
+  const hardcoded = siblingBudgetProblems(SIBLING_CHECK_YAML.replace(/sibling_budget="[^"]*"/, 'sibling_budget="250000"'), { weightModule: SIBLING_WEIGHT_MODULE });
+  assert.deepEqual(hardcoded, ["the probe does not derive the software-factory size allowance from scripts/viewport-layout_weight.mjs (one definition with the viewport gate's budget; a copy hardcoded in the workflow rots)"], hardcoded.join("\n"));
+  const unguarded = siblingBudgetProblems(SIBLING_CHECK_YAML.split("\n").filter((l) => !l.includes('-z "$sibling_budget"')).join("\n"), { weightModule: SIBLING_WEIGHT_MODULE });
+  assert.deepEqual(unguarded, ['the probe does not fail when the allowance derivation comes up empty ([[ -z "$sibling_budget" ]]): a drifted pin would silently disable the size check'], unguarded.join("\n"));
+  const unmeasured = siblingBudgetProblems(SIBLING_CHECK_YAML.replace('sibling_bytes=$(wc -c < "$body")', "sibling_bytes=0"), { weightModule: SIBLING_WEIGHT_MODULE });
+  assert.deepEqual(unmeasured, ['the probe does not measure the fetched software-factory body\'s size (wc -c < "$body"): a sibling repo that grew the homepage\'s iframe passes every scheduled check green (#633)'], unmeasured.join("\n"));
+});
+
+test("fixture: a missing comparison, an unscoped one, a silent failure or a missing pin is reported", () => {
+  const uncomparing = siblingBudgetProblems(SIBLING_CHECK_YAML.replace("if (( sibling_bytes > sibling_budget )); then", 'if [[ "$status" == 200 ]]; then'), { weightModule: SIBLING_WEIGHT_MODULE });
+  assert.deepEqual(uncomparing, ["the probe never compares the software-factory document's size against the derived allowance ((( sibling_bytes > sibling_budget ))): the sibling's growth would pass unreported (#633)"], uncomparing.join("\n"));
+  const unscoped = siblingBudgetProblems(SIBLING_CHECK_YAML.replace("if [[ \"$url\" == https://hivecommons.dev/software-factory/ ]]; then", 'if [[ "$url" == https://hivecommons.dev/ ]]; then'), { weightModule: SIBLING_WEIGHT_MODULE });
+  assert.deepEqual(unscoped, ["the size comparison must be scoped to the software-factory probe (== https://hivecommons.dev/software-factory/), the one sibling document the front door embeds — benchmarks is linked, not embedded"], unscoped.join("\n"));
+  const silent = siblingBudgetProblems(SIBLING_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::")).join("\n"), { weightModule: SIBLING_WEIGHT_MODULE });
+  assert.deepEqual(silent, ["the over-budget software-factory document is not reported with an error annotation naming the first-load budget: the growth would fail the job with no symptom to triage (#633)"], silent.join("\n"));
+  const unpinned = siblingBudgetProblems(SIBLING_CHECK_YAML, { weightModule: "export const OTHER = 1;\n" });
+  assert.deepEqual(unpinned, ["scripts/viewport-layout_weight.mjs no longer exports SIBLING_IFRAME_BUDGET_BYTES = <number>; the workflow derivation and this rule both need it"], unpinned.join("\n"));
+});
+
+const SIBLING_RUNBOOK = `# Runbook: probe failing
+
+The job requests the live homepage over HTTPS and also bounds the
+software-factory document the homepage embeds against the front door's
+first-load budget's pinned allowance.
+
+## Likely causes and fixes
+
+| Symptom | Cause | Action |
+|---|---|---|
+| 5xx | degradation | wait |
+| The software-factory document exceeds its pinned size allowance | the sibling repo grew the homepage's iframe | triage in the sibling repo |
+`;
+
+test("fixture: a runbook that bounds the software-factory document in the intro and covers the symptom passes", () => {
+  assert.deepEqual(runbookSiblingBudgetProblems(SIBLING_RUNBOOK), []);
+  const noIntro = runbookSiblingBudgetProblems(SIBLING_RUNBOOK.replace(/ and also bounds the\nsoftware-factory document the homepage embeds against the front door's\nfirst-load budget's pinned allowance\./, "."));
+  assert.deepEqual(noIntro, ["the runbook intro does not say the availability job also bounds the software-factory document's size against the front door's first-load budget (the #633 signal)"], noIntro.join("\n"));
+  const noRow = runbookSiblingBudgetProblems(SIBLING_RUNBOOK.replace("| The software-factory document exceeds its pinned size allowance | the sibling repo grew the homepage's iframe | triage in the sibling repo |\n", ""));
+  assert.deepEqual(noRow, ["runbooks/availability-failure.md has no triage row for the software-factory document exceeding its pinned size allowance (the probe now fails on it)"], noRow.join("\n"));
+});
+
 // --- the real workflow ---
 
 test("links.yml availability probe keeps the body and fails a wrong-content 200 with markers derived from the checkout", () => {
@@ -435,4 +596,18 @@ test("links.yml availability probe requests a nonexistent path and requires its 
 
 test("runbooks/availability-failure.md says the job requests a nonexistent path and covers the broken-mapping symptom", () => {
   assert.deepEqual(runbookNotFoundProblems(readFileSync(RUNBOOK, "utf8")), []);
+});
+
+test("links.yml availability probe bounds the software-factory document against the pinned allowance", () => {
+  assert.deepEqual(
+    siblingBudgetProblems(readFileSync(WORKFLOW, "utf8"), {
+      weightModule: readFileSync(join(ROOT, "scripts", "viewport-layout_weight.mjs"), "utf8"),
+    }),
+    [],
+    "the availability probe in .github/workflows/links.yml does not bound the software-factory document's size: the sibling repo's no-pull-request deploy path can grow the front door's dominant first-load cost on the live domain while every check in this repository stays green (#633)",
+  );
+});
+
+test("runbooks/availability-failure.md says the job bounds the software-factory document and covers the over-budget symptom", () => {
+  assert.deepEqual(runbookSiblingBudgetProblems(readFileSync(RUNBOOK, "utf8")), []);
 });

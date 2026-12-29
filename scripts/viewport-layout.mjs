@@ -110,8 +110,16 @@
 //      a focusable button or a handler that moved to pointer-only events
 //      merged green while keyboard users could no longer operate the hero
 //      or the projects carousel (WCAG 2.1.1).
+//  11. the front door's first load stays inside the repository's weight
+//      budget (#633) — delivered performance was the one visitor-experience
+//      axis with no gate and, at zero visitor tracking (#480), no possible
+//      real-user signal, while the front door's dominant cost is a
+//      sibling-served iframe that deploys without pull requests. The render's
+//      same-origin responses are summed and must fit the budget minus the
+//      pinned allowance for that iframe, whose live size the availability
+//      probe bounds separately (see viewport-layout_weight.mjs).
 // The decision logic lives in the exported functions of this entry and the
-// three modules it re-exports below, and is tested against a fake driver,
+// four modules it re-exports below, and is tested against a fake driver,
 // zero dependencies, by scripts/viewport-layout.test.mjs. The browser is the
 // gate's single dependency: CI's `viewport` job installs Playwright pinned
 // (package.json / package-lock.json, rotated by Dependabot's npm ecosystem)
@@ -120,7 +128,7 @@
 // first (see README.md, Local preview and running the checks).
 // Usage: node scripts/viewport-layout.mjs
 //
-// The gate is split across four modules (#553) so pull requests touching one
+// The gate is split across five modules (#553) so pull requests touching one
 // step stop colliding on one 1410-line file; this entry re-exports every
 // name, so the import path the test and CI use does not change:
 //   viewport-layout_engines.mjs — the render matrix (pages, viewports,
@@ -129,7 +137,9 @@
 //     dialog, ACMM tablist, no-JavaScript fallback) and their decision
 //     functions;
 //   viewport-layout_carousel.mjs — the carousel steps (projects-carousel
-//     reach, default motion) and their decision functions.
+//     reach, default motion) and their decision functions;
+//   viewport-layout_weight.mjs — the front door's first-load weight budget
+//     (#633) and its decision function.
 // This entry keeps the orchestration (runGate) and the real-browser CLI.
 import { createServer } from "node:http";
 import { readFileSync, statSync } from "node:fs";
@@ -157,6 +167,7 @@ export function pinnedPlaywrightVersion(packageJsonText) {
 export * from "./viewport-layout_engines.mjs";
 export * from "./viewport-layout_carousel.mjs";
 export * from "./viewport-layout_hero.mjs";
+export * from "./viewport-layout_weight.mjs";
 import {
   ENGINES,
   PAGES,
@@ -173,11 +184,13 @@ import {
 } from "./viewport-layout_engines.mjs";
 import { CAROUSEL, CAROUSEL_KEYBOARD, MOTION, carouselKeyboardProblems, carouselProblems, engineWithheldScrolls, motionProblems } from "./viewport-layout_carousel.mjs";
 import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, noJsProblems } from "./viewport-layout_hero.mjs";
+import { WEIGHT, firstLoadBudgetProblems } from "./viewport-layout_weight.mjs";
 
 // Renders every page at every viewport in every engine and color scheme
 // through `driver` and returns the list of layout problems (empty when the
 // layout is clean). `driver.openPage(page, viewport, engine, scheme)` resolves
-// to a handle with `schemeMarker()`, `overflowMetrics()`,
+// to a handle with `transferredBytes()`, `schemeMarker()`,
+// `overflowMetrics()`,
 // `focusWalk(keyboard)`, `carouselKeyboardFlow(config, keyboard)`,
 // `carouselReach(carousel)`,
 // `dialogKeyboardFlow(storyDialog)`, `dialogFlow(storyDialog)`,
@@ -211,7 +224,7 @@ import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmPr
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, carouselKeyboard = CAROUSEL_KEYBOARD, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, carouselKeyboard = CAROUSEL_KEYBOARD, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD, weight = WEIGHT } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
@@ -221,7 +234,16 @@ export async function runGate(
         for (const scheme of schemes) {
           const handle = await driver.openPage(page, viewport, engine, scheme);
           try {
-            // Read first: a broken scheme emulation invalidates every other
+            // Read first: the front door's first-load weight (#633) is a
+            // property of the load itself, so it is measured before any
+            // scripted step runs (none of them fetch, but the read stays
+            // exactly the first load). Skipped on the pages and widths the
+            // WEIGHT config does not name, and opted out entirely by
+            // `weight: null`, the way `motion` and `noJs` are.
+            if (weight && page === weight.page && weight.viewportNames.includes(viewport.name)) {
+              problems.push(...forEngine(firstLoadBudgetProblems(page, viewport, await handle.transferredBytes(), weight)));
+            }
+            // Read next: a broken scheme emulation invalidates every other
             // measurement the combination reports, so it is named before them.
             if (schemeMarker.pages.includes(page)) {
               problems.push(...forEngine(schemeProblems(page, viewport, scheme, await handle.schemeMarker())));
@@ -435,9 +457,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       );
       const tab = await context.newPage();
       const runtimeErrors = attachRuntimeErrorCollectors(tab, origin, PROJECT_SITE_PREFIXES, engine.ignoredConsole);
+      // The first-load weight measurement (#633): every response this tab's
+      // origin serves is collected so the front door's render can sum the
+      // bytes a visitor's first load transfers. Collected on every tab (the
+      // motion and no-JavaScript renders share openTab) but read only by the
+      // weight step; the sibling project sites are excluded at read time the
+      // way the runtime-error collector excludes them — their 404 is the
+      // harness's, and their live weight is budgeted as the pinned allowance
+      // instead (viewport-layout_weight.mjs).
+      const responses = [];
+      tab.on("response", (response) => responses.push(response));
       await tab.goto(`${origin}/${page}`, { waitUntil: "load" });
       await tab.evaluate(() => document.fonts.ready.then(() => true)); // fonts change text width
-      return { context, tab, runtimeErrors };
+      return { context, tab, runtimeErrors, responses };
     };
     const driver = {
       async openPage(page, viewport, engine, scheme) {
@@ -445,10 +477,46 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         // scrolls instantly (behavior "auto") and auto-advance is off, so the
         // layout matrix stays deterministic. The default-motion render
         // (#491) is the one context that opts out, through openMotionPage.
-        const { context, tab, runtimeErrors } = await openTab(page, viewport, engine, scheme, "reduce");
+        const { context, tab, runtimeErrors, responses } = await openTab(page, viewport, engine, scheme, "reduce");
         return {
           async runtimeErrors() {
             return runtimeErrors();
+          },
+          // The front door's first-load weight (#633): sums the body bytes of
+          // every same-origin response the render collected — the document,
+          // the stylesheet, the font faces the engine's rendered text
+          // actually uses, the eager images, the favicon if the engine
+          // fetches one — with the sibling project sites excluded (their
+          // local 404 is the harness's, not the page's; their live weight is
+          // the budget's pinned allowance instead). The per-request list
+          // rides the log, largest first, so a failing run — or a run that
+          // wants to tighten the pin — names what was loaded without console
+          // archaeology. A body the harness cannot re-read (none exists
+          // today: the server never redirects and serves no streaming)
+          // counts as zero bytes but still lands in the list, so the log
+          // names it.
+          async transferredBytes() {
+            const requests = [];
+            let bytes = 0;
+            for (const response of responses) {
+              const url = response.url();
+              if (!url.startsWith(origin)) continue;
+              const pathname = new URL(url).pathname;
+              if (PROJECT_SITE_PREFIXES.some((prefix) => pathname.startsWith(prefix))) continue;
+              let size = 0;
+              try {
+                size = (await response.body()).length;
+              } catch {
+                // Named in the request list at 0 bytes instead.
+              }
+              bytes += size;
+              requests.push({ path: pathname, bytes: size });
+            }
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: first load transferred ${bytes} bytes across ${requests.length} same-origin request(s)`);
+            for (const request of requests.sort((a, b) => b.bytes - a.bytes)) {
+              console.log(`  ${request.path} ${request.bytes} bytes`);
+            }
+            return { bytes, requests };
           },
           async schemeMarker() {
             // The marker that proves the emulated scheme took effect (#470):

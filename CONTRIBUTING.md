@@ -31,8 +31,13 @@ regressions the static gates cannot see, drives the Share-your-story dialog's op
 validate → prefilled-issue flow in a real browser, and presses real keys — a Tab walk
 asserting visible focus indication, the dialog's focus trap and Escape contract, the
 ACMM tablist's keyboard operability, #506, and both carousels' controls being
-Tab-reachable and Enter/Space-activatable, #621). It is the one gate with a local
-dependency, so run it locally only when changing page layout: `npm ci && npx playwright
+Tab-reachable and Enter/Space-activatable, #621). It also asserts the front
+door's first-load weight budget (#633): the bytes the homepage's render
+transfers must fit the budget `scripts/viewport-layout_weight.mjs` pins,
+minus the allowance reserved for the sibling-served software-factory iframe —
+whose live size the 6-hourly availability probe bounds instead, since no
+pull request in this repository reviews that sibling repo's deploys. It is the
+one gate with a local dependency, so run it locally only when changing page layout: `npm ci && npx playwright
 install chromium webkit firefox`, then `node scripts/viewport-layout.mjs` (the Playwright version is
 pinned in `package.json` / `package-lock.json` and rotated by Dependabot).
 
