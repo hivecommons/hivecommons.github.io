@@ -62,7 +62,8 @@ repository's own rules:
 - The `/news/` releases list is generated: refresh it with `node scripts/update-news.mjs`,
   never by hand (the weekly News refresh workflow does it on a schedule and opens the
   pull request; `scripts/news-releases.test.mjs` fails when the committed list goes
-  stale).
+  stale). The same run writes the list's Atom feed, `news/feed.xml` — also generated,
+  never by hand.
 
 Sign off every commit (`git commit -s`) for the Developer Certificate of Origin check.
 

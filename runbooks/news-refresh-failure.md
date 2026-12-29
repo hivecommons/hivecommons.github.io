@@ -1,7 +1,8 @@
 # Runbook: the News refresh is failing or the /news/ list is stale
 
 **News refresh** (`.github/workflows/news.yml`) regenerates the releases list on
-`/news/` weekly (cron `31 7 * * 1`) and on manual dispatch, and opens or updates a
+`/news/` and its Atom feed (`news/feed.xml`) weekly (cron `31 7 * * 1`) and on
+manual dispatch, and opens or updates a
 pull request on the `news/refresh` branch. The list is current only once a person
 merges that pull request. A failed scheduled run opens, or comments on, the
 tracking issue `news refresh: weekly scheduled run failing`, and the next green
@@ -53,7 +54,7 @@ When the workflow cannot be repaired before the 14-day bound:
 git switch -c news/manual-refresh origin/main
 GH_TOKEN="$(gh auth token)" node scripts/update-news.mjs
 node --test scripts/news-releases.test.mjs
-git commit -s -m "docs: refresh the /news/ releases list" news/index.html
+git commit -s -m "docs: refresh the /news/ releases list" news/index.html news/feed.xml
 ```
 
 Push the branch and open a pull request against `main`.

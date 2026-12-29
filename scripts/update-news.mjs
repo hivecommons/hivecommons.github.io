@@ -5,11 +5,15 @@
 // the org's public repositories, reads each one's newest release, and
 // rewrites the region between the two `news-releases` markers in
 // news/index.html (the markers and everything outside them stay hand-written;
-// hand edits between them are overwritten by the next refresh). The weekly
-// News refresh workflow (.github/workflows/news.yml) runs it on a schedule and
-// opens a pull request with the result, and scripts/news-releases.test.mjs
-// gates the committed region's shape and freshness, so a stalled refresh fails
-// CI instead of silently serving stale data.
+// hand edits between them are overwritten by the next refresh). The same
+// entries are serialized a second way, as the Atom feed at news/feed.xml
+// (#619): the page is the human rendering, the feed the machine-subscribable
+// one, and both are stamped with the same generation time so they cannot
+// drift apart. The weekly News refresh workflow (.github/workflows/news.yml)
+// runs it on a schedule and opens a pull request with the result, and
+// scripts/news-releases.test.mjs gates the committed region's and the feed's
+// shape and freshness, so a stalled refresh fails CI instead of silently
+// serving stale data.
 //
 // Usage: node scripts/update-news.mjs   (GH_TOKEN is used for the API reads
 // when present; without it the unauthenticated per-IP limit applies, which is
@@ -22,6 +26,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const ROOT = join(HERE, "..");
 export const PAGE_PATH = "news/index.html";
+export const FEED_PATH = "news/feed.xml";
+// The two surfaces' canonical addresses: the page a browser reads, the feed a
+// subscriber's reader polls. news-releases.test.mjs imports these so the gate
+// and the generator cannot drift apart.
+export const PAGE_URL = "https://hivecommons.dev/news/";
+export const FEED_URL = "https://hivecommons.dev/news/feed.xml";
 export const ORG = "hivecommons";
 // One entry per repository — its newest published release (prereleases
 // included; drafts are skipped, since a token with push access sees them), so
@@ -139,6 +149,39 @@ export function renderRegion(entries, generatedAt) {
   ].join("\n");
 }
 
+// The Atom serialization of the same entries (#619): one <entry> per release,
+// newest first, in the same order the page renders them. The feed-level
+// <updated> is the same stamp the page's data-generated-at carries, so a
+// reader polling the feed and a visitor loading the page see one generation.
+// Like renderRegion, this renders only validated entries, so the committed
+// bytes are what news-releases.test.mjs expects.
+export function renderFeed(entries, generatedAt, { feedUrl = FEED_URL, pageUrl = PAGE_URL } = {}) {
+  const stamp = escapeHtml(generatedAt);
+  const items = entries.map((entry) => [
+    `  <entry>`,
+    `    <title>${escapeHtml(`${entry.repo} ${entry.tag}`)}</title>`,
+    `    <id>${escapeHtml(entry.tagUrl)}</id>`,
+    `    <link rel="alternate" href="${escapeHtml(entry.tagUrl)}"/>`,
+    `    <published>${escapeHtml(entry.publishedAt)}</published>`,
+    `    <updated>${escapeHtml(entry.publishedAt)}</updated>`,
+    `    <summary>The newest published release of ${escapeHtml(entry.repo)}.</summary>`,
+    `  </entry>`,
+  ].join("\n"));
+  return [
+    `<?xml version="1.0" encoding="utf-8"?>`,
+    `<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">`,
+    `  <title>Hive Commons — What's new</title>`,
+    `  <subtitle>Recent releases across Hive Commons projects, newest first, generated from the org's public GitHub release feed.</subtitle>`,
+    `  <id>${escapeHtml(feedUrl)}</id>`,
+    `  <link rel="alternate" href="${escapeHtml(pageUrl)}"/>`,
+    `  <link rel="self" href="${escapeHtml(feedUrl)}"/>`,
+    `  <updated>${stamp}</updated>`,
+    items.join("\n"),
+    `</feed>`,
+    ``,
+  ].join("\n");
+}
+
 // Replaces the region between the markers, keeping the markers and everything
 // outside them byte-for-byte. Throws when either marker is missing or doubled
 // (a hand edit that moved them must fail the refresh, not silently relocate
@@ -168,20 +211,26 @@ export async function defaultFetchJson(path, { token = process.env.GH_TOKEN, api
   return response.json().catch(unread);
 }
 
-// One refresh: collect, render, splice, write. The readers/writers and clock
-// are injected so the self-test drives the whole flow offline.
-export async function run({ fetchJson = defaultFetchJson, readFile = (p) => readFileSync(p, "utf8"), writeFile = (p, s) => writeFileSync(p, s), now = () => new Date().toISOString(), pagePath = join(ROOT, PAGE_PATH), warn } = {}) {
+// One refresh: collect, render, splice, write — the page's region and the
+// Atom feed from the same entries and the same stamp. The readers/writers and
+// clock are injected so the self-test drives the whole flow offline. The feed
+// is written unconditionally: it is wholly generated (no hand-written fence
+// posts to preserve), and its bytes are deterministic, so an unchanged
+// regeneration writes identical content and stays out of the diff.
+export async function run({ fetchJson = defaultFetchJson, readFile = (p) => readFileSync(p, "utf8"), writeFile = (p, s) => writeFileSync(p, s), now = () => new Date().toISOString(), pagePath = join(ROOT, PAGE_PATH), feedPath = join(ROOT, FEED_PATH), warn } = {}) {
   const entries = await collectReleases({ fetchJson, warn });
+  const stamp = now();
   const html = readFile(pagePath);
-  const updated = spliceRegion(html, renderRegion(entries, now()));
+  const updated = spliceRegion(html, renderRegion(entries, stamp));
   if (updated !== html) writeFile(pagePath, updated);
+  writeFile(feedPath, renderFeed(entries, stamp));
   return { entries: entries.length, changed: updated !== html };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   run().then(
     (result) => {
-      console.log(`update-news: ${result.entries} release(s) rendered${result.changed ? `, ${PAGE_PATH} updated` : ", no change"}`);
+      console.log(`update-news: ${result.entries} release(s) rendered to ${PAGE_PATH} and ${FEED_PATH}${result.changed ? "" : " (no page change)"}`);
     },
     (error) => {
       console.error(`update-news: ${error.message}`);
