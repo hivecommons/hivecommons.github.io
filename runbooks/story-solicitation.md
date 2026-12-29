@@ -20,16 +20,16 @@ why the board looks the way it does.
 ## What the board computes
 
 - **Contributor candidates**: the human authors of pull requests merged in the
-  last 45 days across the board's pool of sixteen org repositories, each
+  last 45 days across the board's pool of seventeen org repositories, each
   listed with one merged pull request as the public evidence link. The board
   scans two pools (#574):
   - the **numbers pool** — the eight org repos the stories page's own "By the
     numbers" figures count: `hivecommons/hive`, `docs`, `pluk`, `hotshot`,
     `promptargs`, `rationguard`, `dibs` and `crux`;
   - the **newer-repo superset** — `quorum`, `quorum-companion`, `buzzsaw`,
-    `forager`, `spektacular`, `homebrew-hive`, `benchmarks` and this site
-    itself (`hivecommons/hivecommons.github.io`), where merged human work the
-    numbers pool never sees also earns an invitation.
+    `forager`, `spektacular`, `homebrew-hive`, `benchmarks`, `colony` and this
+    site itself (`hivecommons/hivecommons.github.io`), where merged human work
+    the numbers pool never sees also earns an invitation.
 
   The board's pool is a superset of the numbers pool, never a different set:
   the published figures and their queries are unchanged, and no public number
@@ -133,7 +133,14 @@ change to it must update the queries documented in that section of
 `stories/index.html` in the same PR, so the page and the pool keep speaking
 about the same set. `CANDIDATE_REPOS` is the board's candidate pool and
 extends `NUMBERS_REPOS` with the newer org repos (#574): a repository joins
-the board alone by adding it there — the published figures do not move.
+the board alone by adding it there — the published figures do not move. That
+step is not optional anymore: a repository the site lists as a project must
+join `CANDIDATE_REPOS` in the same PR as its listing, because the pool parity
+check in `scripts/story-solicitation.test.mjs` (`unscannedRepos` in the
+script) fails otherwise — colony drifted exactly that way (#614, after #574
+found the eight-repo gap). A repository deliberately outside the pool is
+named in `scripts/story-pool-allowlist.txt` with a comment saying why (the
+org's `.github` profile repository is the one entry today).
 `scripts/story-solicitation.test.mjs` covers every rule the script applies,
 including that the candidate pool stays a superset of the numbers pool; a
 constant change that breaks a fixture names the fixture to update.

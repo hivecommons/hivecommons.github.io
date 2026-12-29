@@ -20,6 +20,11 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// The name normalizer the listing surfaces already compare repository names
+// with (scripts/project-drift.mjs). It is a plain script whose CLI is guarded,
+// so importing it registers no tests and runs nothing — the same reuse
+// deploy-freshness.mjs makes of its isNotFoundError.
+import { normalizeName } from "./project-drift.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -37,12 +42,21 @@ export const NUMBERS_REPOS = ["hive", "docs", "pluk", "hotshot", "promptargs", "
 
 // The candidate pool the board scans: the numbers repositories above plus the
 // org's newer repositories (`quorum`, `quorum-companion`, `buzzsaw`, `forager`,
-// `spektacular`, `homebrew-hive`, `benchmarks` and this site itself), so a
-// contributor who merged only outside the numbers pool still reaches the
-// board (#574). The board's pool is a superset, never a different set: every
-// numbers repo is scanned. Extending the superset further is a one-line
-// change here plus a runbook note.
-export const CANDIDATE_REPOS = [...NUMBERS_REPOS, "quorum", "quorum-companion", "buzzsaw", "forager", "spektacular", "homebrew-hive", "benchmarks", "hivecommons.github.io"];
+// `spektacular`, `homebrew-hive`, `benchmarks`, `colony` and this site
+// itself), so a contributor who merged only outside the numbers pool still
+// reaches the board (#574). The board's pool is a superset, never a different
+// set: every numbers repo is scanned. Extending the superset further is a
+// one-line change here plus a runbook note — and no longer only remembered:
+// unscannedRepos below, run against the committed tree by
+// scripts/story-solicitation.test.mjs, fails the PR that lists a project on
+// the site without adding its repository here or to
+// scripts/story-pool-allowlist.txt (#614).
+export const CANDIDATE_REPOS = [...NUMBERS_REPOS, "quorum", "quorum-companion", "buzzsaw", "forager", "spektacular", "homebrew-hive", "benchmarks", "colony", "hivecommons.github.io"];
+
+// Repositories the site lists as projects that are deliberately outside the
+// board's pool, mirroring the role scripts/project-drift-allowlist.txt plays
+// for the listing surfaces. One repository name per line, # comments allowed.
+export const POOL_ALLOWLIST_PATH = "scripts/story-pool-allowlist.txt";
 
 // How far back to look for merged pull requests. The job runs monthly, so
 // 45 days gives deliberate overlap between runs: a contributor merged to two
@@ -211,6 +225,35 @@ export function boardBody({ candidates, adopters, since, now = Date.now(), trunc
   }
   lines.push("");
   return lines.join("\n");
+}
+
+// Repositories the site lists as projects that the board's pool does not scan
+// (#614): colony was listed (#607) but stayed outside the pool, so a
+// contributor whose only merged work was there never reached the board and
+// never got invited — the second such drift after #574, and nothing noticed,
+// because the tests pinned the script's behavior, never the pool's membership.
+// This is the pool-side answer to the rule #494 gave the listing surfaces:
+// `names` are the project names the surfaces carry (project cards, llms.txt
+// bullets) and `links` the github.com/<org>/<repo> names they link — both
+// parsed by scripts/project-drift.mjs, which diffs the same surfaces against
+// the org's repositories. A name counts as scanned when it matches a pool
+// repository whatever casing, spacing or separators either side uses
+// ("Quorum Companion" scans quorum-companion); a link when it names a pool
+// repository exactly. A repository deliberately outside the pool is named in
+// scripts/story-pool-allowlist.txt. Returns the offending names sorted, []
+// when the pool covers every listed project.
+export function unscannedRepos({ names, links, pool = CANDIDATE_REPOS, allowlist = [] }) {
+  const allow = new Set(allowlist);
+  const poolNames = new Set(pool.map(normalizeName));
+  const allowNames = new Set([...allow].map(normalizeName));
+  const gaps = new Set();
+  for (const name of names ?? []) {
+    if (!poolNames.has(normalizeName(name)) && !allowNames.has(normalizeName(name))) gaps.add(name);
+  }
+  for (const repo of links ?? []) {
+    if (!pool.includes(repo) && !allow.has(repo)) gaps.add(repo);
+  }
+  return [...gaps].sort();
 }
 
 // The `story-solicitation` job must keep running this tool with the API access

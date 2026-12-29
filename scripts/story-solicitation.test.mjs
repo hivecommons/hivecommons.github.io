@@ -6,7 +6,8 @@
 // against updated-at, closed-unmerged, bots, already-carded handles), the
 // scan's stop rule, the board body (candidates, empty month, adopters parsed
 // and unreadable, truncation note), the two candidate pools (#574), the
-// production-adopter parse of llms.txt,
+// production-adopter parse of llms.txt, the pool's parity with the site's
+// project listings (#614),
 // the wiring of the job into links.yml, and the CLI end to end against a fake
 // `gh` on PATH. Zero dependencies.
 // Usage: node --test scripts/story-solicitation.test.mjs
@@ -18,10 +19,14 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  BOARD_TITLE, CANDIDATE_REPOS, LOOKBACK_DAYS, MONTHLY_CRON, NUMBERS_REPOS, STORY_FORM,
+  BOARD_TITLE, CANDIDATE_REPOS, LOOKBACK_DAYS, MONTHLY_CRON, NUMBERS_REPOS, POOL_ALLOWLIST_PATH, STORY_FORM,
   boardBody, candidatesFrom, existingHandles, isBotAuthor, ownersHandles,
-  productionAdopters, scanShouldStop, windowMerges, wiringProblems,
+  productionAdopters, scanShouldStop, unscannedRepos, windowMerges, wiringProblems,
 } from "./story-solicitation.mjs";
+// The listing-surface parsers the pool parity check reuses — the same ones
+// scripts/project-drift.mjs diffs the org's repositories against. It is a
+// plain script with a guarded CLI, so importing it registers no tests.
+import { cardNames, linkedRepoNames, llmsProjectNames, parseAllowlist } from "./project-drift.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -44,9 +49,35 @@ test("fixture: the board's pool is the numbers pool plus the newer org repos (#5
   for (const repo of NUMBERS_REPOS) {
     assert.ok(CANDIDATE_REPOS.includes(repo), `the board still scans numbers repo ${repo}: the board's pool is a superset, never a different set`);
   }
-  for (const repo of ["quorum", "quorum-companion", "buzzsaw", "forager", "spektacular", "homebrew-hive", "benchmarks", "hivecommons.github.io"]) {
+  for (const repo of ["quorum", "quorum-companion", "buzzsaw", "forager", "spektacular", "homebrew-hive", "benchmarks", "hivecommons.github.io", "colony"]) {
     assert.ok(CANDIDATE_REPOS.includes(repo), `the board scans ${repo}: merged work there puts its author on the board`);
   }
+});
+
+test("fixture: unscannedRepos flags listed projects the pool misses, names loosely and links exactly (#614)", () => {
+  const pool = ["hive", "quorum-companion", "benchmarks"];
+  // A project name matches its repository whatever casing, spacing or
+  // separators either side uses, the same rule the drift check compares
+  // listings with.
+  assert.deepEqual(unscannedRepos({ names: ["Hive", "Quorum Companion"], links: [], pool }), [],
+    "a listed project whose repository is in the pool is scanned");
+  // colony's drift (#614): the card and the llms.txt bullet named a
+  // repository the pool never scanned.
+  assert.deepEqual(unscannedRepos({ names: ["colony"], links: ["colony"], pool }), ["colony"],
+    "a listed project outside the pool is reported once");
+  // A repository the surfaces link counts as listed even when no card names
+  // it — benchmarks is linked from prose — and must be scanned too.
+  assert.deepEqual(unscannedRepos({ names: [], links: ["buzzsaw"], pool }), ["buzzsaw"],
+    "a linked repository outside the pool is reported");
+  // The allowlist holds the deliberate exclusions, matched loosely for names
+  // and exactly for links.
+  assert.deepEqual(unscannedRepos({ names: ["Colony"], links: ["colony"], pool, allowlist: ["colony"] }), [],
+    "an allowlisted repository is not a gap");
+  // Defaults: no pool means CANDIDATE_REPOS, absent surfaces mean no gaps.
+  assert.deepEqual(unscannedRepos({ names: ["colony"], links: [] }), [],
+    "the default pool is CANDIDATE_REPOS, which scans colony");
+  assert.deepEqual(unscannedRepos({ pool }), [],
+    "absent surfaces are no gaps — the committed-tree test below keeps that from passing vacuously");
 });
 
 test("fixture: existingHandles reads one login per story-handle paragraph and nothing else", () => {
@@ -320,6 +351,25 @@ esac
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
+});
+
+test("committed tree: the board's pool covers every project the site lists (#614)", () => {
+  // The same surfaces scripts/project-drift.mjs diffs against the org's
+  // repositories: the carousel page, the homepage and integration chips for
+  // links, llms.txt for names and links.
+  const pages = ["index.html", "projects/index.html", "integrations/index.html"];
+  const html = pages.map((p) => readFileSync(join(ROOT, p), "utf8")).join("\n");
+  const llms = readFileSync(join(ROOT, "llms.txt"), "utf8");
+  const names = [...cardNames(readFileSync(join(ROOT, "projects", "index.html"), "utf8")), ...llmsProjectNames(llms)];
+  const links = linkedRepoNames(html, llms);
+  // A surface that stopped parsing would clear the parity vacuously, the way
+  // a dead listing surface would clear the drift check; the drift job fails
+  // loudly on the same condition.
+  assert.ok(names.length >= 13, `the project surfaces parsed only ${names.length} names: the #projects carousel or llms.txt's ## Projects no longer parses`);
+  assert.ok(links.has("hive"), "the surfaces still link the org's repositories");
+  const allowlist = parseAllowlist(readFileSync(join(ROOT, POOL_ALLOWLIST_PATH), "utf8"));
+  assert.deepEqual(unscannedRepos({ names, links, allowlist }), [],
+    "a repository the site lists as a project is outside the board's pool (CANDIDATE_REPOS in scripts/story-solicitation.mjs): add it there in the same change as the listing, or to scripts/story-pool-allowlist.txt with a comment saying why it stays out");
 });
 
 test("links.yml: the story-solicitation job runs the tool with the schedule, permissions and inputs it needs", () => {
