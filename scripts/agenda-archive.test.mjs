@@ -131,6 +131,159 @@ test("fixture: personalEmails reports addresses outside hivecommons.dev only", (
   assert.deepEqual(personalEmails("<p>no address here</p>"), []);
 });
 
+// --- skipped meetings (#615) --------------------------------------------------
+//
+// The archive is also the record of biweekly slots that deliberately did not
+// meet (a holiday break, an off week): a skipped slot gets a dated entry in
+// the same list, marked class="meeting-skip", carrying the skipped date as
+// <time datetime="YYYY-MM-DD"> and the next held meeting after the skip as
+// data-resumes="YYYY-MM-DD". Without the entry a planned break is
+// indistinguishable from a community that stopped meeting; without the
+// structured shape, skips rot into ad-hoc prose no gate checks.
+
+// The <li> entries of the archive list: the items inside the section the
+// archive heading labels, so the prose lists elsewhere on the page are never
+// mistaken for archive entries.
+export function archiveListItems(html) {
+  const section = html.match(/<section\b[^>]*aria-labelledby="archive-title"[^>]*>([\s\S]*?)<\/section>/);
+  return section ? [...section[1].matchAll(/<li\b[^>]*>[\s\S]*?<\/li>/g)].map((m) => m[0]) : [];
+}
+
+const SKIP_CLASS = /class\s*=\s*["'][^"']*\bmeeting-skip\b/;
+
+// The date an archive entry is anchored at: the <time datetime> a skip entry
+// carries (the skipped date comes first in the markup), the /agenda/<date>/
+// link a held entry carries, or null when the entry is dated neither way.
+export function entryDate(item) {
+  if (SKIP_CLASS.test(item)) {
+    const t = item.match(/<time\b[^>]*\bdatetime\s*=\s*["'](\d{4}-\d{2}-\d{2})["']/);
+    return t ? t[1] : null;
+  }
+  const held = item.match(/href\s*=\s*["']\/agenda\/(\d{4}-\d{2}-\d{2})\/["']/);
+  return held ? held[1] : null;
+}
+
+// Problems in the archive's skip entries: a skip that lost its date, its
+// "no meeting" wording or its data-resumes date, resumes on or before the
+// skipped meeting or on a slot that is itself skipped, or collides with a
+// held meeting (a slot is one or the other, never both).
+export function skipProblems(items, pages) {
+  const problems = [];
+  const held = new Set(pages);
+  const skipped = new Set(items.filter((i) => SKIP_CLASS.test(i)).map(entryDate));
+  for (const item of items) {
+    if (!SKIP_CLASS.test(item)) continue;
+    const date = entryDate(item);
+    const label = date ? `the skip entry for ${date}` : "an undated meeting-skip entry";
+    const resumes = item.match(/data-resumes\s*=\s*["'](\d{4}-\d{2}-\d{2})["']/);
+    if (!date) {
+      problems.push('a meeting-skip entry on agenda/index.html carries no <time datetime="YYYY-MM-DD"> date');
+    } else {
+      if (held.has(date)) problems.push(`agenda/${date}/ is recorded as both a held meeting and a skipped one`);
+      if (!/no meeting/i.test(item)) problems.push(`${label} does not say the meeting was not held`);
+    }
+    if (!resumes) {
+      problems.push(`${label} carries no data-resumes date — a skip must say when meetings resume`);
+    } else {
+      if (date && resumes[1] <= date) {
+        problems.push(`${label} resumes on ${resumes[1]}, which is not after the skipped meeting`);
+      }
+      if (skipped.has(resumes[1])) {
+        problems.push(`${label} resumes on ${resumes[1]}, which is itself recorded as skipped`);
+      }
+    }
+  }
+  return problems;
+}
+
+// The archive list is one chronology, newest first: held meetings and skipped
+// slots interleaved, every entry dated, no date twice.
+export function chronologyProblems(items) {
+  const problems = [];
+  let prev = null;
+  for (const item of items) {
+    const date = entryDate(item);
+    if (!date) {
+      problems.push(`an archive entry on agenda/index.html carries no date: ${item.replace(/<[^>]*>/g, "").trim().slice(0, 60)}`);
+      continue;
+    }
+    if (prev && date >= prev) problems.push(`the archive entry for ${date} is not newest-first (it follows ${prev})`);
+    prev = date;
+  }
+  return problems;
+}
+
+// --- fixture self-tests ------------------------------------------------------
+
+test("fixture: archiveListItems reads only the archive section's entries", () => {
+  const html =
+    '<section aria-labelledby="archive-title"><ul class="meeting-notes">' +
+    '<li><a href="/agenda/2026-12-03/">December 3, 2026</a> — held.</li>' +
+    '<li class="meeting-skip" data-resumes="2027-01-14"><time datetime="2026-12-17">December 17, 2026</time> — no meeting: holiday break.</li>' +
+    "</ul></section>" +
+    '<section aria-labelledby="how-title"><ul class="meeting-notes"><li>prose, not an archive entry</li></ul></section>';
+  assert.equal(archiveListItems(html).length, 2);
+  assert.deepEqual(archiveListItems("<main><p>no archive section</p></main>"), []);
+});
+
+test("fixture: a structured skip passes, and one that lost its structure is reported", () => {
+  const skip = (d) =>
+    `<li class="meeting-skip" data-resumes="2027-01-14"><time datetime="${d}">${d}</time> — no meeting: holiday break.</li>`;
+  assert.deepEqual(skipProblems([skip("2026-12-31")], ["2026-12-03"]), []);
+  assert.deepEqual(
+    skipProblems(['<li class="meeting-skip"><time datetime="2026-12-31">December 31, 2026</time> — no meeting: holiday break.</li>'], []),
+    ["the skip entry for 2026-12-31 carries no data-resumes date — a skip must say when meetings resume"],
+  );
+  assert.deepEqual(
+    skipProblems(['<li class="meeting-skip" data-resumes="2026-12-01"><time datetime="2026-12-31">x</time> — no meeting.</li>'], []),
+    ["the skip entry for 2026-12-31 resumes on 2026-12-01, which is not after the skipped meeting"],
+  );
+  assert.deepEqual(
+    skipProblems(['<li class="meeting-skip" data-resumes="2027-01-14"><time datetime="2026-12-31">x</time> — holiday break.</li>'], []),
+    ["the skip entry for 2026-12-31 does not say the meeting was not held"],
+  );
+  assert.deepEqual(
+    skipProblems([skip("2026-12-03")], ["2026-12-03"]),
+    ["agenda/2026-12-03/ is recorded as both a held meeting and a skipped one"],
+  );
+  assert.deepEqual(
+    skipProblems(
+      [
+        '<li class="meeting-skip" data-resumes="2026-12-31"><time datetime="2026-12-17">x</time> — no meeting.</li>',
+        skip("2026-12-31"),
+      ],
+      [],
+    ),
+    ["the skip entry for 2026-12-17 resumes on 2026-12-31, which is itself recorded as skipped"],
+  );
+  assert.deepEqual(
+    skipProblems(['<li class="meeting-skip">holiday break</li>'], []),
+    [
+      'a meeting-skip entry on agenda/index.html carries no <time datetime="YYYY-MM-DD"> date',
+      "an undated meeting-skip entry carries no data-resumes date — a skip must say when meetings resume",
+    ],
+  );
+});
+
+test("fixture: the chronology interleaves held meetings and skipped slots, newest first", () => {
+  const held = '<li><a href="/agenda/2026-12-03/">December 3, 2026</a> — held.</li>';
+  const skip = (d) =>
+    `<li class="meeting-skip" data-resumes="2027-01-14"><time datetime="${d}">${d}</time> — no meeting: holiday break.</li>`;
+  assert.deepEqual(chronologyProblems([skip("2026-12-31"), skip("2026-12-17"), held]), []);
+  assert.deepEqual(
+    chronologyProblems([held, skip("2026-12-17")]),
+    ["the archive entry for 2026-12-17 is not newest-first (it follows 2026-12-03)"],
+  );
+  assert.deepEqual(
+    chronologyProblems([held, '<li><a href="/agenda/2026-12-03/">again</a></li>']),
+    ["the archive entry for 2026-12-03 is not newest-first (it follows 2026-12-03)"],
+  );
+  assert.deepEqual(
+    chronologyProblems(['<li>an undated aside</li>']),
+    ["an archive entry on agenda/index.html carries no date: an undated aside"],
+  );
+});
+
 // --- live checks -------------------------------------------------------------
 
 const indexHtml = readFileSync(INDEX, "utf8");
@@ -152,6 +305,16 @@ test("every notes page is listed on the index and every index entry is a committ
   const links = hrefs(indexHtml).filter((h) => h.startsWith("/agenda/") && h !== "/agenda/");
   assert.ok(links.length > 0, "agenda/index.html links no dated notes page");
   assert.deepEqual(archiveProblems(links, notesPages()), []);
+});
+
+test("skipped meetings are recorded as dated entries that say when meetings resume", () => {
+  const items = archiveListItems(indexHtml);
+  assert.ok(items.length > 0, "agenda/index.html lists no archive entry");
+  assert.deepEqual(skipProblems(items, notesPages()), []);
+});
+
+test("the archive list stays one newest-first chronology of held and skipped meetings", () => {
+  assert.deepEqual(chronologyProblems(archiveListItems(indexHtml)), []);
 });
 
 test("agenda/index.html links the live Google Doc editing surface", () => {
