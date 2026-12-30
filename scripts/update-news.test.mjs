@@ -3,15 +3,19 @@
 // releases list and its Atom feed (#504, #619). Everything network-shaped is
 // injected (a fake fetchJson, in-memory files, a fixed clock), so the parser,
 // the ordering and capping, the marker splice, the feed serialization and the
-// CLI flow are asserted offline; the API itself is exercised only by the News
-// refresh workflow. Every branch of the tool runs under this suite
-// (coverage-floor.test.mjs holds it there).
+// run() flow are asserted offline; the API itself is exercised only by the News
+// refresh workflow. Every branch of the exported functions runs in-process
+// (coverage-floor.test.mjs holds it there); the main-module CLI block, which
+// the floor excludes by design, is exercised by the spawn-based tests at the
+// end, against a copy of the tool with `fetch` stubbed.
 // Usage: node --test scripts/update-news.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ENTRY_LIMIT,
   END_MARKER,
@@ -365,4 +369,64 @@ test("run reads, writes and stamps through the real file system and clock by def
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// CLI block (#661). The tool is copied into a temp tree so its ROOT-relative
+// paths resolve there, and a preloaded stub replaces globalThis.fetch.
+const REAL_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+function withCli(stubSource, check, { page = `<section>\n${START_MARKER}\nold\n${END_MARKER}\n</section>\n` } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "update-news-cli-"));
+  try {
+    mkdirSync(join(dir, "scripts"));
+    mkdirSync(join(dir, "news"));
+    cpSync(join(REAL_ROOT, "scripts", "update-news.mjs"), join(dir, "scripts", "update-news.mjs"));
+    writeFileSync(join(dir, "news", "index.html"), page);
+    const stub = join(dir, "stub.mjs");
+    writeFileSync(stub, stubSource);
+    const result = spawnSync(process.execPath, ["--import", stub, join(dir, "scripts", "update-news.mjs")], { encoding: "utf8", env: { ...process.env, GH_TOKEN: "" } });
+    check(result, { page: () => readFileSync(join(dir, "news", "index.html"), "utf8"), feed: () => readFileSync(join(dir, "news", "feed.xml"), "utf8") });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const json = (body) => `new Response(${JSON.stringify(JSON.stringify(body))}, { status: 200 })`;
+
+test("CLI exits 1 and prints the HTTP error when the API answers 500", () => {
+  withCli(`globalThis.fetch = async () => new Response("boom", { status: 500 });`, (result) => {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^update-news: GET \/orgs\/hivecommons\/repos\?type=public&per_page=100&page=1 failed with HTTP 500/);
+    assert.equal(result.stdout, "");
+  });
+});
+
+test("CLI exits 1 and prints the transport error when fetch rejects", () => {
+  withCli(`globalThis.fetch = async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };`, (result) => {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^update-news: GET .* failed: ECONNREFUSED/);
+  });
+});
+
+test("CLI exits 1 when the page's markers were doubled, leaving the page untouched", () => {
+  const page = `${START_MARKER}\n${START_MARKER}\n${END_MARKER}\n`;
+  withCli(`globalThis.fetch = async () => ${json([])};`, (result, files) => {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^update-news: expected exactly one .* found 2/);
+    assert.equal(files.page(), page);
+  }, { page });
+});
+
+test("CLI logs the success line, exits 0 and writes the region and feed", () => {
+  const repos = [{ name: "crux" }];
+  const releases = [{ html_url: RELEASE.html_url, tag_name: RELEASE.tag_name, published_at: RELEASE.published_at }];
+  const stub = `globalThis.fetch = async (url) => String(url).includes("/releases") ? ${json(releases)} : ${json(repos)};`;
+  withCli(stub, (result, files) => {
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^update-news: 1 release\(s\) rendered to news\/index\.html and news\/feed\.xml\n$/);
+    assert.equal(result.stderr, "");
+    assert.match(files.page(), /<a class="news-tag" href="[^"]*">v0\.5\.0<\/a>/);
+    assert.equal(files.page().includes("\nold\n"), false);
+    assert.match(files.feed(), /<title>crux v0\.5\.0<\/title>/);
+  });
 });

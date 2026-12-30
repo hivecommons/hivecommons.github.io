@@ -423,6 +423,10 @@ jobs:
             ["https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=MGU0cmRlbjZvbXZpZTljZTRqZWg5ZTJlbmMgYjQzZGMyOGE4ODhkMzE2YWExZmU0YTQ3YmYzMDM4Y2QxYmNhN2JiYjJiNWNkYmY1ZTdlY2I5Y2MxMDY3MmE5NUBn&tmsrc=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com&scp=ALL"]="200"
           )
           declare -A dest_shortcuts=()
+          # Every check that can fail counts in the probed total (#658), so the
+          # record's passed (total - failed) never charges a pre-probe
+          # configuration failure against a probed URL.
+          dest_probed=0
           while IFS= read -r page; do
             shortcut="${page#./}"
             shortcut="${shortcut%/index.html}"
@@ -433,6 +437,7 @@ jobs:
             target="$(printf '%s\n' "$meta" | sed -En 's/.*content[[:space:]]*=[[:space:]]*"[^"]*[Uu][Rr][Ll][[:space:]]*=[[:space:]]*([^"]+).*/\1/p' | sed -e 's/[[:space:]]*$//' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g')"
             if [[ -z "$target" ]]; then
               echo "::error::$shortcut/index.html carries a meta refresh but no refresh URL could be extracted for the destination probe (#487)"
+              dest_probed=$((dest_probed + 1))
               failed=$((failed + 1))
               continue
             fi
@@ -442,9 +447,9 @@ jobs:
               dest_shortcuts["$target"]="/$shortcut/"
             fi
           done < <(grep -rl 'http-equiv="refresh"' --include='index.html' --exclude-dir=.git . | sort)
-          dest_probed=0
           if (( ${#dest_shortcuts[@]} == 0 )); then
             echo "::error::No shortcut redirect pages found in the checkout: the destination probe would pass vacuously (#487)"
+            dest_probed=$((dest_probed + 1))
             failed=$((failed + 1))
           fi
           for dest in "${!dest_shortcuts[@]}"; do
@@ -503,7 +508,7 @@ jobs:
           # masked retry is still worth a warning.
           LIVEDOC_URL="https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0"
           LIVEDOC_TITLE_MARKER="Hive Commons Community Meeting Information, Agenda, and Notes"
-          livedoc_probed=0
+          livedoc_probed=1
           agenda_doc_url="$(grep -Eo 'https://docs\.google\.com/document/d/[A-Za-z0-9_-]+' agenda/index.html | head -n 1 || true)"
           if [[ -z "$agenda_doc_url" ]]; then
             echo "::error::agenda/index.html links no Google Doc: /agenda/'s primary call to action is the live agenda doc, and the probe cannot check it (#642)"
@@ -512,7 +517,6 @@ jobs:
             echo "::error::agenda/index.html links $agenda_doc_url, not the pinned $LIVEDOC_URL: retargeting the live agenda doc must update the link, the LIVEDOC_URL pin here and the LIVE_DOC_URL pin in scripts/agenda-archive.test.mjs together (#642)"
             failed=$((failed + 1))
           else
-            livedoc_probed=$((livedoc_probed + 1))
             status_time=$(curl --silent --show-error --fail --output "$body" \
               --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
               --retry 2 --retry-delay 5 "$agenda_doc_url/preview" 2>"$err" || true)

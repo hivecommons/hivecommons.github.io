@@ -20,7 +20,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { availabilityScript, isRedirectPage, ROOT, WORKFLOW, RUNBOOK } from "./availability-probes.test.mjs";
@@ -1111,13 +1111,13 @@ done <<< "$STUB_ANSWERS"
 printf '%s %s' "$status" "$seconds"
 `;
 
-function runProbe(answers = {}, { summaryPath } = {}) {
+function runProbe(answers = {}, { summaryPath, cwd = ROOT } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "probe-latency-"));
   try {
     writeFileSync(join(dir, "curl"), STUB_CURL, { mode: 0o755 });
     const summary = join(dir, "summary.md");
     const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", probeStepScript(readFileSync(WORKFLOW, "utf8"))], {
-      cwd: ROOT,
+      cwd,
       encoding: "utf8",
       env: {
         ...process.env,
@@ -1188,6 +1188,45 @@ test("probe run: a failing live agenda doc is counted in the record's probed tot
   assert.equal(record.passed, total - 1);
   assert.match(summary, new RegExp(`Passed \\| ${total - 1} of ${total} `));
 });
+
+// The failures that request nothing (#658): each is a configuration check, so
+// the record must count it in the probed total rather than charge it to a URL.
+function runProbeInScratchTree(mutate) {
+  const tree = mkdtempSync(join(tmpdir(), "probe-tree-"));
+  try {
+    cpSync(ROOT, tree, { recursive: true, filter: (src) => !/[\\/](\.git|node_modules)([\\/]|$)/.test(src) });
+    mutate(tree);
+    return runProbe({}, { cwd: tree });
+  } finally {
+    rmSync(tree, { recursive: true, force: true });
+  }
+}
+
+for (const [name, mutate] of [
+  ["a pinned agenda doc id mismatch", (t) => {
+    const f = join(t, "agenda/index.html");
+    writeFileSync(f, readFileSync(f, "utf8").split(AGENDA_DOC).join(AGENDA_DOC.slice(0, -1) + "x"));
+  }],
+  ["an agenda page linking no Google Doc", (t) => {
+    const f = join(t, "agenda/index.html");
+    writeFileSync(f, readFileSync(f, "utf8").replace(/https:\/\/docs\.google\.com\/document\/d\/[A-Za-z0-9_-]+/g, "https://example.invalid/"));
+  }],
+  ["a redirect page with no extractable refresh URL", (t) => {
+    const f = join(t, "meet/index.html");
+    writeFileSync(f, readFileSync(f, "utf8").replace(/(http-equiv="refresh" content=)"[^"]*"/, '$1"5"'));
+  }],
+]) {
+  test(`probe run: ${name} requests nothing and is still counted in the probed total (#658)`, () => {
+    const { code, out, summary, record } = runProbeInScratchTree(mutate);
+    const total = Number(/::error::\d+ of (\d+) probed pages/.exec(out)?.[1]);
+    assert.equal(code, 1, out);
+    assert.equal(record.failed, 1);
+    assert.equal(record.probed, total);
+    assert.equal(record.passed, total - 1);
+    assert.equal(record.timed, record.samples.length, "every probed URL answered 200");
+    assert.match(summary, new RegExp(`Passed \\| ${total - 1} of ${total} `));
+  });
+}
 
 test("probe run: a latency record that cannot be written warns instead of failing a healthy probe", () => {
   const { code, out } = runProbe({}, { summaryPath: "/nonexistent/summary.md" });
