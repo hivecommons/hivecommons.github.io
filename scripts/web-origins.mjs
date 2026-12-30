@@ -24,6 +24,13 @@
 // directly; each gets the same status, SLOW_SECONDS and marker rule applied
 // to its own URL (#674: an origin whose root answers fast can still serve a
 // linked page degenerately slow, and no other scheduled check measures it).
+// A front-door row also names the repository that serves its origin (the
+// map's "Served from" column): this repository cannot fix those origins, and
+// every error line carries that owner (`served by owner/repo`) so the
+// availability runbook's relay step has a machine-derived target instead of
+// a prose sentence nothing enforces (#692: the docs origin's deep probe was
+// red for 9+ hours with no issue in hivecommons/docs because the relay was
+// manual and unverified).
 // Zero dependencies.
 // Usage: node scripts/web-origins.mjs
 //   WEB_ORIGINS_MAP overrides the map path for ad-hoc runs.
@@ -51,17 +58,22 @@ export const SLOW_SECONDS = 10;
 // bare dash or an empty cell means no marker), plus `deepProbes` — an array of
 // `{ probe, marker }` — when the table has a "Deep probes" column and the row
 // fills it with one or more backticked URLs, each optionally followed by
-// `->` and a backticked marker (#674). Header and separator rows are skipped.
+// `->` and a backticked marker (#674), plus `owners` — the backticked
+// `owner/repo` slugs the row's "Served from" cell names (#692), so a failure
+// can name the repository that serves the origin. Header and separator rows
+// are skipped.
 export function parseMap(markdown) {
   const rows = [];
   let markerColumn = -1;
   let deepProbesColumn = -1;
+  let servedFromColumn = -1;
   for (const line of markdown.split("\n")) {
     if (!line.trim().startsWith("|")) continue;
     const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
     if (/^origin$/i.test(cells[0])) {
       markerColumn = cells.findIndex((c) => /^expected marker$/i.test(c));
       deepProbesColumn = cells.findIndex((c) => /^deep probes$/i.test(c));
+      servedFromColumn = cells.findIndex((c) => /^served from$/i.test(c));
     }
     const origin = /^`(https:\/\/[^`]+)`$/.exec(cells[0]);
     if (!origin || cells.length < 3) continue;
@@ -73,9 +85,22 @@ export function parseMap(markdown) {
       const deepProbes = parseDeepProbes(cells[deepProbesColumn] ?? "");
       if (deepProbes.length) row.deepProbes = deepProbes;
     }
+    if (servedFromColumn >= 0) {
+      const owners = parseServedBy(cells[servedFromColumn] ?? "");
+      if (owners.length) row.owners = owners;
+    }
     rows.push(row);
   }
   return rows;
+}
+
+// The `owner/repo` slugs a "Served from" cell names: backticked strings with
+// a single slash, GitHub's owner/repo shape. Prose around them ("the hosted
+// Hive service (`hivecommons/hive`)") and cells without a backticked slug
+// ("this repository") are tolerated; whether a row needs exactly one owner is
+// mapProblems' rule, not this parser's (#692).
+export function parseServedBy(cell) {
+  return [...cell.matchAll(/`([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)`/g)].map((m) => m[1]);
 }
 
 // One or more entries from a "Deep probes" cell: each is a backticked URL,
@@ -96,13 +121,14 @@ export function isRegisteredHost(host, domains = REGISTERED_DOMAINS) {
 }
 
 // Problems with the map's own rows: a malformed origin, a duplicate, an
-// unknown tier, a probe URL that is not on its row's origin, or a deep probe
-// that is malformed, foreign to the row's origin or named twice.
+// unknown tier, a probe URL that is not on its row's origin, a front-door row
+// whose "Served from" cell does not name exactly one owning repository, or a
+// deep probe that is malformed, foreign to the row's origin or named twice.
 export function mapProblems(rows) {
   const problems = [];
   if (!rows.length) return ["runbooks/web-origins.md has no origin rows"];
   const seen = new Set();
-  for (const { origin, probe, tier, deepProbes } of rows) {
+  for (const { origin, probe, tier, owners, deepProbes } of rows) {
     let url;
     try { url = new URL(origin); } catch { problems.push(`${origin} is not a URL`); continue; }
     if (url.origin !== origin) problems.push(`${origin} is not a bare origin (write it as ${url.origin})`);
@@ -113,6 +139,14 @@ export function mapProblems(rows) {
     try { probeUrl = new URL(probe); } catch { /* reported below */ }
     if (!probeUrl || probeUrl.origin !== url.origin) problems.push(`${origin}'s probe URL "${probe}" is not a URL on that origin`);
     if (!isRegisteredHost(url.hostname)) problems.push(`${origin} is not on a registered domain (${REGISTERED_DOMAINS.join(", ")}); add the domain to REGISTERED_DOMAINS in scripts/web-origins.mjs`);
+    // A front-door origin is served by another repository, and a failure's
+    // relay target comes from this cell (#692): require exactly one owner so
+    // the error line's `served by owner/repo` cannot rot or go missing. The
+    // apex row is served by this repository and names none.
+    if (tier === "front-door") {
+      if (!owners?.length) problems.push(`${origin}'s "Served from" cell names no owning repository: a front-door origin is served by another repository, and the cell must name that owner/repo in backticks so a failure's error line can point the relay at it (#692)`);
+      if (owners?.length > 1) problems.push(`${origin}'s "Served from" cell names more than one owning repository (${owners.join(", ")}): name exactly the one repository that serves the origin`);
+    }
     const deepSeen = new Set([probe]);
     for (const { probe: deepProbe } of deepProbes ?? []) {
       let deepUrl = null;
@@ -136,34 +170,44 @@ export function linkedOrigins(text, domains = REGISTERED_DOMAINS) {
   return [...found];
 }
 
+// The prefix every error line for a front-door origin starts with: the origin
+// and, when the row names one, the owning repository that serves it — the
+// relay target the availability runbook's triage row acts on (#692).
+export function originLabel(origin, owner) {
+  return `front-door origin ${origin}${owner ? ` (served by ${owner})` : ""}`;
+}
+
 // Problems for one probed URL: `status` (0 on a transport failure), `seconds`
 // the response time, `error` the transport error message if any, `body` the
-// served text and `marker` the row's expected marker (checked only when both
-// the row has a marker and the fetch kept a body).
-export function probeProblems({ origin, probe, status, seconds, error, body, marker }) {
+// served text, `marker` the row's expected marker (checked only when both
+// the row has a marker and the fetch kept a body) and `owner` the owning
+// repository the row's "Served from" cell names, carried into the message.
+export function probeProblems({ origin, probe, status, seconds, error, body, marker, owner }) {
   if (status !== 200) {
-    return [`front-door origin ${origin}: ${probe} returned HTTP ${status || "000"}${error ? ` (${error})` : ""} (expected 200) — follow runbooks/availability-failure.md`];
+    return [`${originLabel(origin, owner)}: ${probe} returned HTTP ${status || "000"}${error ? ` (${error})` : ""} (expected 200) — follow runbooks/availability-failure.md`];
   }
   if (seconds >= SLOW_SECONDS) {
-    return [`front-door origin ${origin}: ${probe} answered 200 in ${seconds.toFixed(1)}s, over the ${SLOW_SECONDS}-second slow-origin threshold`];
+    return [`${originLabel(origin, owner)}: ${probe} answered 200 in ${seconds.toFixed(1)}s, over the ${SLOW_SECONDS}-second slow-origin threshold`];
   }
   if (marker && typeof body === "string" && !body.includes(marker)) {
-    return [`front-door origin ${origin}: ${probe} answered 200 but its body lacks the expected marker "${marker}" (a parked, placeholder or stale page?) — compare with the marker column in runbooks/web-origins.md (#623)`];
+    return [`${originLabel(origin, owner)}: ${probe} answered 200 but its body lacks the expected marker "${marker}" (a parked, placeholder or stale page?) — compare with the marker column in runbooks/web-origins.md (#623)`];
   }
   return [];
 }
 
 // Problems for one front-door origin's served certificate: `origin` the row's
 // origin (for the message), `host` the hostname the certificate was read
-// from, `cert` the peer certificate and `now` the clock. The read requires
-// the certificate to cover the host, the way the apex read does (#566): the
+// from, `cert` the peer certificate, `now` the clock and `owner` the owning
+// repository the row's "Served from" cell names, carried into the message
+// (#692). The read requires the certificate to cover the host, the way the
+// apex read does (#566): the
 // Pages edge answers a hostname whose certificate has lapsed with the
 // `*.github.io` fallback, whose expiry is not that hostname's to report
 // (#672). Empty when the certificate covers the host and has enough time
 // left.
-export function originCertProblems({ origin, host, cert, now = new Date() }) {
+export function originCertProblems({ origin, host, cert, now = new Date(), owner }) {
   return hostCertificateProblems({ cert, host, requireCovered: true, now })
-    .map((p) => `front-door origin ${origin}: ${p}`);
+    .map((p) => `${originLabel(origin, owner)}: ${p}`);
 }
 
 // The `availability` job must keep running this tool.
@@ -205,11 +249,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const frontDoor = rows.filter((r) => r.tier === "front-door");
   if (!frontDoor.length) problems.push("runbooks/web-origins.md lists no front-door origin to probe");
   for (const row of problems.length ? [] : frontDoor) {
+    // mapProblems has already required exactly one owner per front-door row
+    // (#692); probing runs only on a clean map.
+    const owner = row.owners?.length === 1 ? row.owners[0] : undefined;
     // The row's probe URL first, then each deep probe: same status, latency
     // and marker rule, its own URL (#674).
     for (const entry of [{ probe: row.probe, marker: row.marker }, ...(row.deepProbes ?? [])]) {
       const result = await probe(entry.probe);
-      const found = probeProblems({ origin: row.origin, probe: entry.probe, marker: entry.marker, ...result });
+      const found = probeProblems({ origin: row.origin, probe: entry.probe, marker: entry.marker, owner, ...result });
       if (!found.length && result.retried) console.log(`::warning::${entry.probe} answered 200 only after a retry past a transient fault — not a clean first-try pass (#518)`);
       console.log(`${entry.probe} returned HTTP ${result.status || "000"} in ${result.seconds.toFixed(2)}s`);
       problems.push(...found);
@@ -217,7 +264,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const host = new URL(row.origin).hostname;
     let cert = null;
     try { cert = await fetchCertificate({ host }); } catch (err) {
-      problems.push(`front-door origin ${row.origin}: could not read its TLS certificate (${err.message})`);
+      problems.push(`${originLabel(row.origin, owner)}: could not read its TLS certificate (${err.message})`);
       continue;
     }
     // No expiry line for a certificate that does not cover the host it was
@@ -227,7 +274,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const days = daysRemaining(cert?.valid_to);
       console.log(`${host}'s TLS certificate expires ${cert?.valid_to ?? "(unreadable)"} (${days === null ? "unreadable expiry" : `${days} days left`}; minimum ${DEFAULT_MIN_DAYS})`);
     }
-    problems.push(...originCertProblems({ origin: row.origin, host, cert }));
+    problems.push(...originCertProblems({ origin: row.origin, host, cert, owner }));
   }
   for (const p of problems) console.error(`::error::${p}`);
   process.exit(problems.length ? 1 : 0);

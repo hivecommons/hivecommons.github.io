@@ -11,13 +11,17 @@
 //   front door unmapped;
 // - every row is well formed: a bare origin, a probe URL on that origin and a
 //   known tier;
-// - every front-door row pins a body marker (#647), and every deep probe it
+// - every front-door row pins a body marker (#647), names exactly one owning
+//   repository in its Served from cell — carried into the probe's error lines
+//   so the relay target is machine-derived (#692) — and every deep probe it
 //   names is a URL on that origin with its own marker (#674);
 // - the docs origin's row deep-probes the contributor-relay page the stories
 //   page links directly (#674);
 // - the availability job runs scripts/web-origins.mjs, the step that probes
 //   the front-door rows;
-// - the availability runbook has a triage row for a failing front-door origin;
+// - the availability runbook has a triage row for a failing front-door origin
+//   that requires opening an issue in the owning repository and linking it on
+//   the tracking issue before triage is complete (#692);
 // - a front-door row's certificate read requires the served certificate to
 //   cover the hostname, so a lapsed Pages hostname's `*.github.io` fallback
 //   is named as the unprovisioned shape instead of being misread as
@@ -30,17 +34,25 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, htmlFiles } from "./html-pages.mjs";
 import { createServer } from "node:http";
-import { MAP_PATH, SLOW_SECONDS, isRegisteredHost, linkedOrigins, mapProblems, originCertProblems, parseDeepProbes, parseMap, probe, probeProblems, wiringProblems } from "./web-origins.mjs";
+import { MAP_PATH, SLOW_SECONDS, isRegisteredHost, linkedOrigins, mapProblems, originCertProblems, originLabel, parseDeepProbes, parseMap, parseServedBy, probe, probeProblems, wiringProblems } from "./web-origins.mjs";
 
 const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
 const RUNBOOK = join(ROOT, "runbooks", "availability-failure.md");
 const NOW = new Date("2026-12-30T12:00:00Z");
 
-// The runbook's triage table must cover a failing front-door origin.
+// The runbook's triage table must cover a failing front-door origin, and its
+// triage row must make the relay to the owning repository verifiable (#692):
+// the triager opens an issue there and links it on the tracking issue before
+// triage is complete, because the tracking issue auto-closes on the first
+// green probe and would otherwise leave no trace the owner was told.
 export function runbookProblems(markdown) {
   const rows = markdown.split("\n").filter((l) => l.trim().startsWith("|"));
-  if (!rows.some((l) => /front-door/i.test(l) && /web-origins\.md/.test(l))) {
+  const frontDoor = rows.find((l) => /front-door/i.test(l) && /web-origins\.md/.test(l));
+  if (!frontDoor) {
     return ["runbooks/availability-failure.md has no triage row for a failing front-door origin pointing at runbooks/web-origins.md"];
+  }
+  if (!/owning repositor/.test(frontDoor) || !/link it in a comment on (this|the) tracking issue/.test(frontDoor)) {
+    return ["runbooks/availability-failure.md's front-door triage row does not require opening an issue in the owning repository and linking it in a comment on the tracking issue before triage is complete (#692)"];
   }
   return [];
 }
@@ -60,7 +72,7 @@ const MAP_OK = [
   "| Origin | Probe URL | Served from | Named by | Tier |",
   "|--------|-----------|-------------|----------|------|",
   "| `https://hivecommons.dev` | `https://hivecommons.dev/` | this repo | every page | apex |",
-  "| `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | hive | the CTA | front-door |",
+  "| `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the CTA | front-door |",
 ].join("\n");
 
 // --- the committed tree --------------------------------------------------------
@@ -75,6 +87,18 @@ test("the committed origin map probes the primary CTA and pins every front-door 
     for (const deep of row.deepProbes ?? []) {
       assert.ok(deep.marker?.trim(), `${deep.probe} is a deep probe on a front-door row and needs its own expected body marker in runbooks/web-origins.md (#647, #674)`);
     }
+  }
+});
+
+test("the committed origin map names the owning repository of every front-door origin", () => {
+  // #692: a front-door failure's relay target is machine-derived from the
+  // row's Served from cell, so the docs origin's live incident names exactly
+  // hivecommons/docs, the repository whose tracker the issue belongs in.
+  const rows = parseMap(readFileSync(MAP_PATH, "utf8"));
+  assert.deepEqual(mapProblems(rows), []);
+  assert.equal(rows.find((r) => r.origin === "https://docs.hivecommons.dev")?.owners?.[0], "hivecommons/docs");
+  for (const row of rows.filter((r) => r.tier === "front-door")) {
+    assert.equal(row.owners?.length, 1, `${row.origin} must name exactly one owning repository in its Served from cell (#692)`);
   }
 });
 
@@ -112,7 +136,7 @@ test("the availability runbook covers a failing front-door origin", () => {
 test("fixture: parseMap reads origin rows and skips the header and separator", () => {
   assert.deepEqual(parseMap(MAP_OK), [
     { origin: "https://hivecommons.dev", probe: "https://hivecommons.dev/", tier: "apex" },
-    { origin: "https://hive.hivecommons.dev", probe: "https://hive.hivecommons.dev/get-started", tier: "front-door" },
+    { origin: "https://hive.hivecommons.dev", probe: "https://hive.hivecommons.dev/get-started", tier: "front-door", owners: ["hivecommons/hive"] },
   ]);
   assert.deepEqual(mapProblems(parseMap(MAP_OK)), []);
   assert.deepEqual(parseMap("| `https://docs.hivecommons.dev` | the docs root | front-door |"), [
@@ -123,7 +147,7 @@ test("fixture: parseMap reads origin rows and skips the header and separator", (
 
 test("fixture: mapProblems flags an empty map, a bad tier, a foreign probe URL, a path origin, a duplicate and an unregistered domain", () => {
   assert.deepEqual(mapProblems([]), ["runbooks/web-origins.md has no origin rows"]);
-  const ok = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door" };
+  const ok = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", owners: ["hivecommons/docs"] };
   assert.match(mapProblems([{ ...ok, tier: "best-effort" }])[0], /tier "best-effort"/);
   assert.match(mapProblems([{ ...ok, probe: "https://hivecommons.dev/docs/" }])[0], /not a URL on that origin/);
   assert.match(mapProblems([{ ...ok, probe: "" }])[0], /not a URL on that origin/);
@@ -131,6 +155,18 @@ test("fixture: mapProblems flags an empty map, a bad tier, a foreign probe URL, 
   assert.match(mapProblems([ok, ok])[0], /more than one row/);
   assert.match(mapProblems([{ ...ok, origin: "https://exa mple.dev" }])[0], /is not a URL/);
   assert.match(mapProblems([{ origin: "https://example.com", probe: "https://example.com/", tier: "front-door" }])[0], /not on a registered domain/);
+});
+
+test("fixture: mapProblems requires exactly one owning repository on a front-door row and none on the apex row", () => {
+  // #692: the relay target is machine-derived from the row's Served from
+  // cell, so a front-door row that names no owner — or two — cannot carry it
+  // into the error lines.
+  const ok = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door" };
+  assert.match(mapProblems([ok])[0], /names no owning repository/);
+  assert.match(mapProblems([{ ...ok, owners: ["hivecommons/docs", "hivecommons/hive"] }])[0], /names more than one owning repository \(hivecommons\/docs, hivecommons\/hive\)/);
+  assert.deepEqual(mapProblems([{ ...ok, owners: ["hivecommons/docs"] }]), []);
+  // The apex row is served by this repository and needs no owner.
+  assert.deepEqual(mapProblems([{ origin: "https://hivecommons.dev", probe: "https://hivecommons.dev/", tier: "apex" }]), []);
 });
 
 test("fixture: isRegisteredHost accepts the domains and their subdomains only", () => {
@@ -217,21 +253,27 @@ test("fixture: wiringProblems requires the availability job to run the tool", ()
   assert.match(wiringProblems("jobs:\n  test: {}\n")[0], /no availability job/);
 });
 
-test("fixture: runbookProblems requires a front-door triage row pointing at the map", () => {
-  assert.deepEqual(runbookProblems("| Symptom | Cause | Action |\n|---|---|---|\n| A front-door origin fails | x | see [map](web-origins.md) |\n"), []);
-  assert.equal(runbookProblems("| Symptom | Cause | Action |\n|---|---|---|\n| front-door fails | x | y |\n").length, 1);
+test("fixture: runbookProblems requires a front-door triage row with the owning-repository relay", () => {
+  const relay = "| A front-door origin fails | x | open an issue in the owning repository the error names and link it in a comment on this tracking issue, per [the map](web-origins.md) |";
+  assert.deepEqual(runbookProblems(`| Symptom | Cause | Action |\n|---|---|---|\n${relay}\n`), []);
+  assert.deepEqual(runbookProblems("| Symptom | Cause | Action |\n|---|---|---|\n| front-door fails | x | y |\n"),
+    ["runbooks/availability-failure.md has no triage row for a failing front-door origin pointing at runbooks/web-origins.md"]);
+  // A row that points at the map but never requires the relay (#692's finding:
+  // the manual step nothing verified).
+  assert.deepEqual(runbookProblems("| Symptom | Cause | Action |\n|---|---|---|\n| A front-door origin fails | x | see [map](web-origins.md) |\n"),
+    ["runbooks/availability-failure.md's front-door triage row does not require opening an issue in the owning repository and linking it in a comment on the tracking issue before triage is complete (#692)"]);
 });
 
 test("fixture: parseMap reads an optional Expected marker column and treats a dash as none", () => {
   const map = [
     "| Origin | Probe URL | Served from | Named by | Expected marker | Tier |",
     "|--------|-----------|-------------|----------|-----------------|------|",
-    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | docs | nav | `<title>Docs</title>` | front-door |",
-    "| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | dibs | llms | - | front-door |",
+    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | nav | `<title>Docs</title>` | front-door |",
+    "| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | llms | - | front-door |",
   ].join("\n");
   assert.deepEqual(parseMap(map), [
-    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", marker: "<title>Docs</title>" },
-    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door" },
+    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", marker: "<title>Docs</title>", owners: ["hivecommons/docs"] },
+    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door", owners: ["hivecommons/dibs"] },
   ]);
   assert.deepEqual(mapProblems(parseMap(map)), []);
 });
@@ -266,16 +308,44 @@ test("fixture: parseDeepProbes reads backticked URLs with an optional -> marker 
   assert.deepEqual(parseDeepProbes(""), []);
 });
 
+test("fixture: parseServedBy reads backticked owner/repo slugs and skips prose and other backticks", () => {
+  assert.deepEqual(parseServedBy("the hosted Hive service (`hivecommons/hive`)"), ["hivecommons/hive"]);
+  assert.deepEqual(parseServedBy("`hivecommons/docs`"), ["hivecommons/docs"]);
+  assert.deepEqual(parseServedBy("this repository (GitHub Pages)"), [], "the apex row's cell names no other repository");
+  assert.deepEqual(parseServedBy("the `/docs` and `/doc` shortcuts"), [], "a leading slash is not an owner/repo slug");
+  assert.deepEqual(parseServedBy("the dibs entry in `llms.txt`"), [], "a backticked token without a slash is not a repository");
+  assert.deepEqual(parseServedBy("`a/b` and `c/d`"), ["a/b", "c/d"]);
+  assert.deepEqual(parseServedBy("-"), []);
+  assert.deepEqual(parseServedBy(""), []);
+});
+
+test("fixture: probeProblems and originCertProblems carry the owning repository into every error line", () => {
+  // #692: the error line is the machine-derived relay target — it must name
+  // the repository that serves the origin, the way the live incident's
+  // triage had to reconstruct by hand.
+  const row = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", owner: "hivecommons/docs" };
+  assert.match(probeProblems({ ...row, status: 200, seconds: 15.2 })[0], /^front-door origin https:\/\/docs\.hivecommons\.dev \(served by hivecommons\/docs\): .*slow-origin threshold/);
+  assert.match(probeProblems({ ...row, status: 0, seconds: 30, error: "ETIMEDOUT" })[0], /\(served by hivecommons\/docs\): .*HTTP 000/);
+  assert.match(probeProblems({ ...row, status: 200, seconds: 0.9, body: "x", marker: "<h1>y</h1>" })[0], /\(served by hivecommons\/docs\): .*lacks the expected marker/);
+  assert.deepEqual(probeProblems({ ...row, status: 200, seconds: 0.9, body: "ok" }), []);
+  const githubio = { subject: { CN: "*.github.io" }, subjectaltname: "DNS:*.github.io", valid_to: "Mar 10 00:00:00 2027 GMT" };
+  assert.match(originCertProblems({ origin: row.origin, host: "docs.hivecommons.dev", cert: githubio, now: NOW, owner: row.owner })[0], /^front-door origin https:\/\/docs\.hivecommons\.dev \(served by hivecommons\/docs\): /);
+  // Without an owner the prefix keeps its pre-#692 shape.
+  assert.equal(originLabel("https://docs.hivecommons.dev"), "front-door origin https://docs.hivecommons.dev");
+  assert.equal(originLabel("https://docs.hivecommons.dev", "hivecommons/docs"), "front-door origin https://docs.hivecommons.dev (served by hivecommons/docs)");
+  assert.match(probeProblems({ origin: row.origin, probe: row.probe, status: 200, seconds: 15.2 })[0], /^front-door origin https:\/\/docs\.hivecommons\.dev: /);
+});
+
 test("fixture: parseMap reads an optional Deep probes column and treats a dash or a short row as none", () => {
   const withColumn = [
     "| Origin | Probe URL | Served from | Named by | Expected marker | Deep probes | Tier |",
     "|--------|-----------|-------------|----------|-----------------|--------------|------|",
-    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | docs | nav | `<h1>What is Hive Commons?</h1>` | `https://docs.hivecommons.dev/docs/hive/contributor-relay` -> `<h1>ClankeR contributor relay</h1>` | front-door |",
-    "| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | dibs | llms | `<title>DIBS</title>` | - | front-door |",
+    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | nav | `<h1>What is Hive Commons?</h1>` | `https://docs.hivecommons.dev/docs/hive/contributor-relay` -> `<h1>ClankeR contributor relay</h1>` | front-door |",
+    "| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | llms | `<title>DIBS</title>` | - | front-door |",
   ].join("\n");
   assert.deepEqual(parseMap(withColumn), [
-    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", marker: "<h1>What is Hive Commons?</h1>", deepProbes: [{ probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", marker: "<h1>ClankeR contributor relay</h1>" }] },
-    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door", marker: "<title>DIBS</title>" },
+    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", marker: "<h1>What is Hive Commons?</h1>", owners: ["hivecommons/docs"], deepProbes: [{ probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", marker: "<h1>ClankeR contributor relay</h1>" }] },
+    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door", marker: "<title>DIBS</title>", owners: ["hivecommons/dibs"] },
   ]);
   assert.deepEqual(mapProblems(parseMap(withColumn)), []);
   // A row too short to reach the Deep probes column carries no deep probes.

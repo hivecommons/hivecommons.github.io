@@ -11,7 +11,12 @@ origin behind the homepage's primary "Request a Hive →" call to action.
 Every `https://` origin on a registered domain (`hivecommons.dev` or `spektacular.dev`)
 that a committed page or `llms.txt` links to must have a row here. Each row needs a
 probe URL that answers HTTP 200 and a tier, so an origin cannot go live on the front
-door without monitoring. A row may also name **Deep probes**: specific pages on that
+door without monitoring. A `front-door` row's **Served from** cell must also name the
+owning repository as a backticked `owner/repo` (#692): this repository does not serve
+those origins and cannot fix them, and the probe's error lines carry that owner
+(`served by owner/repo`) so the relay step in the availability runbook has a
+machine-derived target instead of a prose sentence nothing enforces. A row may also
+name **Deep probes**: specific pages on that
 origin, beyond the probe URL, that a front-door page links to directly and that must
 not be allowed to degrade silently (#674 — the stories page links the contributor-relay
 docs page five times, across three distinct anchor targets, and it answered 200 in
@@ -75,8 +80,14 @@ deploy-freshness check already watch them (see
   would pass every gate unprobed, so keep them on front-door rows.
 
   A failure goes into the `availability: live-site probe failing` tracking issue, like
-  any other probe failure. The [availability runbook](availability-failure.md) has the
-  triage row.
+  any other probe failure, and its `::error::` lines name the owning repository the
+  row's **Served from** cell declares. The [availability runbook](availability-failure.md)
+  has the triage row, which requires the triager to open an issue in that repository
+  and link it in a comment on the tracking issue before triage is complete (#692): the
+  tracking issue closes itself on the first green probe, so the linked upstream issue
+  is the only durable record that the owner was told — before #692 the docs origin's
+  deep probe was red for 9+ hours with no issue in `hivecommons/docs`, because the
+  relay was a manual step nothing verified.
 
 ## Where a new project's surface lives
 

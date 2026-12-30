@@ -808,11 +808,16 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   [Availability monitoring](#availability-monitoring)). Every `https://` origin on a
   registered domain that a committed page or `llms.txt` links to must have a row in the
   map, with a bare origin, a probe URL on that origin and a known tier (`apex` or
-  `front-door`). Each front-door row must pin a body marker (#647). This keeps a new
+  `front-door`). Each front-door row must pin a body marker (#647) and name exactly one
+  owning repository in its Served from cell, which the probe's error lines carry
+  (`served by owner/repo`) so the relay to the repository that can fix a failure has a
+  machine-derived target (#692). This keeps a new
   origin from reaching the front door unmapped and unmonitored, as the hosted-Hive
   CTA's origin was (#508). The gate also checks that the
   `availability` job runs the tool and that the availability runbook has a triage row
-  for a failing front-door origin. Fixtures cover parsing the map, each malformed row,
+  for a failing front-door origin that requires opening an issue in the owning
+  repository and linking it on the tracking issue before triage is complete (#692).
+  Fixtures cover parsing the map, each malformed row,
   unmapped links and each probe verdict. Zero dependencies.
 - `node --test scripts/schedule-freshness.test.mjs` — self-test of
   `scripts/schedule-freshness.mjs`, the run-history check behind the `schedule-freshness`
@@ -1284,7 +1289,11 @@ unprovisioned shape rather than read as the origin's remaining lifetime (#672), 
 same coverage requirement the apex read applies (#566) — and applies the same status,
 latency and marker rules to each **deep probe** the row names, a front-door-linked
 page beyond the probe URL (#674). A failure
-flows into the same `availability-alert` tracking issue.
+flows into the same `availability-alert` tracking issue, and its error line names the
+owning repository the map's Served from cell declares; the runbook's triage row
+requires opening an issue in that repository and linking it on the tracking issue
+before triage is complete, because this repository cannot fix a sibling-served origin
+and the tracking issue closes itself on the first green probe (#692).
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one
 issue titled `availability: live-site probe failing`, or comments on it with the run
