@@ -14,7 +14,11 @@
 // - every front-door row pins a body marker (#647);
 // - the availability job runs scripts/web-origins.mjs, the step that probes
 //   the front-door rows;
-// - the availability runbook has a triage row for a failing front-door origin.
+// - the availability runbook has a triage row for a failing front-door origin;
+// - a front-door row's certificate read requires the served certificate to
+//   cover the hostname, so a lapsed Pages hostname's `*.github.io` fallback
+//   is named as the unprovisioned shape instead of being misread as
+//   remaining lifetime (#672).
 // Each rule has a fixture self-test. Zero dependencies.
 // Usage: node --test scripts/web-origins.test.mjs
 import { test } from "node:test";
@@ -23,10 +27,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, htmlFiles } from "./html-pages.mjs";
 import { createServer } from "node:http";
-import { MAP_PATH, SLOW_SECONDS, isRegisteredHost, linkedOrigins, mapProblems, parseMap, probe, probeProblems, wiringProblems } from "./web-origins.mjs";
+import { MAP_PATH, SLOW_SECONDS, isRegisteredHost, linkedOrigins, mapProblems, originCertProblems, parseMap, probe, probeProblems, wiringProblems } from "./web-origins.mjs";
 
 const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
 const RUNBOOK = join(ROOT, "runbooks", "availability-failure.md");
+const NOW = new Date("2026-12-30T12:00:00Z");
 
 // The runbook's triage table must cover a failing front-door origin.
 export function runbookProblems(markdown) {
@@ -162,6 +167,27 @@ test("fixture: probeProblems passes a timely 200 and fails a non-200, a transpor
   assert.match(probeProblems({ ...row, status: 503, seconds: 0.2 })[0], /returned HTTP 503/);
   assert.match(probeProblems({ ...row, status: 0, seconds: 30, error: "ETIMEDOUT" })[0], /HTTP 000 \(ETIMEDOUT\)/);
   assert.match(probeProblems({ ...row, status: 200, seconds: SLOW_SECONDS + 1 })[0], /slow-origin threshold/);
+});
+
+test("fixture: originCertProblems names a certificate that does not cover the host instead of reading its expiry", () => {
+  const at = (days) => new Date(NOW.getTime() + days * 86400000).toUTCString();
+  const githubio = { subject: { CN: "*.github.io" }, subjectaltname: "DNS:*.github.io", valid_to: "Mar 10 00:00:00 2027 GMT" };
+  const docsCert = (validTo) => ({ subject: { CN: "docs.hivecommons.dev" }, subjectaltname: "DNS:docs.hivecommons.dev", valid_to: validTo });
+  const row = { origin: "https://docs.hivecommons.dev", host: "docs.hivecommons.dev" };
+  // The #566 shape on a front-door row: a Pages-served hostname whose
+  // certificate has lapsed is answered with the `*.github.io` fallback, whose
+  // expiry is not that hostname's to report — the verdict names the
+  // unprovisioned shape and its recovery action, the way the apex read does.
+  assert.deepEqual(originCertProblems({ ...row, cert: githubio, now: NOW }),
+    ["front-door origin https://docs.hivecommons.dev: docs.hivecommons.dev is served a certificate that does not cover it (subject CN=*.github.io): the hostname's Pages certificate is not provisioned or has lapsed — re-save the custom domain (Settings → Pages) to re-trigger certificate provisioning, per runbooks/availability-failure.md"]);
+  // A certificate with no subject at all is still reported, naming the
+  // missing CN as "none" rather than throwing.
+  assert.match(originCertProblems({ ...row, cert: { valid_to: githubio.valid_to }, now: NOW })[0], /subject CN=none/);
+  // A covering certificate gets the shared threshold's verdicts.
+  assert.deepEqual(originCertProblems({ ...row, cert: docsCert(at(30)), now: NOW }), []);
+  assert.match(originCertProblems({ ...row, cert: docsCert(at(9)), now: NOW })[0], /expires in 9 day\(s\).*below the 14-day minimum/);
+  assert.match(originCertProblems({ ...row, cert: docsCert(at(-2)), now: NOW })[0], /expired 2 day\(s\) ago/);
+  assert.match(originCertProblems({ ...row, cert: null, now: NOW })[0], /served no certificate the check could read the expiry of/);
 });
 
 test("fixture: wiringProblems requires the availability job to run the tool", () => {

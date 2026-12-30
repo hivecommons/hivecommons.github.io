@@ -10,9 +10,12 @@
 // at best. runbooks/web-origins.md maps every committed origin to a tier.
 // For each `front-door` row this tool fetches the probe URL and requires HTTP
 // 200 within SLOW_SECONDS, then reads the origin's TLS certificate and
-// requires the same minimum validity scripts/cert-expiry.mjs requires of the
-// apex. A failure flows into the availability-alert tracking issue like any
-// probe failure. A row may also pin an expected marker (the served page's
+// requires what the apex read in scripts/cert-expiry.mjs requires: the
+// certificate must cover the hostname (the Pages edge answers a hostname
+// whose certificate has lapsed with the `*.github.io` fallback, #566) and
+// carry the same minimum validity. A failure flows into the
+// availability-alert tracking issue like any probe failure. A row may also
+// pin an expected marker (the served page's
 // <title> or a short sentinel string): the probe then keeps the response body
 // and requires the marker in it, so a parked domain, placeholder page or stale
 // deploy that answers 200 is caught (#623). A row without a marker keeps the
@@ -22,7 +25,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { certificateProblems, daysRemaining, fetchCertificate, DEFAULT_MIN_DAYS } from "./cert-expiry.mjs";
+import { certificateCoversHost, daysRemaining, fetchCertificate, hostCertificateProblems, DEFAULT_MIN_DAYS } from "./cert-expiry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const MAP_PATH = join(HERE, "..", "runbooks", "web-origins.md");
@@ -113,6 +116,19 @@ export function probeProblems({ origin, probe, status, seconds, error, body, mar
   return [];
 }
 
+// Problems for one front-door origin's served certificate: `origin` the row's
+// origin (for the message), `host` the hostname the certificate was read
+// from, `cert` the peer certificate and `now` the clock. The read requires
+// the certificate to cover the host, the way the apex read does (#566): the
+// Pages edge answers a hostname whose certificate has lapsed with the
+// `*.github.io` fallback, whose expiry is not that hostname's to report
+// (#672). Empty when the certificate covers the host and has enough time
+// left.
+export function originCertProblems({ origin, host, cert, now = new Date() }) {
+  return hostCertificateProblems({ cert, host, requireCovered: true, now })
+    .map((p) => `front-door origin ${origin}: ${p}`);
+}
+
 // The `availability` job must keep running this tool.
 export function wiringProblems(yaml) {
   const job = /^\s{2}availability:\s*$([\s\S]*?)(?=^\s{2}\S|(?![\s\S]))/m.exec(yaml);
@@ -163,9 +179,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       problems.push(`front-door origin ${row.origin}: could not read its TLS certificate (${err.message})`);
       continue;
     }
-    const days = daysRemaining(cert?.valid_to);
-    console.log(`${host}'s TLS certificate expires ${cert?.valid_to ?? "(unreadable)"} (${days === null ? "unreadable expiry" : `${days} days left`}; minimum ${DEFAULT_MIN_DAYS})`);
-    problems.push(...certificateProblems({ validTo: cert?.valid_to, host }).map((p) => `front-door origin ${row.origin}: ${p}`));
+    // No expiry line for a certificate that does not cover the host it was
+    // read from: the error below names that shape, and the foreign
+    // certificate's expiry is not this host's to report (#566, #672).
+    if (certificateCoversHost(cert, host)) {
+      const days = daysRemaining(cert?.valid_to);
+      console.log(`${host}'s TLS certificate expires ${cert?.valid_to ?? "(unreadable)"} (${days === null ? "unreadable expiry" : `${days} days left`}; minimum ${DEFAULT_MIN_DAYS})`);
+    }
+    problems.push(...originCertProblems({ origin: row.origin, host, cert }));
   }
   for (const p of problems) console.error(`::error::${p}`);
   process.exit(problems.length ? 1 : 0);
