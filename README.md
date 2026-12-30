@@ -664,7 +664,7 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   the `DOCS_BANDS` snapshot of the same page (#634). Also requires the "See all
   integrations" docs URL to appear in `llms.txt`,
   and enforces the completeness contract (#507): the summary must carry the CNCF
-  Sandbox status, ACMM (the AI-native Capability Maturity Model), the hosted offering,
+  Sandbox status, ACMM (the AI Codebase Maturity Model), the hosted offering,
   and a pointer to every canonical surface the home page links (docs, benchmarks,
   stories, the software factory walkthrough, the hosted get-started CTA) — each surface
   URL tied to the anchor that carries it on `index.html`.
