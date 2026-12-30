@@ -23,7 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     # 15, not 5: the front-door origin step probes its rows serially and one
     # row is worth up to ~115s in retries and TLS reads (~460s across the
-    # four rows), over the old 5-minute budget, and a job cancelled by its
+    # four rows), and a row's deep probes add one probe sequence each — the
+    # docs row's contributor-relay deep probe answers in ~15s today (#674),
+    # worst case ~90s more in transport-failure retries — still over the old
+    # 5-minute budget, and a job cancelled by its
     # own timeout would cut the probe off before it reported in exactly the
     # multi-origin outage this step exists to catch (#508). availability-alert
     # also fires on a cancelled result (#598).

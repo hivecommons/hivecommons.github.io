@@ -16,7 +16,12 @@
 // <title> or a short sentinel string): the probe then keeps the response body
 // and requires the marker in it, so a parked domain, placeholder page or stale
 // deploy that answers 200 is caught (#623). A row without a marker keeps the
-// status, latency and certificate checks only. Zero dependencies.
+// status, latency and certificate checks only. A row may also name deep
+// probes — further pages on the same origin that a front-door page links to
+// directly; each gets the same status, SLOW_SECONDS and marker rule applied
+// to its own URL (#674: an origin whose root answers fast can still serve a
+// linked page degenerately slow, and no other scheduled check measures it).
+// Zero dependencies.
 // Usage: node scripts/web-origins.mjs
 //   WEB_ORIGINS_MAP overrides the map path for ad-hoc runs.
 import { readFileSync } from "node:fs";
@@ -40,24 +45,47 @@ export const SLOW_SECONDS = 10;
 // Rows of the map's table: `{ origin, probe, tier }` for every row whose first
 // cell is a backticked https origin, plus `marker` when the table has an
 // "Expected marker" column and the row fills it with a backticked string (a
-// bare dash or an empty cell means no marker). Header and separator rows are
-// skipped.
+// bare dash or an empty cell means no marker), plus `deepProbes` — an array of
+// `{ probe, marker }` — when the table has a "Deep probes" column and the row
+// fills it with one or more backticked URLs, each optionally followed by
+// `->` and a backticked marker (#674). Header and separator rows are skipped.
 export function parseMap(markdown) {
   const rows = [];
   let markerColumn = -1;
+  let deepProbesColumn = -1;
   for (const line of markdown.split("\n")) {
     if (!line.trim().startsWith("|")) continue;
     const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-    if (/^origin$/i.test(cells[0])) markerColumn = cells.findIndex((c) => /^expected marker$/i.test(c));
+    if (/^origin$/i.test(cells[0])) {
+      markerColumn = cells.findIndex((c) => /^expected marker$/i.test(c));
+      deepProbesColumn = cells.findIndex((c) => /^deep probes$/i.test(c));
+    }
     const origin = /^`(https:\/\/[^`]+)`$/.exec(cells[0]);
     if (!origin || cells.length < 3) continue;
     const probe = /^`([^`]+)`$/.exec(cells[1]);
     const row = { origin: origin[1], probe: probe ? probe[1] : "", tier: cells[cells.length - 1] };
     const marker = markerColumn >= 0 ? /^`([^`]+)`$/.exec(cells[markerColumn] ?? "") : null;
     if (marker) row.marker = marker[1];
+    if (deepProbesColumn >= 0) {
+      const deepProbes = parseDeepProbes(cells[deepProbesColumn] ?? "");
+      if (deepProbes.length) row.deepProbes = deepProbes;
+    }
     rows.push(row);
   }
   return rows;
+}
+
+// One or more entries from a "Deep probes" cell: each is a backticked URL,
+// optionally followed by `->` and a backticked marker. A dash or an empty
+// cell means none.
+export function parseDeepProbes(cell) {
+  const entries = [];
+  for (const m of cell.matchAll(/`([^`]+)`(?:\s*->\s*`([^`]+)`)?/g)) {
+    const entry = { probe: m[1] };
+    if (m[2]) entry.marker = m[2];
+    entries.push(entry);
+  }
+  return entries;
 }
 
 export function isRegisteredHost(host, domains = REGISTERED_DOMAINS) {
@@ -65,12 +93,13 @@ export function isRegisteredHost(host, domains = REGISTERED_DOMAINS) {
 }
 
 // Problems with the map's own rows: a malformed origin, a duplicate, an
-// unknown tier, or a probe URL that is not on its row's origin.
+// unknown tier, a probe URL that is not on its row's origin, or a deep probe
+// that is malformed, foreign to the row's origin or named twice.
 export function mapProblems(rows) {
   const problems = [];
   if (!rows.length) return ["runbooks/web-origins.md has no origin rows"];
   const seen = new Set();
-  for (const { origin, probe, tier } of rows) {
+  for (const { origin, probe, tier, deepProbes } of rows) {
     let url;
     try { url = new URL(origin); } catch { problems.push(`${origin} is not a URL`); continue; }
     if (url.origin !== origin) problems.push(`${origin} is not a bare origin (write it as ${url.origin})`);
@@ -81,6 +110,14 @@ export function mapProblems(rows) {
     try { probeUrl = new URL(probe); } catch { /* reported below */ }
     if (!probeUrl || probeUrl.origin !== url.origin) problems.push(`${origin}'s probe URL "${probe}" is not a URL on that origin`);
     if (!isRegisteredHost(url.hostname)) problems.push(`${origin} is not on a registered domain (${REGISTERED_DOMAINS.join(", ")}); add the domain to REGISTERED_DOMAINS in scripts/web-origins.mjs`);
+    const deepSeen = new Set([probe]);
+    for (const { probe: deepProbe } of deepProbes ?? []) {
+      let deepUrl = null;
+      try { deepUrl = new URL(deepProbe); } catch { /* reported below */ }
+      if (!deepUrl || deepUrl.origin !== url.origin) problems.push(`${origin}'s deep probe "${deepProbe}" is not a URL on that origin`);
+      if (deepSeen.has(deepProbe)) problems.push(`${origin} names "${deepProbe}" as a probe more than once (the row's probe URL and its deep probes must be distinct URLs)`);
+      deepSeen.add(deepProbe);
+    }
   }
   return problems;
 }
@@ -152,11 +189,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const frontDoor = rows.filter((r) => r.tier === "front-door");
   if (!frontDoor.length) problems.push("runbooks/web-origins.md lists no front-door origin to probe");
   for (const row of problems.length ? [] : frontDoor) {
-    const result = await probe(row.probe);
-    const found = probeProblems({ ...row, ...result });
-    if (!found.length && result.retried) console.log(`::warning::${row.probe} answered 200 only after a retry past a transient fault — not a clean first-try pass (#518)`);
-    console.log(`${row.probe} returned HTTP ${result.status || "000"} in ${result.seconds.toFixed(2)}s`);
-    problems.push(...found);
+    // The row's probe URL first, then each deep probe: same status, latency
+    // and marker rule, its own URL (#674).
+    for (const entry of [{ probe: row.probe, marker: row.marker }, ...(row.deepProbes ?? [])]) {
+      const result = await probe(entry.probe);
+      const found = probeProblems({ origin: row.origin, probe: entry.probe, marker: entry.marker, ...result });
+      if (!found.length && result.retried) console.log(`::warning::${entry.probe} answered 200 only after a retry past a transient fault — not a clean first-try pass (#518)`);
+      console.log(`${entry.probe} returned HTTP ${result.status || "000"} in ${result.seconds.toFixed(2)}s`);
+      problems.push(...found);
+    }
     const host = new URL(row.origin).hostname;
     let cert = null;
     try { cert = await fetchCertificate({ host }); } catch (err) {

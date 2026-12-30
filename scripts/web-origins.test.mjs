@@ -11,7 +11,10 @@
 //   front door unmapped;
 // - every row is well formed: a bare origin, a probe URL on that origin and a
 //   known tier;
-// - every front-door row pins a body marker (#647);
+// - every front-door row pins a body marker (#647), and every deep probe it
+//   names is a URL on that origin with its own marker (#674);
+// - the docs origin's row deep-probes the contributor-relay page the stories
+//   page links directly (#674);
 // - the availability job runs scripts/web-origins.mjs, the step that probes
 //   the front-door rows;
 // - the availability runbook has a triage row for a failing front-door origin.
@@ -23,7 +26,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, htmlFiles } from "./html-pages.mjs";
 import { createServer } from "node:http";
-import { MAP_PATH, SLOW_SECONDS, isRegisteredHost, linkedOrigins, mapProblems, parseMap, probe, probeProblems, wiringProblems } from "./web-origins.mjs";
+import { MAP_PATH, SLOW_SECONDS, isRegisteredHost, linkedOrigins, mapProblems, parseDeepProbes, parseMap, probe, probeProblems, wiringProblems } from "./web-origins.mjs";
 
 const WORKFLOW = join(ROOT, ".github", "workflows", "links.yml");
 const RUNBOOK = join(ROOT, "runbooks", "availability-failure.md");
@@ -64,7 +67,24 @@ test("the committed origin map probes the primary CTA and pins every front-door 
   assert.equal(hive?.tier, "front-door", "the hosted-Hive origin behind \"Request a Hive →\" must be front-door tier");
   for (const row of rows.filter((r) => r.tier === "front-door")) {
     assert.ok(row.marker?.trim(), `${row.probe} needs an expected body marker in runbooks/web-origins.md (#647)`);
+    for (const deep of row.deepProbes ?? []) {
+      assert.ok(deep.marker?.trim(), `${deep.probe} is a deep probe on a front-door row and needs its own expected body marker in runbooks/web-origins.md (#647, #674)`);
+    }
   }
+});
+
+test("the docs origin's row deep-probes the contributor-relay page the stories page links", () => {
+  // #674: the docs origin's probe URL (its root) redirects and answers in
+  // under a second, while the contributor-relay page stories/index.html links
+  // three times answered 200 in ~14 s with every scheduled check green. The
+  // row must name it as a deep probe so the front-door tier's 10-second rule
+  // reaches it.
+  const rows = parseMap(readFileSync(MAP_PATH, "utf8"));
+  const docs = rows.find((r) => r.origin === "https://docs.hivecommons.dev");
+  const relay = docs?.deepProbes?.find((d) => d.probe === "https://docs.hivecommons.dev/docs/hive/contributor-relay");
+  assert.ok(relay, "runbooks/web-origins.md must deep-probe https://docs.hivecommons.dev/docs/hive/contributor-relay on the docs origin's row (#674)");
+  assert.ok(relay.marker?.trim(), "the contributor-relay deep probe needs an expected body marker (#647)");
+  assert.match(readFileSync(join(ROOT, "stories", "index.html"), "utf8"), /docs\.hivecommons\.dev\/docs\/hive\/contributor-relay/, "the stories page no longer links the contributor-relay page: re-check whether the deep probe still names a page the front door sends visitors to");
 });
 
 test("every registered-domain origin a committed page or llms.txt links to is in the map", () => {
@@ -206,6 +226,55 @@ test("fixture: probeProblems fails a 200 whose body lacks the row's marker and p
   assert.deepEqual(probeProblems({ ...row, body: "<html><title>Docs</title></html>" }), []);
   assert.match(probeProblems({ ...row, body: "<html>This domain is parked</html>" })[0], /lacks the expected marker/);
   assert.deepEqual(probeProblems({ ...row, marker: undefined, body: "anything" }), [], "a row without a marker is not body-checked");
+});
+
+test("fixture: parseDeepProbes reads backticked URLs with an optional -> marker and skips a dash", () => {
+  assert.deepEqual(parseDeepProbes("`https://docs.hivecommons.dev/docs/hive/contributor-relay` -> `<h1>ClankeR contributor relay</h1>`"), [
+    { probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", marker: "<h1>ClankeR contributor relay</h1>" },
+  ]);
+  assert.deepEqual(parseDeepProbes("`https://docs.hivecommons.dev/a` `https://docs.hivecommons.dev/b` -> `x`"), [
+    { probe: "https://docs.hivecommons.dev/a" },
+    { probe: "https://docs.hivecommons.dev/b", marker: "x" },
+  ]);
+  assert.deepEqual(parseDeepProbes("-"), []);
+  assert.deepEqual(parseDeepProbes(""), []);
+});
+
+test("fixture: parseMap reads an optional Deep probes column and treats a dash or a short row as none", () => {
+  const withColumn = [
+    "| Origin | Probe URL | Served from | Named by | Expected marker | Deep probes | Tier |",
+    "|--------|-----------|-------------|----------|-----------------|--------------|------|",
+    "| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | docs | nav | `<h1>What is Hive Commons?</h1>` | `https://docs.hivecommons.dev/docs/hive/contributor-relay` -> `<h1>ClankeR contributor relay</h1>` | front-door |",
+    "| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | dibs | llms | `<title>DIBS</title>` | - | front-door |",
+  ].join("\n");
+  assert.deepEqual(parseMap(withColumn), [
+    { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", marker: "<h1>What is Hive Commons?</h1>", deepProbes: [{ probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", marker: "<h1>ClankeR contributor relay</h1>" }] },
+    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door", marker: "<title>DIBS</title>" },
+  ]);
+  assert.deepEqual(mapProblems(parseMap(withColumn)), []);
+  // A row too short to reach the Deep probes column carries no deep probes.
+  assert.deepEqual(parseMap("| Origin | Probe URL | Served from | Named by | Expected marker | Deep probes | Tier |\n|---|---|---|---|---|---|---|\n| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | dibs | llms | front-door |"), [
+    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door" },
+  ]);
+});
+
+test("fixture: mapProblems flags a deep probe on a foreign origin and a deep probe named twice", () => {
+  const ok = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door" };
+  assert.match(mapProblems([{ ...ok, deepProbes: [{ probe: "https://hive.hivecommons.dev/get-started" }] }])[0], /deep probe .* is not a URL on that origin/);
+  assert.match(mapProblems([{ ...ok, deepProbes: [{ probe: "not a url" }] }])[0], /deep probe "not a url" is not a URL on that origin/);
+  assert.match(mapProblems([{ ...ok, probe: "https://docs.hivecommons.dev/docs", deepProbes: [{ probe: "https://docs.hivecommons.dev/docs" }] }])[0], /names .* as a probe more than once/);
+  assert.match(mapProblems([{ ...ok, deepProbes: [{ probe: "https://docs.hivecommons.dev/a" }, { probe: "https://docs.hivecommons.dev/a" }] }])[0], /names .* as a probe more than once/);
+  assert.deepEqual(mapProblems([{ ...ok, deepProbes: [{ probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", marker: "x" }] }]), []);
+});
+
+test("fixture: probeProblems applies the status, latency and marker rule to a deep probe's own URL", () => {
+  // #674: a deep probe is checked like the row's probe URL — a 200 that
+  // arrives slow, or without the deep probe's marker, fails.
+  const deep = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/docs/hive/contributor-relay", marker: "<h1>ClankeR contributor relay</h1>" };
+  assert.deepEqual(probeProblems({ ...deep, status: 200, seconds: 0.9, body: "<h1>ClankeR contributor relay</h1>" }), []);
+  assert.match(probeProblems({ ...deep, status: 200, seconds: 14.1, body: "<h1>ClankeR contributor relay</h1>" })[0], /answered 200 in 14\.1s, over the 10-second slow-origin threshold/);
+  assert.match(probeProblems({ ...deep, status: 200, seconds: 0.9, body: "<html>a parked page</html>" })[0], /lacks the expected marker/);
+  assert.match(probeProblems({ ...deep, status: 0, seconds: 30, error: "ETIMEDOUT" })[0], /HTTP 000 \(ETIMEDOUT\)/);
 });
 
 test("fixture: probe keeps the served body so a marker can be checked", async () => {

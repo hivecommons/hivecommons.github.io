@@ -11,13 +11,17 @@ origin behind the homepage's primary "Request a Hive →" call to action.
 Every `https://` origin on a registered domain (`hivecommons.dev` or `spektacular.dev`)
 that a committed page or `llms.txt` links to must have a row here. Each row needs a
 probe URL that answers HTTP 200 and a tier, so an origin cannot go live on the front
-door without monitoring.
+door without monitoring. A row may also name **Deep probes**: specific pages on that
+origin, beyond the probe URL, that a front-door page links to directly and that must
+not be allowed to degrade silently (#674 — the stories page links the contributor-relay
+docs page three times, and it answered 200 in ~14 s with every scheduled check green
+because nothing probed it; see the tier rules below).
 
-| Origin | Probe URL | Served from | Named by | Expected marker | Tier |
-|--------|-----------|-------------|----------|-----------------|------|
-| `https://hivecommons.dev` | `https://hivecommons.dev/` | this repository (GitHub Pages) | every page | - | apex |
-| `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the homepage's "Request a Hive →" CTA, the Hive JSON-LD `url`, `llms.txt` | `<title>Get started — put your project on autopilot</title>` | front-door |
-| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | the nav's Docs link, the `/docs` and `/doc` shortcuts, the "Self-host instead" CTA, `llms.txt` | `<h1>What is Hive Commons?</h1>` | front-door |
+| Origin | Probe URL | Served from | Named by | Expected marker | Deep probes | Tier |
+|--------|-----------|-------------|----------|-----------------|--------------|------|
+| `https://hivecommons.dev` | `https://hivecommons.dev/` | this repository (GitHub Pages) | every page | - | - | apex |
+| `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the homepage's "Request a Hive →" CTA, the Hive JSON-LD `url`, `llms.txt` | `<title>Get started — put your project on autopilot</title>` | - | front-door |
+| `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | the nav's Docs link, the `/docs` and `/doc` shortcuts, the "Self-host instead" CTA, `llms.txt` | `<h1>What is Hive Commons?</h1>` | `https://docs.hivecommons.dev/docs/hive/contributor-relay` -> `<h1>ClankeR contributor relay</h1>` | front-door |
 | `https://spektacular.dev` | `https://spektacular.dev/` | `hivecommons/spektacular-website` | the Spektacular hero slide's "Get started" button, its JSON-LD `url`, `llms.txt` | `<title>Spektacular - Spec-driven development with AI</title>` | front-door |
 | `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | the dibs entry in `llms.txt` | `<title>DIBS — the open-source idea exchange</title>` | front-door |
 
@@ -41,12 +45,26 @@ deploy-freshness check already watch them (see
   3. The served body must contain the **Expected marker** (#623, #647). A parked
      domain or placeholder page that answers 200 without the marker fails.
 
+  Every **Deep probe** the row names gets the same rule 1 and rule 3 applied to its own
+  URL, with its own marker: the page must answer HTTP 200 within 10 seconds and serve
+  the marker. A deep probe exists because the probe URL alone watches only one page of
+  an origin — the docs origin's root redirects and answers in under a second, while a
+  page the front door links to directly answered 200 in ~14 s with every scheduled
+  check green (#674). The 10-second threshold is the front-door tier's own bound, not
+  the weekly link checker's 45-second budget (`EXTERNAL_TIMEOUT` in
+  `scripts/check-links.sh`), so a deep page degrading past it alerts here instead of
+  waiting to re-redden the weekly check at the next cliff. A deep probe that is slow
+  today fails today: that failure is the alert, and it clears when the owning
+  repository fixes the page.
+
   Copy a literal `<title>` or short sentinel from the owning repository's published
   page into backticks. Check it against the raw HTML at the probe URL after redirects.
   The docs root redirects to the community introduction, so its marker is the page's
   heading. The title contains a pipe, which the map parser treats as a column separator.
   If a redesign changes the marker, verify the new page against its source before
-  updating the pin. A dash skips the body check and is reserved for the apex row.
+  updating the pin. A dash skips the body check and is reserved for the apex row. A
+  deep probe entry is a backticked URL, then `->` and its backticked marker; the
+  marker is required (#647), and the same pipe limitation applies to it.
 
   A failure goes into the `availability: live-site probe failing` tracking issue, like
   any other probe failure. The [availability runbook](availability-failure.md) has the
