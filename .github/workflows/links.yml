@@ -326,7 +326,16 @@ jobs:
           # an available video, 400 for a nonexistent id. Derive every
           # embed id from the checkout (any page's, not only the
           # homepage's, so adding or moving a talk cannot rot the list)
-          # and require each to answer 200.
+          # and require each to answer 200. A video published only as a
+          # plain watch link is the same failure (#659): the homepage's
+          # "Prefer to watch? See how Hive works" link (and llms.txt's
+          # copy of it) names a video no embed carries, and the watch
+          # endpoint itself answers HTTP 200 with an error player for a
+          # removed id, so the weekly link check passes it vacuously.
+          # Collect youtube.com/watch?v=<id> hrefs from every committed
+          # page and llms.txt alongside the embeds — the same derivation,
+          # so a featured video cannot slip the probe by changing form —
+          # deduplicated, and oEmbed-check each.
           video_probed=0
           while IFS= read -r video_id; do
             [[ -n "$video_id" ]] || continue
@@ -352,8 +361,12 @@ jobs:
               sed 's/^/  /' "$err"
             fi
             echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
-          done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
-            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          done < <({ grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
+              --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##'
+            grep -rhoE 'youtube\.com/watch\?v=[A-Za-z0-9_-]+' \
+              --include='*.html' --include='llms.txt' --exclude-dir=.git . \
+              | sed -E 's#.*\?v=##'
+          } | sort -u)
           # Shortcut destinations (#487): /docs/, /code/, /discord/ and /join/
           # (like every other shortcut) are zero-second meta-refresh redirect
           # pages — the page a visitor actually lands on is the refresh

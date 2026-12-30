@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Rendering-asset (#484) and featured-talk (#510) checks of the
+// Rendering-asset (#484) and featured-video (#510, #659) checks of the
 // availability-probes gate: the probe must fetch the homepage's rendering
-// assets and ask YouTube's oEmbed endpoint about every embedded video, both
+// assets and ask YouTube's oEmbed endpoint about every featured video the
+// committed surfaces name — embedded (youtube-nocookie.com iframes) or
+// watch-linked (youtube.com/watch?v= hrefs, including llms.txt's) — both
 // derived from the checkout so the lists cannot rot, and the runbook must
 // cover both symptoms. One of four files of the gate (split in #561 so
 // concurrent PRs stop colliding on one file): the overview, the shared
@@ -11,8 +13,9 @@
 // Usage: node --test scripts/availability-probes*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, relative } from "node:path";
+import { tmpdir } from "node:os";
 import { availabilityScript, siteUrlToFile, SITE_ORIGIN, ROOT, WORKFLOW, RUNBOOK } from "./availability-probes.test.mjs";
 
 // --- rendering assets (#484) ------------------------------------------------
@@ -121,7 +124,7 @@ export function runbookAssetProblems(markdown) {
   return problems;
 }
 
-// --- featured talks (#510) ---------------------------------------------------
+// --- featured talks (#510) and watch-linked videos (#659) --------------------
 
 // The YouTube video ids a page embeds: the id half of every
 // youtube-nocookie.com/embed/<id> reference, deduplicated, in order of
@@ -134,6 +137,52 @@ export function embeddedVideoIds(html) {
   return ids;
 }
 
+// The YouTube video ids a text watch-links: the id of every
+// youtube.com/watch?v=<id> reference, deduplicated, in order of first
+// mention. Works on page HTML and on llms.txt's plain text alike, because
+// the id charset stops the match before a quote, whitespace, ? or the &
+// of the next query parameter (an &amp; entity in a href is a literal &).
+export function watchLinkedVideoIds(text) {
+  const ids = [];
+  for (const m of text.matchAll(/youtube\.com\/watch\?v=([A-Za-z0-9_-]+)/g)) {
+    if (!ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids;
+}
+
+// Every committed *.html file as a map of repo-relative path to content:
+// the surface the video derivation's --include='*.html' grep searches, so
+// the shape rules below can see every page, not only the homepage's.
+export function committedHtmlFiles(root = ROOT) {
+  const files = {};
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".html")) files[relative(root, full)] = readFileSync(full, "utf8");
+    }
+  };
+  walk(root);
+  return files;
+}
+
+// Every YouTube video id a committed surface names, in either form — the
+// youtube-nocookie.com embeds and the youtube.com/watch?v= links of every
+// committed page, plus the watch links llms.txt publishes — sorted: the
+// model of the id set the availability job's oEmbed loop derives from the
+// checkout.
+export function committedVideoIds(root = ROOT) {
+  const ids = new Set();
+  for (const html of Object.values(committedHtmlFiles(root))) {
+    for (const id of embeddedVideoIds(html)) ids.add(id);
+    for (const id of watchLinkedVideoIds(html)) ids.add(id);
+  }
+  const llms = join(root, "llms.txt");
+  if (existsSync(llms)) for (const id of watchLinkedVideoIds(readFileSync(llms, "utf8"))) ids.add(id);
+  return [...ids].sort();
+}
+
 // A YouTube embed answers HTTP 200 with an error player for a video that was
 // deleted or made private (#510), so no page, body or asset check can see a
 // removed talk. The probe must also ask YouTube's oEmbed endpoint — the one
@@ -142,11 +191,20 @@ export function embeddedVideoIds(html) {
 // ids derived from the committed tree the way the body markers and the
 // rendering-asset list are (a hardcoded id list rots when a talk is added,
 // moved or replaced), an unavailable video reported as an error, and the
-// probed talks counted into the job's failure summary. With htmlFiles set,
-// every embed reference in those pages must carry an id the derivation's
-// grep pattern can extract, so an embed src that drifts out of that shape
-// cannot silently leave the probe with nothing to check.
-export function videoProbeProblems(yaml, { htmlFiles = {} } = {}) {
+// probed talks counted into the job's failure summary. A video published
+// only as a plain watch link is the same failure in a different shape
+// (#659, the derivation-misses-a-shape class of #648): the homepage's
+// "Prefer to watch? See how Hive works" link (and llms.txt's copy of it)
+// names a video no embed carries, and the watch endpoint itself answers
+// HTTP 200 with an error player for a removed id, so every check passes
+// the dead link vacuously. The derivation must therefore also collect
+// every youtube.com/watch?v=<id> id the committed pages and llms.txt
+// publish, deduplicated against the embed ids, and oEmbed-check them in
+// the same loop. With htmlFiles or llmsTxt set, every watch-link reference
+// in those texts must carry an id the derivation's grep pattern can
+// extract, so a watch href that drifts out of that shape cannot silently
+// leave the probe with nothing to check.
+export function videoProbeProblems(yaml, { htmlFiles = {}, llmsTxt = null } = {}) {
   const problems = [];
   if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
   const script = availabilityScript(yaml);
@@ -154,6 +212,12 @@ export function videoProbeProblems(yaml, { htmlFiles = {} } = {}) {
   const lines = script.split("\n");
   if (!lines.some((l) => l.includes("grep") && /youtube-nocookie(\\)?\.com\/embed/.test(l))) {
     problems.push("the probe does not derive the embedded YouTube video ids from the committed tree (a hardcoded id list rots when a talk is added, moved or replaced)");
+  }
+  if (!lines.some((l) => l.includes("grep") && /youtube(\\)?\.com\/watch/.test(l))) {
+    problems.push("the probe does not derive the watch-linked YouTube video ids from the committed tree: a video published only as a youtube.com/watch?v= link (the homepage's watch-link-only overview) is never oEmbed-checked, and the watch endpoint answers HTTP 200 with an error player for a removed id, so the link rots green (#659)");
+  }
+  if (!/(--include='llms\.txt'|grep[^\n]*llms\.txt)/.test(script)) {
+    problems.push("the video derivation does not read llms.txt: the summary publishes the same watch URLs the pages do, so a video named only there would escape the probe (#659)");
   }
   if (!lines.some((l) => l.includes("youtube.com/oembed"))) {
     problems.push("the probe does not ask YouTube's oEmbed endpoint: the embed URL itself answers HTTP 200 with an error player for a removed video, so only oEmbed (200 available, 400 nonexistent) can see playability");
@@ -164,6 +228,14 @@ export function videoProbeProblems(yaml, { htmlFiles = {} } = {}) {
   if (!/asset_probed \+ video_probed/.test(script)) {
     problems.push("the final failure summary does not count the probed featured talks alongside the pages and rendering assets");
   }
+  const watchShapeProblems = (path, text) => {
+    const refs = [...text.matchAll(/youtube\.com\/watch\?v=([^"'\s?>&]*)/g)].map((m) => m[1]);
+    for (const ref of refs) {
+      if (!/^[A-Za-z0-9_-]+$/.test(ref)) {
+        problems.push(`${path} links a youtube.com/watch video whose id "${ref}" the probe's derivation cannot extract (ids are [A-Za-z0-9_-]+)`);
+      }
+    }
+  };
   for (const [path, html] of Object.entries(htmlFiles)) {
     const refs = [...html.matchAll(/youtube-nocookie\.com\/embed\/([^"'\s?>]*)/g)].map((m) => m[1]);
     for (const ref of refs) {
@@ -171,7 +243,9 @@ export function videoProbeProblems(yaml, { htmlFiles = {} } = {}) {
         problems.push(`${path} embeds a youtube-nocookie.com video whose id "${ref}" the probe's derivation cannot extract (ids are [A-Za-z0-9_-]+)`);
       }
     }
+    watchShapeProblems(path, html);
   }
+  if (llmsTxt !== null) watchShapeProblems("llms.txt", llmsTxt);
   return problems;
 }
 
@@ -376,8 +450,12 @@ jobs:
               failed=$((failed + 1))
               continue
             fi
-          done < <(grep -rhoE 'youtube-nocookie\\.com/embed/[A-Za-z0-9_-]+' \\
-            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          done < <({ grep -rhoE 'youtube-nocookie\\.com/embed/[A-Za-z0-9_-]+' \\
+            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##'
+            grep -rhoE 'youtube\\.com/watch\\?v=[A-Za-z0-9_-]+' \\
+              --include='*.html' --include='llms.txt' --exclude-dir=.git . \\
+              | sed -E 's#.*\\?v=##'
+          } | sort -u)
           echo "$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks"
   links:
     steps:
@@ -402,14 +480,40 @@ test("fixture: embeddedVideoIds keeps every embed's id, query-stripped and dedup
   assert.deepEqual(embeddedVideoIds("<p>no talks here</p>\n"), []);
 });
 
+test("fixture: watchLinkedVideoIds keeps every watch link's id, parameter-stripped and deduplicated, in order", () => {
+  assert.deepEqual(watchLinkedVideoIds('<a href="https://www.youtube.com/watch?v=uo1KGTyJJyU">Prefer to watch?</a>'), ["uo1KGTyJJyU"]);
+  assert.deepEqual(watchLinkedVideoIds('<a href="https://www.youtube.com/watch?v=bUhCBYi4dys&amp;t=369s">x</a><a href="https://www.youtube.com/watch?v=bUhCBYi4dys">y</a>'), ["bUhCBYi4dys"]);
+  assert.deepEqual(watchLinkedVideoIds("Video overview: https://www.youtube.com/watch?v=uo1KGTyJJyU\n"), ["uo1KGTyJJyU"]);
+  assert.deepEqual(watchLinkedVideoIds('<iframe src="https://www.youtube-nocookie.com/embed/x2"></iframe>\n'), []);
+});
+
 test("fixture: a probe that derives the ids from the tree and asks oEmbed passes", () => {
   assert.deepEqual(videoProbeProblems(VIDEO_CHECK_YAML, { htmlFiles: { "index.html": VIDEO_INDEX } }), []);
 });
 
 test("fixture: a hardcoded id list or a dropped derivation is reported", () => {
-  const hardcoded = VIDEO_CHECK_YAML.replace(/done < <\(grep[^)]*\)/, "done < <(printf '%s\\n' bUhCBYi4dys)");
+  const hardcoded = VIDEO_CHECK_YAML.replace(/done < <\(\{[\s\S]*?sort -u\)/, "done < <(printf '%s\\n' bUhCBYi4dys)");
   const pHard = videoProbeProblems(hardcoded, { htmlFiles: { "index.html": VIDEO_INDEX } });
-  assert.deepEqual(pHard, ["the probe does not derive the embedded YouTube video ids from the committed tree (a hardcoded id list rots when a talk is added, moved or replaced)"], pHard.join("\n"));
+  assert.deepEqual(pHard, [
+    "the probe does not derive the embedded YouTube video ids from the committed tree (a hardcoded id list rots when a talk is added, moved or replaced)",
+    "the probe does not derive the watch-linked YouTube video ids from the committed tree: a video published only as a youtube.com/watch?v= link (the homepage's watch-link-only overview) is never oEmbed-checked, and the watch endpoint answers HTTP 200 with an error player for a removed id, so the link rots green (#659)",
+    "the video derivation does not read llms.txt: the summary publishes the same watch URLs the pages do, so a video named only there would escape the probe (#659)",
+  ], pHard.join("\n"));
+});
+
+test("fixture: a probe that derives embeds but not watch links, or watch links but not llms.txt, is reported", () => {
+  // Renaming the watch pattern leaves the embed derivation and the llms.txt
+  // include intact: only the watch-link derivation rule fires.
+  const embedOnly = videoProbeProblems(
+    VIDEO_CHECK_YAML.replace(/grep -rhoE 'youtube\\.com\/watch/, "grep -rhoE 'youtube\\.com\\/watchonly"),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(embedOnly, ["the probe does not derive the watch-linked YouTube video ids from the committed tree: a video published only as a youtube.com/watch?v= link (the homepage's watch-link-only overview) is never oEmbed-checked, and the watch endpoint answers HTTP 200 with an error player for a removed id, so the link rots green (#659)"], embedOnly.join("\n"));
+  const noLlms = videoProbeProblems(
+    VIDEO_CHECK_YAML.replace("--include='llms.txt' ", ""),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(noLlms, ["the video derivation does not read llms.txt: the summary publishes the same watch URLs the pages do, so a video named only there would escape the probe (#659)"], noLlms.join("\n"));
 });
 
 test("fixture: a probe that asks the embed URL instead of oEmbed is reported", () => {
@@ -442,6 +546,37 @@ test("fixture: an embed whose id the derivation cannot extract is reported", () 
     htmlFiles: { "index.html": '<iframe src="https://www.youtube-nocookie.com/embed/not%20an%20id"></iframe>\n' },
   });
   assert.deepEqual(oddId, ['index.html embeds a youtube-nocookie.com video whose id "not%20an%20id" the probe\'s derivation cannot extract (ids are [A-Za-z0-9_-]+)'], oddId.join("\n"));
+});
+
+test("fixture: a watch link whose id the derivation cannot extract is reported, on a page and in llms.txt", () => {
+  const oddWatch = videoProbeProblems(VIDEO_CHECK_YAML, {
+    htmlFiles: { "index.html": '<a href="https://www.youtube.com/watch?v=not%20an%20id">watch</a>\n' },
+  });
+  assert.deepEqual(oddWatch, ['index.html links a youtube.com/watch video whose id "not%20an%20id" the probe\'s derivation cannot extract (ids are [A-Za-z0-9_-]+)'], oddWatch.join("\n"));
+  const emptyWatch = videoProbeProblems(VIDEO_CHECK_YAML, {
+    htmlFiles: { "index.html": '<a href="https://www.youtube.com/watch?v=&amp;t=1s">watch</a>\n' },
+  });
+  assert.deepEqual(emptyWatch, ['index.html links a youtube.com/watch video whose id "" the probe\'s derivation cannot extract (ids are [A-Za-z0-9_-]+)'], emptyWatch.join("\n"));
+  const oddLlms = videoProbeProblems(VIDEO_CHECK_YAML, {
+    htmlFiles: {},
+    llmsTxt: "Overview: https://www.youtube.com/watch?v=not%20an%20id\n",
+  });
+  assert.deepEqual(oddLlms, ['llms.txt links a youtube.com/watch video whose id "not%20an%20id" the probe\'s derivation cannot extract (ids are [A-Za-z0-9_-]+)'], oddLlms.join("\n"));
+});
+
+test("fixture: committedVideoIds unions the embeds and watch links of every page plus llms.txt, sorted", () => {
+  const root = mkdtempSync(join(tmpdir(), "video-ids-"));
+  try {
+    writeFileSync(join(root, "index.html"), '<iframe src="https://www.youtube-nocookie.com/embed/TidpxLvNwFU"></iframe>\n<a href="https://www.youtube.com/watch?v=uo1KGTyJJyU">x</a>\n');
+    mkdirSync(join(root, "talks"));
+    writeFileSync(join(root, "talks", "index.html"), '<a href="https://www.youtube.com/watch?v=bUhCBYi4dys&amp;t=369s">y</a>\n');
+    writeFileSync(join(root, "llms.txt"), "Video overview: https://www.youtube.com/watch?v=uo1KGTyJJyU\n");
+    writeFileSync(join(root, "notes.txt"), "not a page: https://www.youtube.com/watch?v=shouldnotcount\n");
+    assert.deepEqual(committedVideoIds(root), ["TidpxLvNwFU", "bUhCBYi4dys", "uo1KGTyJJyU"]);
+    assert.deepEqual(Object.keys(committedHtmlFiles(root)).sort(), ["index.html", "talks/index.html"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("fixture: an absent availability job or run block is reported, not crashed on", () => {
@@ -492,13 +627,14 @@ test("runbooks/availability-failure.md says the job probes rendering assets and 
   assert.deepEqual(runbookAssetProblems(readFileSync(RUNBOOK, "utf8")), []);
 });
 
-test("links.yml availability probe asks YouTube's oEmbed endpoint about every embedded video, derived from the checkout", () => {
+test("links.yml availability probe asks YouTube's oEmbed endpoint about every featured video, embedded or watch-linked, derived from the checkout", () => {
   assert.deepEqual(
     videoProbeProblems(readFileSync(WORKFLOW, "utf8"), {
-      htmlFiles: { "index.html": readFileSync(join(ROOT, "index.html"), "utf8") },
+      htmlFiles: committedHtmlFiles(),
+      llmsTxt: readFileSync(join(ROOT, "llms.txt"), "utf8"),
     }),
     [],
-    "the availability probe in .github/workflows/links.yml no longer checks the featured talks' playability: the embed endpoint answers HTTP 200 with an error player for a deleted or private video, so a removed talk keeps every scheduled check green while visitors see the error player (#510)",
+    "the availability probe in .github/workflows/links.yml no longer checks every featured video's playability: the embed endpoint answers HTTP 200 with an error player for a deleted or private video, so a removed talk keeps every scheduled check green while visitors see the error player (#510), and a video published only as a youtube.com/watch?v= link — the homepage's watch-link-only How Hive works overview, named by index.html and llms.txt and embedded nowhere — rots the same way, because the watch endpoint also answers 200 with an error player and the weekly link check passes it vacuously (#659)",
   );
 });
 
@@ -508,6 +644,16 @@ test("the homepage's embedded video ids are exactly the two talks featured-video
   // extraction to those iframes, so neither can drift to a shape the probe's
   // grep silently misses (a probe with nothing to check passes vacuously).
   assert.deepEqual(embeddedVideoIds(readFileSync(join(ROOT, "index.html"), "utf8")), ["bUhCBYi4dys", "TidpxLvNwFU"]);
+});
+
+test("the featured video ids the probe derives are the two embedded talks plus the homepage's watch-linked overview", () => {
+  // #659: the derivation must not stop at the embeds. Pin the derived set to
+  // the three ids the committed surfaces name — the two embedded talks and
+  // the watch-link-only overview (uo1KGTyJJyU, #367) — so a featured video
+  // added in either form updates this pin, and one whose id the derivation
+  // cannot extract fails the shape rules above instead of silently leaving
+  // the probe with nothing to check for it.
+  assert.deepEqual(committedVideoIds(), ["TidpxLvNwFU", "bUhCBYi4dys", "uo1KGTyJJyU"]);
 });
 
 test("runbooks/availability-failure.md says the job probes the featured talks and covers the unavailable-talk symptom", () => {

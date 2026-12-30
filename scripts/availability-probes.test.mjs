@@ -45,7 +45,13 @@
 // video, with the ids derived from the committed tree so the list cannot
 // rot when a talk is added, moved or replaced, an unavailable video
 // counting into the job's failure summary, and the runbook saying the job
-// probes the talks and covering the unavailable-talk symptom.
+// probes the talks and covering the unavailable-talk symptom. A video
+// published only as a plain watch link is the same failure in another
+// shape (#659): the homepage's "Prefer to watch? See how Hive works" link
+// and llms.txt's copy of it name a video no embed carries, and the watch
+// endpoint also answers HTTP 200 with an error player for a removed id,
+// so the derivation must collect every youtube.com/watch?v=<id> id the
+// committed pages and llms.txt publish alongside the embed ids.
 // The probe still stops at the shortcut redirect pages (#487): a visitor
 // following a shortcut lands on the page's meta-refresh target — an external
 // service none of the probes above requests — so an expired Discord invite
