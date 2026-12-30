@@ -51,7 +51,13 @@
 // and llms.txt's copy of it name a video no embed carries, and the watch
 // endpoint also answers HTTP 200 with an error player for a removed id,
 // so the derivation must collect every youtube.com/watch?v=<id> id the
-// committed pages and llms.txt publish alongside the embed ids.
+// committed pages and llms.txt publish alongside the embed ids. The job's
+// shell is GitHub Actions' bash -eo pipefail, so errexit is active inside
+// the process substitution feeding the oEmbed loop: each derivation
+// pipeline is `|| true`-guarded and the loop fails when it derives
+// nothing (the redirect-page and destination probes carry the same
+// vacuous-pass guard), or a pipeline that matches nothing would hand the
+// loop zero ids and the probe would pass vacuously.
 // The probe still stops at the shortcut redirect pages (#487): a visitor
 // following a shortcut lands on the page's meta-refresh target — an external
 // service none of the probes above requests — so an expired Discord invite

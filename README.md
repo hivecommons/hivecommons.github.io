@@ -705,11 +705,14 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
   non-empty body, with stylesheets also checked against the soft-404 pattern (#484); the
-  probe also asks YouTube's oEmbed endpoint about every `youtube-nocookie.com` video the
-  committed pages embed (the homepage's featured talks), because the embed endpoint itself
-  answers HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
+  probe also asks YouTube's oEmbed endpoint about every featured video the committed
+  surfaces name, embedded (`youtube-nocookie.com` iframes the committed pages carry, the
+  homepage's featured talks) or watch-linked (`youtube.com/watch?v=` hrefs the committed
+  pages and `llms.txt` publish — the homepage's "Prefer to watch? See how Hive works"
+  overview is watch-link-only, #659), because the embed and watch endpoints themselves
+  answer HTTP 200 with an error player for a deleted or private video — only oEmbed, 200
   for an available video and 400 for a nonexistent id, sees playability — with the video
-  ids derived from the checkout so the list cannot rot (#510); the probe also
+  ids derived from the checkout so the list cannot rot (#510, #659); the probe also
   derives every committed shortcut redirect page's meta-refresh target from the
   checkout (reading the committed page, not the generator's MAP, so a page that
   drifted from it is caught too) and probes each distinct destination, failing
@@ -1149,13 +1152,16 @@ body, so a 404'd or replaced rendering asset on the deployed origin turns the jo
 instead of passing every scheduled check while the site renders unstyled (issue #484; the
 rendered-viewport gate cannot catch it, because it renders the committed tree from a local
 server, pre-deploy).
-The same job also asks YouTube's oEmbed endpoint about every `youtube-nocookie.com` video
-the committed pages embed — the homepage's two featured talks — and fails unless each
-answers 200, because the embed endpoint itself answers HTTP 200 with an error player for a
-video that was deleted or made private, so a removed talk would otherwise keep every
-scheduled check green while visitors see YouTube's "Video unavailable" frame in the
-section that carries the org's external proof points (issue #510; oEmbed answers 200 for
-an available video and 400 for a nonexistent one).
+The same job also asks YouTube's oEmbed endpoint about every featured video the committed
+surfaces name — every `youtube-nocookie.com` video the committed pages embed (the
+homepage's two featured talks) plus every `youtube.com/watch?v=` link the committed pages
+and `llms.txt` publish (the homepage's "Prefer to watch? See how Hive works" overview is
+watch-link-only) — and fails unless each answers 200, because the embed and watch
+endpoints themselves answer HTTP 200 with an error player for a video that was deleted or
+made private, so a removed talk or overview would otherwise keep every scheduled check
+green while visitors see YouTube's "Video unavailable" frame in the section that carries
+the org's external proof points (issues #510 and #659; oEmbed answers 200 for an
+available video and 400 for a nonexistent one).
 The same job also probes each shortcut redirect's destination — the external URL the
 committed redirect page's meta-refresh sends visitors to (the docs site, the GitHub org,
 the Discord invite, the Google Group, the meeting invite and calendar), derived from the

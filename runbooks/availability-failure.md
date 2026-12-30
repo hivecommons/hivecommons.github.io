@@ -34,7 +34,7 @@ that destination answers one of the statuses the workflow's per-destination allo
 (`DEST_STATUS_ALLOW` in the availability job) declares for it, so an expired Discord invite
 or a renamed YouTube channel shows red within one 6-hour probe instead of waiting for the
 full link-rot check (#487). Every request is also timed: the job records how long each
-page, asset and talk answer took, fails any page or rendering asset that returns 200
+page, asset and featured video answer took, fails any page or rendering asset that returns 200
 slower than a 10-second slow-origin threshold — a degraded origin that is slow but alive now shows red
 in the run history instead of waiting to cross the 30-second timeout and become an outage —
 and reports with a warning annotation when a 200 arrived only after curl retried past a
@@ -127,10 +127,10 @@ incident, not two.
 
 1. Read the failing step's log: each `::error::` line names a URL and its HTTP status
    (or, for a 200 with wrong content, the body check that failed), and the final
-   `N of M probed pages, rendering assets, featured talks, shortcut destinations,
+   `N of M probed pages, rendering assets, featured videos, shortcut destinations,
    the live agenda doc, the insecure-origin redirect and the unknown-path 404
    mapping` line tells one path
-   (or asset, or talk, or destination) from every path directly.
+   (or asset, or video, or destination) from every path directly.
    A connection or TLS error (`HTTP 000`) points at DNS, certificate or network; a
    `404` on one path points at content; a `404` or other error on every path points
    at Pages or the custom domain.

@@ -4,7 +4,9 @@
 // assets and ask YouTube's oEmbed endpoint about every featured video the
 // committed surfaces name — embedded (youtube-nocookie.com iframes) or
 // watch-linked (youtube.com/watch?v= hrefs, including llms.txt's) — both
-// derived from the checkout so the lists cannot rot, and the runbook must
+// derived from the checkout so the lists cannot rot, each derivation
+// pipeline errexit-safe under the job's bash -eo pipefail and the loop
+// guarded against deriving nothing, and the runbook must
 // cover both symptoms. One of four files of the gate (split in #561 so
 // concurrent PRs stop colliding on one file): the overview, the shared
 // parsing helpers and the probe-list rules live in
@@ -203,7 +205,16 @@ export function committedVideoIds(root = ROOT) {
 // the same loop. With htmlFiles or llmsTxt set, every watch-link reference
 // in those texts must carry an id the derivation's grep pattern can
 // extract, so a watch href that drifts out of that shape cannot silently
-// leave the probe with nothing to check.
+// leave the probe with nothing to check. The availability job runs under
+// GitHub Actions' `bash -eo pipefail`, so errexit is active inside the
+// process substitution that feeds the oEmbed loop: each derivation
+// pipeline must end in `|| true` (a pipeline that matches nothing — every
+// featured video published only in the other form — would otherwise abort
+// the subshell before the other pipeline runs and hand the loop zero
+// ids), and the loop must fail when it derived nothing, the same
+// vacuous-pass guard the redirect-page and destination probes carry
+// (#648, #487) — the JS model committedVideoIds() has no errexit, so
+// without these rules the gate cannot see that divergence.
 export function videoProbeProblems(yaml, { htmlFiles = {}, llmsTxt = null } = {}) {
   const problems = [];
   if (!/^\s{2}availability:\s*$/m.test(yaml)) return ["links.yml has no availability job"];
@@ -222,11 +233,18 @@ export function videoProbeProblems(yaml, { htmlFiles = {}, llmsTxt = null } = {}
   if (!lines.some((l) => l.includes("youtube.com/oembed"))) {
     problems.push("the probe does not ask YouTube's oEmbed endpoint: the embed URL itself answers HTTP 200 with an error player for a removed video, so only oEmbed (200 available, 400 nonexistent) can see playability");
   }
-  if (!lines.some((l) => l.includes("::error::Featured talk"))) {
-    problems.push("the probe reports no Featured talk errors: a deleted or private video would pass silently");
+  if (!lines.some((l) => l.includes("::error::Featured video"))) {
+    problems.push("the probe reports no Featured video errors: a deleted or private video would pass silently");
   }
   if (!/asset_probed \+ video_probed/.test(script)) {
-    problems.push("the final failure summary does not count the probed featured talks alongside the pages and rendering assets");
+    problems.push("the final failure summary does not count the probed featured videos alongside the pages and rendering assets");
+  }
+  const idPipelineTails = lines.filter((l) => /s#\.\*\/embed\/##/.test(l) || /s#\.\*\\\?v=##/.test(l));
+  if (idPipelineTails.some((l) => !l.includes("|| true"))) {
+    problems.push("the video-id derivation pipelines are not `|| true`-guarded: under the availability job's bash -eo pipefail a pipeline that matches nothing (every featured video published only in the other form) aborts the process substitution before the other form's grep runs, the oEmbed loop reads zero ids and the probe passes vacuously — the rot-green class #659 filed");
+  }
+  if (!lines.some((l) => /video_probed[^\n]*== 0/.test(l) || l.includes("video_probed -eq 0"))) {
+    problems.push("the oEmbed loop has no vacuous-pass guard (video_probed == 0): a checkout whose pages and llms.txt name no video at all would pass the probe green, the same guard the redirect-page and destination probes carry (#648, #487)");
   }
   const watchShapeProblems = (path, text) => {
     const refs = [...text.matchAll(/youtube\.com\/watch\?v=([^"'\s?>&]*)/g)].map((m) => m[1]);
@@ -446,17 +464,20 @@ jobs:
             status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' "$oembed_url" || true)
             video_probed=$((video_probed + 1))
             if [[ "$status" != 200 ]]; then
-              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              echo "::error::Featured video unavailable: YouTube video $video_id, embedded or watch-linked on a committed page (oEmbed returned HTTP $status, expected 200)"
               failed=$((failed + 1))
               continue
             fi
           done < <({ grep -rhoE 'youtube-nocookie\\.com/embed/[A-Za-z0-9_-]+' \\
-            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##'
+            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' || true
             grep -rhoE 'youtube\\.com/watch\\?v=[A-Za-z0-9_-]+' \\
-              --include='*.html' --include='llms.txt' --exclude-dir=.git . \\
-              | sed -E 's#.*\\?v=##'
+              --include='*.html' --include='llms.txt' --exclude-dir=.git . | sed -E 's#.*\\?v=##' || true
           } | sort -u)
-          echo "$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured talks"
+          if (( video_probed == 0 )); then
+            echo "::error::No featured videos found in the checkout: the oEmbed probe would pass vacuously (#510, #659)"
+            failed=$((failed + 1))
+          fi
+          echo "$failed of $((probed + asset_probed + video_probed)) probed pages, rendering assets and featured videos"
   links:
     steps:
       - run: for url in https://example.com/; do echo "$url"; done
@@ -524,17 +545,37 @@ test("fixture: a probe that asks the embed URL instead of oEmbed is reported", (
   assert.deepEqual(embedInstead, ["the probe does not ask YouTube's oEmbed endpoint: the embed URL itself answers HTTP 200 with an error player for a removed video, so only oEmbed (200 available, 400 nonexistent) can see playability"], embedInstead.join("\n"));
 });
 
-test("fixture: a silent probe or a failure summary that drops the talks is reported", () => {
+test("fixture: a silent probe or a failure summary that drops the videos is reported", () => {
   const silent = videoProbeProblems(
-    VIDEO_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Featured talk")).join("\n"),
+    VIDEO_CHECK_YAML.split("\n").filter((l) => !l.includes("::error::Featured video")).join("\n"),
     { htmlFiles: { "index.html": VIDEO_INDEX } },
   );
-  assert.deepEqual(silent, ["the probe reports no Featured talk errors: a deleted or private video would pass silently"], silent.join("\n"));
+  assert.deepEqual(silent, ["the probe reports no Featured video errors: a deleted or private video would pass silently"], silent.join("\n"));
   const noSummary = videoProbeProblems(
     VIDEO_CHECK_YAML.replace("asset_probed + video_probed", "asset_probed"),
     { htmlFiles: { "index.html": VIDEO_INDEX } },
   );
-  assert.deepEqual(noSummary, ["the final failure summary does not count the probed featured talks alongside the pages and rendering assets"], noSummary.join("\n"));
+  assert.deepEqual(noSummary, ["the final failure summary does not count the probed featured videos alongside the pages and rendering assets"], noSummary.join("\n"));
+});
+
+test("fixture: an unguarded derivation pipeline or a missing vacuous-pass guard is reported", () => {
+  // #659 rework: under bash -eo pipefail a derivation pipeline that matches
+  // nothing aborts the process substitution before the other form's grep
+  // runs, so each pipeline needs `|| true`, and a checkout naming no video
+  // at all must fail the probe instead of passing it vacuously.
+  const unguarded = videoProbeProblems(
+    VIDEO_CHECK_YAML.replace(/ \| sed -E 's#\.\*\/embed\/##' \|\| true/, " | sed -E 's#.*/embed/##'"),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(unguarded, ["the video-id derivation pipelines are not `|| true`-guarded: under the availability job's bash -eo pipefail a pipeline that matches nothing (every featured video published only in the other form) aborts the process substitution before the other form's grep runs, the oEmbed loop reads zero ids and the probe passes vacuously — the rot-green class #659 filed"], unguarded.join("\n"));
+  const noGuard = videoProbeProblems(
+    VIDEO_CHECK_YAML.replace(
+      "          if (( video_probed == 0 )); then\n            echo \"::error::No featured videos found in the checkout: the oEmbed probe would pass vacuously (#510, #659)\"\n            failed=$((failed + 1))\n          fi\n",
+      "",
+    ),
+    { htmlFiles: { "index.html": VIDEO_INDEX } },
+  );
+  assert.deepEqual(noGuard, ["the oEmbed loop has no vacuous-pass guard (video_probed == 0): a checkout whose pages and llms.txt name no video at all would pass the probe green, the same guard the redirect-page and destination probes carry (#648, #487)"], noGuard.join("\n"));
 });
 
 test("fixture: an embed whose id the derivation cannot extract is reported", () => {

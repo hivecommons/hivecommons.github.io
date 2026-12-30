@@ -37,8 +37,8 @@ jobs:
     steps:
       # The probe's body checks read the committed tree: the soft-404 pattern
       # from scripts/check-links.sh, the homepage's expected <title> from
-      # index.html, the rendering assets to probe and the featured talks'
-      # YouTube video ids to check (below). Without a checkout those markers
+      # index.html, the rendering assets to probe and the featured videos'
+      # YouTube ids to check (below). Without a checkout those markers
       # and those lists cannot be derived.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -316,7 +316,7 @@ jobs:
             fi
             echo "$url returned HTTP $status in ${duration}s"
           done
-          # Featured talks (#510): the homepage's flagship talks are
+          # Featured videos (#510, #659): the homepage's flagship talks are
           # youtube-nocookie.com embeds, and that embed endpoint answers
           # HTTP 200 with an error player for a video that was deleted or
           # made private — every check above passes while each visitor sees
@@ -335,7 +335,16 @@ jobs:
           # Collect youtube.com/watch?v=<id> hrefs from every committed
           # page and llms.txt alongside the embeds — the same derivation,
           # so a featured video cannot slip the probe by changing form —
-          # deduplicated, and oEmbed-check each.
+          # deduplicated, and oEmbed-check each. Each derivation pipeline
+          # ends in `|| true` and the loop fails when it derives nothing:
+          # this job's shell is bash -eo pipefail, so errexit is active in
+          # the process substitution below, and a pipeline that matches
+          # nothing (a future site publishing its featured videos only in
+          # the other form) would abort the subshell before the other
+          # pipeline runs — or leave the loop with no ids at all — and the
+          # probe would pass vacuously, the same rot-green class #659 and
+          # #648 filed. The redirect-page and destination probes carry the
+          # same guard (#487).
           video_probed=0
           while IFS= read -r video_id; do
             [[ -n "$video_id" ]] || continue
@@ -347,7 +356,7 @@ jobs:
             duration="${status_time#* }"
             video_probed=$((video_probed + 1))
             if [[ "$status" != 200 ]]; then
-              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              echo "::error::Featured video unavailable: YouTube video $video_id, embedded or watch-linked on a committed page (oEmbed returned HTTP $status, expected 200)"
               if [[ -s "$err" ]]; then
                 sed 's/^/  /' "$err"
               fi
@@ -362,11 +371,14 @@ jobs:
             fi
             echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
           done < <({ grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
-              --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##'
+              --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' || true
             grep -rhoE 'youtube\.com/watch\?v=[A-Za-z0-9_-]+' \
-              --include='*.html' --include='llms.txt' --exclude-dir=.git . \
-              | sed -E 's#.*\?v=##'
+              --include='*.html' --include='llms.txt' --exclude-dir=.git . | sed -E 's#.*\?v=##' || true
           } | sort -u)
+          if (( video_probed == 0 )); then
+            echo "::error::No featured videos found in the checkout: the oEmbed probe would pass vacuously (#510, #659)"
+            failed=$((failed + 1))
+          fi
           # Shortcut destinations (#487): /docs/, /code/, /discord/ and /join/
           # (like every other shortcut) are zero-second meta-refresh redirect
           # pages — the page a visitor actually lands on is the refresh
@@ -609,7 +621,7 @@ jobs:
             echo "::warning::Could not write the probe's latency record (#636); the probe results in this log are unaffected"
           fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed + livedoc_probed)) probed pages, rendering assets, featured talks, shortcut destinations, the live agenda doc, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed + livedoc_probed)) probed pages, rendering assets, featured videos, shortcut destinations, the live agenda doc, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
             exit 1
           fi
       - name: Keep the probe's latency record
