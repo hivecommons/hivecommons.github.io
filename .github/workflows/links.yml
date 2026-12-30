@@ -670,7 +670,10 @@ jobs:
         # certificate on the main conversion path surfaced a week late at best
         # (#508). runbooks/web-origins.md maps every origin to a tier: each
         # front-door row's probe URL must answer 200 within 10s over valid TLS
-        # and its certificate must keep 14 days of validity. A failure reaches
+        # and its certificate must cover the hostname and keep 14 days of
+        # validity — the Pages edge answers a hostname whose certificate has
+        # lapsed with the `*.github.io` fallback, whose expiry is not that
+        # host's (#566, #672). A failure reaches
         # availability-alert like any probe failure.
         run: node scripts/web-origins.mjs
       - name: Check the Pages deployment is current

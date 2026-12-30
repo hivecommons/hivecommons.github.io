@@ -36,8 +36,11 @@ deploy-freshness check already watch them (see
   On the same scheduled runs, the `availability` job runs `node scripts/web-origins.mjs`,
   which checks three things for each front-door row:
   1. The probe URL must answer HTTP 200 within 10 seconds over valid TLS.
-  2. The origin's certificate must have at least 14 days of validity left. This is the
-     same threshold `scripts/cert-expiry.mjs` applies to the apex.
+  2. The origin's certificate must cover the origin's hostname and have at least 14
+     days of validity left. This is the same read `scripts/cert-expiry.mjs` applies to
+     the apex: a hostname whose Pages certificate has lapsed is served the
+     `*.github.io` fallback instead (#566), which the check names as the
+     unprovisioned shape rather than misreading its expiry as the origin's (#672).
   3. The served body must contain the **Expected marker** (#623, #647). A parked
      domain or placeholder page that answers 200 without the marker fails.
 
