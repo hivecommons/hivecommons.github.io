@@ -1,15 +1,20 @@
 # Runbook: refreshing the stories page's "By the numbers" snapshot
 
 The **Link check** CI step `node --test scripts/*.test.mjs` runs
-`scripts/numbers-freshness.test.mjs`, a staleness gate over the "By the numbers"
-band on `stories/index.html` (issue #492). That band is the site's quantified
+`scripts/numbers-freshness.test.mjs`, a gate over the "By the numbers"
+band on `stories/index.html` (issue #492 for the date half, #673 for the
+figures half). That band is the site's quantified
 social proof — human PR authors, merged PRs, public hives — hand-copied from
 GitHub search and the public hub stats endpoint and headed
 "Public data, as of `<Month D, YYYY>`". Nothing else on the site dates it, and it
 rotted silently for eight weeks before the gate existed. The gate fails when the
 "as of" date is missing, is not a real calendar date, is in the future, or is
 older than 42 days, so a stale snapshot reds CI on `main` and on every PR until
-the band is refreshed.
+the band is refreshed. It also fails when a displayed figure — any of the six
+`<dd>` values or the proof note's per-repo counts — disagrees with the
+measurement recorded in the band's own `Results:` comment lines, so a refresh
+cannot re-date the heading and forget a figure, or inflate one past its
+measurement (the same recorded-results pattern the homepage bands follow).
 
 ## Who refreshes it
 
@@ -52,12 +57,17 @@ comments (`hive`, `docs`, `pluk`, `hotshot`, `promptargs`, `rationguard`,
    is the stable figure the band has always quoted.
 4. **Edit `stories/index.html`** — update the `<h2 id="numbers-title">` heading
    date, the six `<dd>` values, the per-repo counts in the `proof-note`
-   paragraph, and the fetch timestamps in the two `<!-- Query: … -->` comments
-   (record the UTC moment you actually ran the queries, e.g.
-   `on 2026-12-22T15:04Z`).
+   paragraph, and both halves of the two `<!-- Query: … -->` comments: the
+   fetch timestamp (record the UTC moment you actually ran the queries, e.g.
+   `on 2026-12-22T15:04Z`) and the `Results:` line, which records what each
+   query actually returned in the `name -> N,NNN` / `per repo: hive N, docs N, …`
+   shape the gate parses. The displayed figures must equal those recorded
+   results exactly — the gate cross-checks every one of them.
 5. **Verify and open a PR** — `node --test scripts/numbers-freshness.test.mjs`
-   from the repository root must pass, and the PR's CI run of
-   `node --test scripts/*.test.mjs` confirms it against CI's clock, not yours.
+   from the repository root must pass (it checks the heading date *and* that
+   every displayed figure matches its recorded measurement), and the PR's CI
+   run of `node --test scripts/*.test.mjs` confirms it against CI's clock, not
+   yours.
 
 ## Notes
 
@@ -68,4 +78,7 @@ comments (`hive`, `docs`, `pluk`, `hotshot`, `promptargs`, `rationguard`,
   cause, a hive count that disagrees with the registry page at
   <https://hive.hivecommons.dev/>), re-run the query before publishing — the
   search API's `total_count` is exact, but a bucketed author enumeration that
-  hit the 1000-result cap would silently undercount (see step 2).
+  hit the 1000-result cap would silently undercount (see step 2). The gate
+  cross-checks the display against the recorded `Results:` lines, so it catches
+  a half-refreshed or inflated band, not a measurement that was itself wrong —
+  recording what the query truly returned is still this runbook's job.
