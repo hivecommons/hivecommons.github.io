@@ -337,7 +337,8 @@ esac
     assert.ok(!body.includes("clubanderson"), "the OWNERS maintainers are not candidates");
     assert.ok(!body.includes("hivecommons-hive"), "bots are not candidates");
     assert.ok(!body.includes("ghostmerge") && !body.includes("oldmerge") && !body.includes("closedonly"), "old merges and closes are not candidates");
-    assert.match(body, /KubeStellar Console, tunaos\.org, Project Bluefin/);
+    assert.match(body, /KubeStellar Console, Project Bluefin/);
+    assert.ok(!body.includes("tunaos.org"), "an adopter whose deployment ended is not invited as a production adopter");
 
     const refreshed = run({ FAKE_BOARD: 1 });
     assert.equal(refreshed.status, 0, refreshed.stdout + refreshed.stderr);
@@ -387,5 +388,5 @@ test("committed tree: the stories page's carded handles, the OWNERS roster and l
   // Pins the llms.txt wording the parser reads: a rephrase must update the
   // parser (or fall back knowingly), not silently drop the adopter section.
   assert.deepEqual(productionAdopters(readFileSync(join(ROOT, "llms.txt"), "utf8")),
-    ["KubeStellar Console", "tunaos.org", "Project Bluefin"]);
+    ["KubeStellar Console", "Project Bluefin"]);
 });

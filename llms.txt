@@ -61,7 +61,7 @@ See all integrations: https://docs.hivecommons.dev/docs/hive/integrations
 
 ## Adopters
 
-Hive runs in production at KubeStellar Console, tunaos.org and Project Bluefin; other adopters are pre-production. The list is kept in ADOPTERS.md: https://github.com/hivecommons/hive/blob/HEAD/ADOPTERS.md
+Hive runs in production at KubeStellar Console and Project Bluefin; other adopters are pre-production or no longer running Hive. The list is kept in ADOPTERS.md: https://github.com/hivecommons/hive/blob/HEAD/ADOPTERS.md
 
 Live benchmarks: real pull-request outcomes per model and agent across the hosted fleet (merge rate, CI first-try, estimated cost), published at https://hivecommons.dev/benchmarks/; data, schema and methodology: https://github.com/hivecommons/benchmarks
 
