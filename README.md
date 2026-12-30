@@ -1418,7 +1418,7 @@ when listing a project.
 
 **Close linked issues** (`.github/workflows/close-linked-issues.yml`) — Automatically closes issues linked to a closed pull request when a PR transitions to `closed`. When the automation itself fails, which otherwise shows only as a red run on the already-merged PR that triggered it, the workflow opens (or comments on) one tracking issue, `close-linked-issues: automation failing`, and closes that issue again on the first green run on a merged PR, mirroring the Link check workflow's alert and recovery behaviour; see the [close-linked-issues runbook](runbooks/close-linked-issues-failure.md).
 
-**AI credit check** (`.github/workflows/ai-credit-check.yml`): fails a pull request when one of its commit messages credits an AI tool, and prints the commands that remove the line. The rules are in the shared workflow in hivecommons/infra, pinned here by commit.
+**AI credit check** (`.github/workflows/ai-credit-check.yml`): fails a pull request when one of its commit messages credits an AI tool, and prints the commands that remove the line. It runs when a pull request is `opened`, `synchronize`d, `reopened` or `edited`. The rules are in the shared workflow in hivecommons/infra, pinned here by commit.
 
 **CI rerun request** (`.github/workflows/ci-rerun-request.yml`): re-runs the failed jobs of an open pull request's red CI run when the hive asks for it with a `hive.ci-rerun.v1` repository dispatch event, so a flaky check does not wait for a person. The checks are in the shared workflow in hivecommons/infra, pinned here by commit. Set the repository variable `HIVE_CI_RERUN_REQUEST` to `off` to stop it.
 
