@@ -800,9 +800,9 @@ export const REQUIRED_FACTS = [
     patterns: [/CNCF Sandbox/],
   },
   {
-    name: "ACMM, the AI-native Capability Maturity Model",
+    name: "ACMM, the AI Codebase Maturity Model",
     why: "the homepage 'What Hive does' band presents the six-level maturity model as the core of Hive's governance claim",
-    patterns: [/ACMM/, /Capability Maturity Model/],
+    patterns: [/ACMM/, /AI Codebase Maturity Model/],
   },
   {
     name: "the hosted offering",
