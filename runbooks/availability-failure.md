@@ -88,8 +88,11 @@ and `llms.txt` send visitors to that this repository does not serve, each mapped
 with a tier in [the web-origin map](web-origins.md): the hosted-Hive app behind
 the primary "Request a Hive →" CTA, the docs site, spektacular.dev and dibs — and
 fails unless each front-door row's probe URL answers HTTP 200 within 10 seconds
-over valid TLS, the body contains the expected marker and the certificate has at
-least 14 days left. The 6-hourly probe catches outages, wrong pages and expiring
+over valid TLS, the body contains the expected marker and the certificate covers
+the origin's hostname and has at least 14 days left — a served `*.github.io`
+fallback certificate is named as the unprovisioned shape rather than read as the
+origin's remaining lifetime (#672), the same coverage read the apex certificate
+check applies (#566). The 6-hourly probe catches outages, wrong pages and expiring
 certificates on the main conversion path (#508, #623, #647). Use this runbook
 when the job is red and no recent deploy explains it. For a bad commit, use the
 [rollback runbook](release-rollback.md).

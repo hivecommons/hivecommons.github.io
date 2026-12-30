@@ -1263,7 +1263,10 @@ sets the default rule for a new project's website: an apex path served by the pr
 own Pages repository, as /benchmarks/ is. On every scheduled run, the same job runs
 `node scripts/web-origins.mjs`, which requires each `front-door` origin's probe URL to
 answer HTTP 200 within 10 seconds over valid TLS, its body to contain the marker pinned
-in the map and its certificate to have at least 14 days of validity left. A failure
+in the map and its certificate to cover the origin's hostname and have at least 14
+days of validity left — a served `*.github.io` fallback certificate is named as the
+unprovisioned shape rather than read as the origin's remaining lifetime (#672), the
+same coverage requirement the apex read applies (#566). A failure
 flows into the same `availability-alert` tracking issue.
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one
