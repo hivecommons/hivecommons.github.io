@@ -352,10 +352,17 @@ test("fixture: parseMap reads an optional Deep probes column and treats a dash o
   assert.deepEqual(parseMap("| Origin | Probe URL | Served from | Named by | Expected marker | Deep probes | Tier |\n|---|---|---|---|---|---|---|\n| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | dibs | llms | front-door |"), [
     { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "front-door" },
   ]);
+  // A row too short to reach the Served from column names no owner (#692).
+  assert.deepEqual(parseMap("| Origin | Probe URL | Named by | Served from | Tier |\n|---|---|---|---|---|\n| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | llms |"), [
+    { origin: "https://dibs.hivecommons.dev", probe: "https://dibs.hivecommons.dev/", tier: "llms" },
+  ]);
 });
 
 test("fixture: mapProblems flags a deep probe on a foreign origin and a deep probe named twice", () => {
-  const ok = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door" };
+  // #692: a front-door row must name exactly one owning repository, so the
+  // fixture carries one — otherwise that rule's problem is reported first
+  // and shadows the deep-probe problems this test asserts on.
+  const ok = { origin: "https://docs.hivecommons.dev", probe: "https://docs.hivecommons.dev/", tier: "front-door", owners: ["hivecommons/docs"] };
   assert.match(mapProblems([{ ...ok, deepProbes: [{ probe: "https://hive.hivecommons.dev/get-started" }] }])[0], /deep probe .* is not a URL on that origin/);
   assert.match(mapProblems([{ ...ok, deepProbes: [{ probe: "not a url" }] }])[0], /deep probe "not a url" is not a URL on that origin/);
   assert.match(mapProblems([{ ...ok, probe: "https://docs.hivecommons.dev/docs", deepProbes: [{ probe: "https://docs.hivecommons.dev/docs" }] }])[0], /names .* as a probe more than once/);
