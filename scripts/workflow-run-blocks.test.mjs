@@ -5,11 +5,14 @@
 // `main-recovered` pair beside them and its `fossa-alert` / `fossa-recovered`
 // twin in .github/workflows/fossa.yml (#628), the `analysis-alert` / `analysis-recovered`
 // pair in .github/workflows/scorecard.yml, the `refresh-alert` /
-// `refresh-recovered` pair in .github/workflows/news.yml and the
+// `refresh-recovered` pair in .github/workflows/news.yml, the
 // `close-linked-issues-alert` / `close-linked-issues-recovered` pair in
-// .github/workflows/close-linked-issues.yml — a red scheduled run is emailed
-// only to whoever last edited the cron, and a red close-linked-issues run is
-// attached to an already-merged PR, so the tracking issue those jobs open or
+// .github/workflows/close-linked-issues.yml and the `rerun-alert` /
+// `rerun-recovered` pair in .github/workflows/ci-rerun-request.yml (#678) —
+// a red scheduled run is emailed
+// only to whoever last edited the cron, a red close-linked-issues run is
+// attached to an already-merged PR, and a red ci-rerun-request run is attached
+// to the hive's dispatch event, so the tracking issue those jobs open or
 // comment on is
 // the only reliable outage signal — and the FOSSA policy-test fallback in
 // .github/workflows/fossa.yml (the `fossa test` re-run without --diff for a
@@ -39,7 +42,14 @@
 //   single-trigger workflow whose every failing run is the automation failing
 //   (close-linked-issues.yml runs only on pull_request closed), which instead
 //   pins a same-repo guard (`notFork`) because a fork's pull_request token is
-//   read-only and the alert could not write the tracking issue there;
+//   read-only and the alert could not write the tracking issue there — and
+//   ci-rerun-request.yml, whose repository_dispatch trigger needs no event or
+//   fork guard (a dispatch run always runs on the default branch with a
+//   writable token) but whose watched job is skipped when the repository
+//   variable HIVE_CI_RERUN_REQUEST is 'off', so its pair is pinned to carry
+//   the `vars.HIVE_CI_RERUN_REQUEST != 'off'` guard (#678): success() is true
+//   for a skipped needed job, so without it a dispatch while the automation is
+//   turned off would read as a recovery;
 // - pins each recovery job's contract (#485): `if: success() &&
 //   github.event_name == 'schedule'` (plus its own cron for weekly-recovered),
 //   its `needs:` list mirroring the alert's, and the close — comment the
@@ -950,6 +960,7 @@ const linksYaml = readFileSync(join(WORKFLOWS_DIR, "links.yml"), "utf8");
 const scorecardYaml = readFileSync(join(WORKFLOWS_DIR, "scorecard.yml"), "utf8");
 const fossaYaml = readFileSync(join(WORKFLOWS_DIR, "fossa.yml"), "utf8");
 const closeLinkedYaml = readFileSync(join(WORKFLOWS_DIR, "close-linked-issues.yml"), "utf8");
+const ciRerunYaml = readFileSync(join(WORKFLOWS_DIR, "ci-rerun-request.yml"), "utf8");
 
 test("every run: | block in every workflow parses as bash", () => {
   assert.deepEqual(bashSyntaxProblems(workflows), [], "a run block bash rejects executes only when something is already broken, so nothing else would ever catch it (#457)");
@@ -1048,7 +1059,31 @@ test("close-linked-issues.yml recovered holds the alert-recovery contract", () =
   assert.deepEqual(recoveryJobProblems(closeLinkedYaml, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), []);
 });
 
-test("a scheduled or push alert job also fires when a watched job hits its timeout", () => {
+// The repository_dispatch shape (#678): single-trigger like close-linked-issues,
+// but a dispatch run always happens on this repository's default branch with a
+// writable token, so no event or fork guard applies — the pair's own guard is
+// the variable that can skip the watched job.
+test("ci-rerun-request.yml rerun-alert holds the outage-alert contract", () => {
+  assert.deepEqual(alertJobProblems(ciRerunYaml, { job: "rerun-alert", needs: ["rerun"], event: null }), []);
+});
+
+test("ci-rerun-request.yml rerun-recovered holds the alert-recovery contract", () => {
+  assert.deepEqual(recoveryJobProblems(ciRerunYaml, { job: "rerun-recovered", needs: ["rerun"], event: null }), []);
+});
+
+test("ci-rerun-request.yml alert pair carries the turned-off guard", () => {
+  // The rerun job is skipped when the repository variable HIVE_CI_RERUN_REQUEST
+  // is 'off', and success() is true for a skipped needed job while always()
+  // evaluates the alert: without the guard, a dispatch while the automation is
+  // deliberately turned off would close the tracking issue (or, cancelled, open
+  // one) — the close-linked-issues pair's merged guard, in this workflow's shape.
+  for (const job of ["rerun-alert", "rerun-recovered"]) {
+    const cond = /^\s{4}if:[ \t]*(.+)$/m.exec(workflowJobs(ciRerunYaml).find((j) => j.name === job).body)[1];
+    assert.ok(cond.includes("vars.HIVE_CI_RERUN_REQUEST != 'off'"), `${job}: its \`if:\` must include vars.HIVE_CI_RERUN_REQUEST != 'off' — the rerun job is skipped when the automation is turned off, and a run where it was skipped is neither the automation failing nor recovering`);
+  }
+});
+
+test("a scheduled, push or repository-dispatch alert job also fires when a watched job hits its timeout", () => {
   const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
   for (const [file, job] of [
     ["links.yml", "availability-alert"],
@@ -1058,6 +1093,7 @@ test("a scheduled or push alert job also fires when a watched job hits its timeo
     ["fossa.yml", "fossa-alert"],
     ["news.yml", "refresh-alert"],
     ["scorecard.yml", "analysis-alert"],
+    ["ci-rerun-request.yml", "rerun-alert"],
   ]) {
     const body = workflowJobs(read(file)).find((j) => j.name === job)?.body ?? "";
     assert.ok(body.includes("if: always() && (failure() || contains(needs.*.result, 'cancelled')) &&"), `${file} ${job}`);
