@@ -5,7 +5,12 @@
 // PR/push and which only on the weekly schedule / manual dispatch, the cron day and
 // time, and that CI treats broken external links as warnings on PRs and pushes only.
 // The runbook is read during an incident, and nothing else compares it with the
-// workflow. Each rule has a fixture self-test. Zero dependencies.
+// workflow. runbooks/release-rollback.md's `## Detect` section is additionally pinned
+// to name every job that runs on push to `main` and can fail the run (#684): the
+// `schedule-freshness` job reports the state of the cron-triggered workflows, not the
+// pushed content, so a red push run with every content gate green must not send the
+// responder hunting for breakage that does not exist. Each rule has a fixture
+// self-test. Zero dependencies.
 // Usage: node --test scripts/workflow-docs.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -180,6 +185,36 @@ export function docProblems(yaml, { docs, checkLinks }) {
   return problems;
 }
 
+// runbooks/release-rollback.md's `## Detect` is the responder's first read
+// mid-incident (#684): a push run on `main` can be red from a job that is not a
+// content gate — `schedule-freshness` reports whether the cron-triggered
+// workflows are enabled, fresh and green, not the pushed commit — so every
+// content gate can pass while the run stays red, and a Detect section that
+// enumerates only content-gate failure modes sends the responder hunting for
+// breakage that does not exist. Every job that runs on push to `main` (its
+// `if:` absent, or selecting the push event for this repository) and can
+// therefore fail the run must be named in that section — the same pinning
+// #587 added for the runbook's `## Contain / fix forward` route. A job whose
+// `if:` the parser cannot evaluate (the alert jobs gated on `always()` /
+// `failure()` / `needs`) is skipped, not guessed at, the same fallback
+// evalCondition's other callers use.
+export function rollbackDetectProblems(yaml, runbook, repository = "hivecommons/hivecommons.github.io") {
+  const problems = [];
+  const jobs = workflowJobs(yaml);
+  if (!jobs.length) return ["links.yml has no jobs"];
+  const detect = /^## Detect\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(runbook)?.[1];
+  if (detect === undefined) return ["runbooks/release-rollback.md has no `## Detect` section"];
+  const flat = detect.replace(/\s+/g, " ");
+  for (const job of jobs) {
+    const cond = jobCondition(job.body);
+    if (cond !== undefined && evalCondition(cond, { eventName: "push", repository }) !== true) continue;
+    if (!flat.includes(`\`${job.name}\``)) {
+      problems.push(`runbooks/release-rollback.md \`## Detect\` does not name the \`${job.name}\` job, which runs on push to \`main\` and can fail the run`);
+    }
+  }
+  return problems;
+}
+
 // --- fixtures ---------------------------------------------------------------
 
 const YAML = `name: Link check
@@ -214,6 +249,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: scripts/check-redirects.sh
+
+  schedule-freshness:
+    if: github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/schedule-freshness.mjs
 `;
 
 const SCRIPT = '#!/usr/bin/env bash\nif [[ "${1:-}" == "--external-warn" ]]; then\n  X=1\nfi\n';
@@ -247,9 +288,10 @@ const withDocs = (readme, runbook = RUNBOOK) => ({ docs: { "README.md": readme, 
 test("fixture: workflow name, jobs, conditions, triggers, cron and flags are parsed", () => {
   assert.equal(workflowName(YAML), "Link check");
   const jobs = workflowJobs(YAML);
-  assert.deepEqual(jobs.map((j) => j.name), ["availability", "links", "test", "redirects"]);
+  assert.deepEqual(jobs.map((j) => j.name), ["availability", "links", "test", "redirects", "schedule-freshness"]);
   assert.equal(jobCondition(jobs[0].body), "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
   assert.equal(jobCondition(jobs[2].body), undefined);
+  assert.equal(jobCondition(jobs[4].body), "github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'");
   assert.deepEqual(triggers(YAML), { dispatch: true, schedule: true, cron: "17 9 * * 1" });
   assert.deepEqual(parseWeeklyCron("17 9 * * 1"), { minute: "17", hour: "09", day: "Monday" });
   assert.deepEqual(parseWeeklyCron("0 14 * * 0"), { minute: "00", hour: "14", day: "Sunday" });
@@ -318,6 +360,13 @@ test("fixture: evalCondition handles the links.yml expression subset and refuses
   assert.equal(evalCondition("contains(github.ref, 'main')", { eventName: "push" }), undefined);
   assert.equal(evalCondition("github.event_name == 'push' ||", { eventName: "push" }), undefined);
   assert.equal(evalCondition("github.actor == 'x'", { eventName: "push" }), undefined);
+  // `github.repository` is only known to a caller that supplies it; the repo-scoped
+  // schedule-freshness condition stays unknown to callers that don't.
+  assert.equal(evalCondition("github.repository == 'o/r'", { eventName: "push" }), undefined);
+  assert.equal(evalCondition("github.repository == 'o/r'", { eventName: "push", repository: "o/r" }), true);
+  assert.equal(evalCondition("github.repository == 'o/r'", { eventName: "push", repository: "x/y" }), false);
+  assert.equal(evalCondition("github.event_name == 'push' && github.repository == 'o/r'", { eventName: "push", repository: "o/r" }), true);
+  assert.equal(evalCondition("github.event_name == 'push' && github.repository == 'o/r'", { eventName: "pull_request", repository: "o/r" }), false);
   assert.equal(runsOnEveryPrPush(undefined), true);
   assert.equal(runsOnEveryPrPush(trim), true);
   assert.equal(runsOnEveryPrPush("github.event_name != 'schedule'"), true);
@@ -411,6 +460,54 @@ test("fixture: a workflow with no `on:`, no `name:`, no jobs or no `links` job i
   assert.ok(!noLinks.some((x) => x.includes("scripts/check-links.sh accepts")), noLinks.join("\n"));
 });
 
+// Runbook fixture matching the YAML fixture above: its jobs that run on push to
+// `main` are links, test, redirects and schedule-freshness (availability is
+// schedule-only, so Detect does not have to account for it).
+const DETECT_OK = `# Runbook
+
+## Detect
+
+If the latest run failed, read which of its jobs is red: the \`links\`, \`test\` and \`redirects\` jobs are the content gates, and a red \`schedule-freshness\` job is not content breakage — follow the availability runbook.
+
+## Contain / fix forward
+
+Contain prose.
+`;
+
+test("fixture: a Detect section naming every job that runs on push to main passes (hivecommons.github.io#684)", () => {
+  assert.deepEqual(rollbackDetectProblems(YAML, DETECT_OK), []);
+});
+
+test("fixture: a push-run job the Detect section does not name is reported, the pre-#684 shape", () => {
+  const dropped = DETECT_OK.replace(", and a red `schedule-freshness` job is not content breakage — follow the availability runbook.", ".");
+  assert.deepEqual(rollbackDetectProblems(YAML, dropped), [
+    "runbooks/release-rollback.md `## Detect` does not name the `schedule-freshness` job, which runs on push to `main` and can fail the run",
+  ]);
+  // The content gates are Detect's to account for too, not just schedule-freshness.
+  const noGates = DETECT_OK.replace("the `links`, `test` and `redirects` jobs are the content gates", "read the error output");
+  assert.deepEqual(rollbackDetectProblems(YAML, noGates), [
+    "runbooks/release-rollback.md `## Detect` does not name the `links` job, which runs on push to `main` and can fail the run",
+    "runbooks/release-rollback.md `## Detect` does not name the `test` job, which runs on push to `main` and can fail the run",
+    "runbooks/release-rollback.md `## Detect` does not name the `redirects` job, which runs on push to `main` and can fail the run",
+  ]);
+});
+
+test("fixture: a job trimmed off push runs leaves Detect's scope, and a schedule-only job was never in it", () => {
+  // schedule-freshness made schedule-only: no longer a push-run job, so a Detect
+  // section that does not name it passes.
+  const notPush = YAML.replace("    if: github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'\n", "    if: github.event_name == 'schedule'\n");
+  const dropped = DETECT_OK.replace(", and a red `schedule-freshness` job is not content breakage — follow the availability runbook.", ".");
+  assert.deepEqual(rollbackDetectProblems(notPush, dropped), []);
+  // A repo-scoped condition for another repository does not select this one's pushes.
+  const elsewhere = rollbackDetectProblems(YAML, dropped, "other/repo");
+  assert.deepEqual(elsewhere, []);
+});
+
+test("fixture: a missing Detect section or jobless workflow is reported instead of passing vacuously", () => {
+  assert.deepEqual(rollbackDetectProblems(YAML, "# Runbook\n\nNo detect section.\n"), ["runbooks/release-rollback.md has no `## Detect` section"]);
+  assert.deepEqual(rollbackDetectProblems("name: x\n", DETECT_OK), ["links.yml has no jobs"]);
+});
+
 // --- live checks over the committed tree ------------------------------------
 
 const yaml = readFileSync(WORKFLOW, "utf8");
@@ -419,6 +516,10 @@ for (const n of readdirSync(RUNBOOKS).filter((f) => f.endsWith(".md")).sort()) d
 
 test("README.md and runbooks/*.md agree with links.yml (name, jobs, run conditions, schedule, external link warnings)", () => {
   assert.deepEqual(docProblems(yaml, { docs, checkLinks: readFileSync(CHECK_LINKS, "utf8") }), [], "fix the prose to match the workflow, or update both deliberately");
+});
+
+test("runbooks/release-rollback.md `## Detect` names every links.yml job that runs on push to `main` (hivecommons.github.io#684)", () => {
+  assert.deepEqual(rollbackDetectProblems(yaml, docs["runbooks/release-rollback.md"]), [], "name the job in the Detect section, or gate it out of push runs deliberately");
 });
 
 test("every alert issue title in links.yml is named in a runbook", () => {

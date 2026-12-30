@@ -7,14 +7,17 @@
 // Zero dependencies; not a test file (it imports nothing from node:test).
 
 // Evaluates a job-level `if:` for one event. Supports the subset the workflows use:
-// `github.event_name`, `github.event.schedule`, single-quoted strings, `==`, `!=`,
-// `!`, `&&`, `||` and parentheses. Returns undefined for anything else so callers fall
-// back to treating the condition as a gate rather than guessing.
-export function evalCondition(cond, { eventName, schedule = "" }) {
+// `github.event_name`, `github.event.schedule`, `github.repository` (only when the
+// caller supplies the repository, so a repo-scoped condition stays unknown to callers
+// that don't), single-quoted strings, `==`, `!=`, `!`, `&&`, `||` and parentheses.
+// Returns undefined for anything else so callers fall back to treating the condition
+// as a gate rather than guessing.
+export function evalCondition(cond, { eventName, schedule = "", repository }) {
   const tokens = cond.match(/\(|\)|&&|\|\||==|!=|!|'(?:[^'\\]|\\.)*'|[A-Za-z_][\w.]*/g) ?? [];
   if (tokens.join("").replace(/\s+/g, "") !== cond.replace(/\s+/g, "")) return undefined;
   let i = 0;
   const vars = { "github.event_name": eventName, "github.event.schedule": schedule };
+  if (repository !== undefined) vars["github.repository"] = repository;
   const atom = () => {
     const t = tokens[i++];
     if (t === undefined) throw new Error("eof");
