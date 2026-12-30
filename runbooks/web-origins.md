@@ -14,16 +14,17 @@ probe URL that answers HTTP 200 and a tier, so an origin cannot go live on the f
 door without monitoring. A row may also name **Deep probes**: specific pages on that
 origin, beyond the probe URL, that a front-door page links to directly and that must
 not be allowed to degrade silently (#674 — the stories page links the contributor-relay
-docs page three times, and it answered 200 in ~14 s with every scheduled check green
-because nothing probed it; see the tier rules below).
+docs page five times, across three distinct anchor targets, and it answered 200 in
+~14 s with every scheduled check green because nothing probed it; see the tier rules
+below).
 
 | Origin | Probe URL | Served from | Named by | Expected marker | Deep probes | Tier |
 |--------|-----------|-------------|----------|-----------------|--------------|------|
 | `https://hivecommons.dev` | `https://hivecommons.dev/` | this repository (GitHub Pages) | every page | - | - | apex |
 | `https://hive.hivecommons.dev` | `https://hive.hivecommons.dev/get-started` | the hosted Hive service (`hivecommons/hive`) | the homepage's "Request a Hive →" CTA, the Hive JSON-LD `url`, `llms.txt` | `<title>Get started — put your project on autopilot</title>` | - | front-door |
 | `https://docs.hivecommons.dev` | `https://docs.hivecommons.dev/` | `hivecommons/docs` | the nav's Docs link, the `/docs` and `/doc` shortcuts, the "Self-host instead" CTA, `llms.txt` | `<h1>What is Hive Commons?</h1>` | `https://docs.hivecommons.dev/docs/hive/contributor-relay` -> `<h1>ClankeR contributor relay</h1>` | front-door |
-| `https://spektacular.dev` | `https://spektacular.dev/` | `hivecommons/spektacular-website` | the Spektacular hero slide's "Get started" button, its JSON-LD `url`, `llms.txt` | `<title>Spektacular - Spec-driven development with AI</title>` | front-door |
-| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | the dibs entry in `llms.txt` | `<title>DIBS — the open-source idea exchange</title>` | front-door |
+| `https://spektacular.dev` | `https://spektacular.dev/` | `hivecommons/spektacular-website` | the Spektacular hero slide's "Get started" button, its JSON-LD `url`, `llms.txt` | `<title>Spektacular - Spec-driven development with AI</title>` | - | front-door |
+| `https://dibs.hivecommons.dev` | `https://dibs.hivecommons.dev/` | `hivecommons/dibs` | the dibs entry in `llms.txt` | `<title>DIBS — the open-source idea exchange</title>` | - | front-door |
 
 The two paths on the apex that sibling repositories serve, /software-factory/ and
 /benchmarks/, are paths and not origins. The `PROJECT_SITES` list in
@@ -65,9 +66,13 @@ deploy-freshness check already watch them (see
   The docs root redirects to the community introduction, so its marker is the page's
   heading. The title contains a pipe, which the map parser treats as a column separator.
   If a redesign changes the marker, verify the new page against its source before
-  updating the pin. A dash skips the body check and is reserved for the apex row. A
-  deep probe entry is a backticked URL, then `->` and its backticked marker; the
-  marker is required (#647), and the same pipe limitation applies to it.
+  updating the pin. A dash in the Expected marker column skips the body check and is
+  reserved for the apex row; a dash in the Deep probes column means the row names
+  none. A deep probe entry is a backticked URL, then `->` and its backticked marker,
+  and the same pipe limitation applies to it. The run-time gate applies deep probes
+  only to front-door rows, and there the marker is required (#647,
+  `scripts/web-origins.test.mjs` enforces it); a deep probe named on any other row
+  would pass every gate unprobed, so keep them on front-door rows.
 
   A failure goes into the `availability: live-site probe failing` tracking issue, like
   any other probe failure. The [availability runbook](availability-failure.md) has the

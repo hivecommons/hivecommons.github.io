@@ -1266,7 +1266,9 @@ answer HTTP 200 within 10 seconds over valid TLS, its body to contain the marker
 in the map and its certificate to cover the origin's hostname and have at least 14
 days of validity left — a served `*.github.io` fallback certificate is named as the
 unprovisioned shape rather than read as the origin's remaining lifetime (#672), the
-same coverage requirement the apex read applies (#566). A failure
+same coverage requirement the apex read applies (#566) — and applies the same status,
+latency and marker rules to each **deep probe** the row names, a front-door-linked
+page beyond the probe URL (#674). A failure
 flows into the same `availability-alert` tracking issue.
 
 When a scheduled probe fails, the workflow's `availability-alert` job opens one

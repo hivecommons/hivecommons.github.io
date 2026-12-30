@@ -25,7 +25,8 @@ jobs:
     # row is worth up to ~115s in retries and TLS reads (~460s across the
     # four rows), and a row's deep probes add one probe sequence each — the
     # docs row's contributor-relay deep probe answers in ~15s today (#674),
-    # worst case ~90s more in transport-failure retries — still over the old
+    # worst case ~100s more (three 30-second fetch timeouts plus two
+    # 5-second retry waits) — still over the old
     # 5-minute budget, and a job cancelled by its
     # own timeout would cut the probe off before it reported in exactly the
     # multi-origin outage this step exists to catch (#508). availability-alert
