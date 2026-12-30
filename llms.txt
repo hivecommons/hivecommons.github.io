@@ -2,7 +2,7 @@
 
 Hive Commons maintains Hive, an Apache-2.0 control layer for governed, audited fleets of AI coding agents.
 
-Hive Commons is a CNCF Sandbox project: the CNCF Technical Oversight Committee accepted it in October 2026 (https://github.com/cncf/sandbox/issues/516).
+Hive Commons is a CNCF Sandbox project: the CNCF Technical Oversight Committee accepted it in September 2026 (https://github.com/cncf/sandbox/issues/516).
 
 Agent trust is dialed up one capability at a time through ACMM, the AI-native Capability Maturity Model. Its six levels scope what an agent may do, from advisory only through merging when checks pass, enforced in code rather than prompts.
 
