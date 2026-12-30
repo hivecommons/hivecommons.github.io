@@ -3,7 +3,7 @@
 GitHub Pages publishes directly from the configured branch on every push to
 `main` — there is no staging environment or review gate between a merged commit
 and the live `hivecommons.dev` domain. Treat any push to `main` as an immediate
-production deploy. However, the **Link check** workflow (`.github/workflows/links.yml`) runs on pull requests and on push to `main`, with jobs `build`, `links`, `test`, and `redirects` that run the same Jekyll build GitHub Pages performs and validate links, redirects, and page markup before any change reaches production. The workflow's separate `availability` job probes the live site on a 6-hour schedule and on manual dispatch, but not on PRs or pushes. The full link check also runs on Mondays at 09:17 UTC.
+production deploy. However, the **Link check** workflow (`.github/workflows/links.yml`) runs on pull requests and on push to `main`, with jobs `build`, `links`, `test`, and `redirects` that run the same Jekyll build GitHub Pages performs and validate links, redirects, and page markup before any change reaches production. A push run also carries the `viewport` rendered-layout gate and the `schedule-freshness` job, which checks that the repository's cron-triggered workflows are enabled and running — a red `schedule-freshness` job reports the state of those workflows, not the pushed content (see Detect below). The workflow's separate `availability` job probes the live site on a 6-hour schedule and on manual dispatch, but not on PRs or pushes. The full link check also runs on Mondays at 09:17 UTC.
 
 ## Who is affected
 
@@ -27,14 +27,24 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
   `gh run list --workflow links.yml --branch main --event push --limit 1 --repo hivecommons/hivecommons.github.io`.
   `--event push` keeps the 6-hourly scheduled probe runs, which also land on `main` and skip the gate jobs, out of this check.
   An open `ci: push run on main failing` issue means the last push run was red.
-  If the latest run failed, it already pinpointed the broken link, anchor, redirect, or
-  markup — use the error output to guide the fix. A red `build` job there means either
-  the Jekyll build itself errored (so the commit never deployed and the live site is
+  If the latest run failed, read which of its jobs is red before anything else:
+  the `links`, `test`, `redirects`, `build` and `viewport` jobs are the content
+  gates, and a red one there already pinpointed the broken link, anchor,
+  redirect, or markup — use the error output to guide the fix. A red `build` job
+  there means either the Jekyll build itself errored (so the commit never deployed and the live site is
   still serving the last successful build: fix or revert the Jekyll error and the site
   picks the change up on the next green push) or the build succeeded but
   `scripts/check-build-output.sh` found a published artifact missing or empty from
   `_site/` — the commit would deploy an incomplete site, so fix or revert before
-  merging. If the run passed, the breakage is
+  merging. A red `schedule-freshness` job is a different failure mode: it reports
+  whether the repository's cron-triggered workflows (`links.yml`, `scorecard.yml`,
+  `news.yml`) are enabled, fresh and green — the state of those runs, not the
+  pushed content — so every content gate can pass while the run stays red.
+  Do not hunt for content breakage or revert again: follow
+  [its section of the availability runbook](availability-failure.md#the-schedule-freshness-job-is-red),
+  and note the job stays red until the next green scheduled run even when the
+  deploy is good — a red push run after a revert is not by itself evidence
+  the fix missed; the `curl` checks below decide that. If the run passed, the breakage is
   likely a live-only issue (e.g. a content deploy race, CDN cache, or Pages build
   delay). **Note: the `availability` job did not run on that push** (it only runs
   every 6 hours or via manual dispatch). Trigger a fresh live-site probe with
