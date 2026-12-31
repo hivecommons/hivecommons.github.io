@@ -8,3 +8,4 @@
 hivecommons.github.io  # this repository: the site's own source, not a project
 hive-redirect          # redirect utility serving hive.hivecommons.dev, not a project
 homebrew-hive          # Homebrew tap (tooling, not a discoverable project)
+vexa                   # fork of Vexa-ai/vexa, quorum's meeting-transcription backend; unlisted while its fork-to-upstream relationship stays open (the check's fork filter skips it; the entry records the decision)
