@@ -8,10 +8,13 @@ workflow's single job calls. When that call fails, the only native signal is a r
 run attached to an already-merged PR, the least-watched run in the repository, so
 the workflow's alert job opens (or comments on) one tracking issue titled
 `close-linked-issues: automation failing`, and its recovery job closes that issue
-again on the first green run on a merged PR. A job that hits its timeout, or a run
-cancelled by hand, also opens the issue; a cancelled run has no failing log, so
-start from the run's own timeline. Use this runbook while that tracking issue is
-open, or when a merged PR's linked issues stayed open.
+again on the first green run on a merged PR. A job that hits its timeout also
+opens the issue; a run cancelled by hand does not (the alert job is cancelled
+with the run before its `if: always()` condition is evaluated), and because this
+workflow is `pull_request`-triggered, `schedule-freshness` does not backstop it —
+a hand-cancelled run has no tracking issue and its timeline is the only record. Use
+this runbook while that tracking issue is open, or when a merged PR's linked
+issues stayed open.
 
 ## Who is affected
 
@@ -51,6 +54,6 @@ a failure this runbook triages.
 | Every run fails at the reusable-workflow call | The pinned `hivecommons/infra` commit no longer resolves, or the reusable workflow was renamed or moved | Re-pin `uses:` in `.github/workflows/close-linked-issues.yml` to a resolvable commit SHA, keeping the version comment |
 | The call fails with a permissions error | The reusable workflow now requires a permission the caller does not grant | Compare the reusable workflow's `permissions:` with the caller's top-level block and grant exactly what is needed |
 | One run fails, later runs pass | Transient GitHub error inside the reusable workflow | Re-run the failed run; if a linked issue was skipped, close it by hand |
-| The run was cancelled before the job finished | The job hit its timeout, or a person cancelled the run | A cancelled run has no failing log: read the run's timeline for the cause, then verify on the next merged PR's run (step 4) |
+| The run was cancelled before the job finished | The job hit its timeout, or a person cancelled the run | A job timeout opens the tracking issue; a hand-cancelled run cancels the alert job too, so no issue opens. Either way there is no failing log: read the run's timeline for the cause, close any skipped linked issues by hand, and verify on the next merged PR's run (step 4) |
 | The run never started at all ("Invalid workflow file") | The failure happened before any job ran, so no alert job could fire | Fix the workflow file; for this shape the Actions tab's failed-run list is the only signal |
 | Linked issues stay open although runs are green | The PR body's closing keyword or issue number was not recognized, or the PR came from a fork (read-only token) | Check the PR body names the issue as `#<number>` next to a closing keyword; issues named by fork merges need closing by hand |

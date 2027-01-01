@@ -8,9 +8,11 @@
 // asks the Actions API, for every committed workflow that declares a
 // `schedule:`, whether it is still `active`, whether its latest scheduled run
 // is younger than twice its cron cadence, and whether that run concluded in
-// failure — a workflow that fails every week stays active and fresh while its
-// alert issue goes unread, so a red latest run is a freshness problem too — and
-// fails naming each workflow that misses any of the three.
+// failure or `cancelled` — a workflow that fails every week stays active and
+// fresh while its alert issue goes unread, and a run-level cancel leaves the
+// interval unmeasured with no alert issue opened, so either conclusion is a
+// freshness problem too — and fails naming each workflow that misses any of
+// the three.
 // links.yml runs it on pushes to main, the moment activity resumes after a
 // quiet period. Zero dependencies; needs `gh` with a token that can read
 // Actions. See runbooks/availability-failure.md for recovery.
@@ -50,11 +52,15 @@ export function cronIntervalHours(cron) {
   return /^\d{1,2}$/.test(hour) ? 24 : undefined;
 }
 
-// Run conclusions that mean the scheduled run was red. `failure` is the plain
-// red run; `timed_out` and `startup_failure` are the same verdict by another
-// name. `cancelled` is a human's choice, `action_required` waits on one, and
-// null means the run is still in progress — none of those is a failure here.
-const RED_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
+// Run conclusions that mean the scheduled run was red or went unmeasured.
+// `failure` is the plain red run; `timed_out` and `startup_failure` are the
+// same verdict by another name; `cancelled` means the scheduled interval went
+// unmeasured (and a run-level cancel cancels the workflow's own alert job before
+// it can open a tracking issue; a job that hits `timeout-minutes` also ends the
+// run `cancelled` — its alert job has already reported it, though the run
+// conclusion cannot tell the two apart). `action_required` waits on a human,
+// and null means the run is still in progress — neither is a failure here.
+const RED_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure", "cancelled"]);
 
 // Problems for the scheduled workflows. `scheduled` is [{ path, crons }] from
 // the tree; `apiWorkflows` the Actions API's `workflows` list ({ path, state });
@@ -97,11 +103,12 @@ export function freshnessProblems({ scheduled, apiWorkflows, latestRuns, now }) 
     if (!(ageHours <= maxHours)) {
       problems.push(`${path} last ran on schedule at ${run.created_at} (${Math.floor(ageHours)} h ago, limit ${maxHours} h): ${run.html_url}`);
     }
-    // A red latest run is fresh but broken: the workflow fires on cadence and
-    // fails every time, so the age check above passes forever while whatever
-    // the workflow was watching goes stale (Scorecard's code-scanning results,
-    // the availability probe's outage signal). Cancelled and in-progress runs
-    // (conclusion null or "cancelled") are not failures.
+    // A red or cancelled latest run is fresh but broken: a workflow that
+    // fails every week passes the age check above forever while whatever it
+    // was watching goes stale (Scorecard's code-scanning results, the
+    // availability probe's outage signal), and a run cancelled at the run level
+    // cancels its own alert job before any tracking issue is opened.
+    // `action_required` and in-progress runs (conclusion null) are not failures.
     if (RED_CONCLUSIONS.has(run.conclusion)) {
       problems.push(`${path} last ran on schedule at ${run.created_at} and concluded in ${run.conclusion}: ${run.html_url}`);
     }

@@ -97,9 +97,18 @@ test("fixture: a latest scheduled run that concluded in failure is reported, fre
     `${LINKS} last ran on schedule at ${hoursAgo(13)} and concluded in startup_failure: https://example.test/runs/6`,
     `${WEEKLY} has no scheduled run on record (expected one at least every 168 h)`,
   ]);
-  // Cancelled, action_required and in-progress (null) runs are not failures.
-  const notRed = {
+  // A cancelled scheduled run leaves the interval unmeasured and cancels its
+  // own alert job before any tracking issue opens, so it is reported too.
+  const cancelled = {
     [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/7", conclusion: "cancelled" },
+    [WEEKLY]: FRESH[WEEKLY],
+  };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: cancelled, now: NOW }), [
+    `${LINKS} last ran on schedule at ${hoursAgo(5)} and concluded in cancelled: https://example.test/runs/7`,
+  ]);
+  // action_required and in-progress (null) runs are not failures.
+  const notRed = {
+    [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/10", conclusion: "action_required" },
     [WEEKLY]: { created_at: hoursAgo(24 * 6), html_url: "https://example.test/runs/8", conclusion: null },
   };
   assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: notRed, now: NOW }), []);
@@ -181,6 +190,10 @@ esac
     const red = run({ GH_REPO: "o/r", FAKE_STATE: "active", FAKE_CONCLUSION: "failure" });
     assert.equal(red.status, 1, red.stdout + red.stderr);
     assert.match(red.stdout, /::error::\.github\/workflows\/links\.yml last ran on schedule at .* and concluded in failure: https:\/\/example\.test\/run/);
+
+    const cancelled = run({ GH_REPO: "o/r", FAKE_STATE: "active", FAKE_CONCLUSION: "cancelled" });
+    assert.equal(cancelled.status, 1, cancelled.stdout + cancelled.stderr);
+    assert.match(cancelled.stdout, /::error::\.github\/workflows\/links\.yml last ran on schedule at .* and concluded in cancelled: https:\/\/example\.test\/run/);
 
     const off = run({ GH_REPO: "o/r", FAKE_STATE: "disabled_inactivity" });
     assert.equal(off.status, 1, off.stdout + off.stderr);

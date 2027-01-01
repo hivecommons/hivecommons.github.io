@@ -123,7 +123,11 @@ A failed scheduled probe opens (or comments on) one open issue titled
 which runs only on scheduled runs. Start there: its body and comments link each
 failed run, so the number of comments shows how many probe intervals have failed.
 Manual re-runs do not add to it. A probe
-that hits its job timeout, or a scheduled run cancelled by hand, also reports here.
+that hits its job timeout also reports here; a scheduled run cancelled at the run
+level (by hand in the Actions UI, `gh run cancel`, or a concurrency group) opens no
+tracking issue because GitHub cancels the alert job with the run before its
+`if: always()` condition is evaluated — `schedule-freshness` reports that unmeasured
+interval on the next push to `main` instead.
 
 The alert issue closes itself: on the first green scheduled probe after a failure,
 the workflow's `availability-recovered` job comments the recovering run on the open
@@ -192,9 +196,13 @@ above fires: no red run, no issue. The Link check workflow's `schedule-freshness
 covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
 which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`,
 `news.yml`) is not `active`, when its latest scheduled run is older than twice its
-shortest cron cadence, or when that run concluded in failure — a workflow that fires
-on cadence but fails every week stays active and fresh, so the red run itself is a
-freshness problem too. Each `::error::` line names the workflow and either its state
+shortest cron cadence, or when that run concluded in failure or was cancelled — a
+workflow that fires on cadence but fails every week stays active and fresh, and a
+run cancelled at the run level leaves the interval unmeasured with no tracking issue
+opened, so either conclusion is a freshness problem too. A `cancelled` run can also
+be a job that hit its timeout, which its alert job has already reported; the gate
+reports it either way, since it cannot tell the two apart from the run's conclusion.
+Each `::error::` line names the workflow and either its state
 or the time, URL and conclusion of its last scheduled run. A workflow younger than
 twice its shortest cron cadence whose cron has not fired yet is tolerated (the
 cold-start allowance), so a newly landed schedule — the weekly `news.yml` is the
@@ -212,14 +220,22 @@ below will find no scheduled run for it until then.
 3. Active but stale: check <https://www.githubstatus.com/> for an Actions incident
    delaying schedules, and the workflow's run list for scheduled runs that were queued
    and never started. If the cron was changed on purpose, the limit follows it.
-4. Active, fresh, but concluded in failure: the schedule fires and the run is red. Open
-   the tracking issue the workflow's alert job holds open (`availability: live-site
-   probe failing`, `link check: weekly scheduled run failing`, `scorecard: weekly
-   scheduled run failing`, `news refresh: weekly scheduled run failing` or
-   `scheduled jobs: listing drift or story solicitation failing`), read that
-   failed run's log, and fix forward. The job stays
-   red until a scheduled run goes green, the same recovery the tracking issue waits on.
-   The last of these does not close itself: close it by hand.
+4. Active, fresh, but concluded in failure or `cancelled`: the schedule fires and
+   the run did not pass. For a failed or timed-out run, open the tracking issue the
+   workflow's alert job holds open (`availability: live-site probe failing`,
+   `link check: weekly scheduled run failing`, `scorecard: weekly scheduled run
+   failing`, `news refresh: weekly scheduled run failing` or `scheduled jobs:
+   listing drift or story solicitation failing`), read that failed run's log, and
+   fix forward. A `cancelled` conclusion has two causes, so check the run's jobs
+   (`gh run view <run-id>`): if a job hit its `timeout-minutes`, the run still
+   evaluated its alert job, the tracking issue above is open or commented, and the
+   timed-out job is the one to fix; if the run itself was cancelled (by hand,
+   `gh run cancel` or a concurrency group), the alert job was cancelled with it and
+   no tracking issue was opened, so read the run's timeline for why and re-run the
+   workflow. Either way, `schedule-freshness` stays red until a scheduled run goes
+   green (a `gh run rerun` of a scheduled run keeps its `schedule` event; a manual
+   dispatch does not), the same recovery any open tracking issue waits on. The last
+   tracking issue in the list does not close itself: close it by hand.
    For `news.yml`, also follow
    [the News refresh runbook](news-refresh-failure.md).
 5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
