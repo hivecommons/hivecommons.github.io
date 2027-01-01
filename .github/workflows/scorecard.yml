@@ -9,9 +9,17 @@ on:
 
 permissions: read-all  # default read; writes scoped to job below
 
+# Never cancel a run in progress (#703). push and schedule runs both resolve
+# github.ref to refs/heads/main, so with cancel-in-progress a routine push
+# cancelled the running scan, and a cancelled run is invisible to every alert:
+# analysis-alert is cancelled with the run before its `if:` is evaluated, and
+# schedule-freshness.mjs tolerates `cancelled`. The event name keeps the weekly
+# scheduled run (the one analysis-alert watches) out of the push runs' group,
+# so a push cannot even displace it while it is queued. A scan takes ~40 s, so
+# no backlog forms; news.yml makes the same choice.
 concurrency:
-  group: scorecard-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: scorecard-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   analysis:
