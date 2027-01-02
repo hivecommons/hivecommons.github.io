@@ -8,9 +8,11 @@ name: OSV lockfile scan
 
 on:
   schedule:
-    - cron: '23 4 * * 1' # weekly, on the default branch
+    # weekly, on the default branch
+    - cron: '23 4 * * 1'
   pull_request:
-    paths: # and on every lockfile change
+    # and on every lockfile change
+    paths:
       - '**/package-lock.json'
       - '**/go.sum'
       - '**/yarn.lock'
