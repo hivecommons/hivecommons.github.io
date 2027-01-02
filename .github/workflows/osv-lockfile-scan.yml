@@ -1,0 +1,31 @@
+name: OSV lockfile scan
+
+# Scans every lockfile in this repository against the OSV database and
+# fails on a known-vulnerable dependency. Reusable gate from
+# hivecommons/hive, pinned by commit SHA — the rollout of
+# hivecommons/hive#29540; reference:
+# https://github.com/hivecommons/hive/blob/v6/src/docs/osv-lockfile-scan-gate.md
+
+on:
+  schedule:
+    # weekly, on the default branch
+    - cron: '23 4 * * 1'
+  pull_request:
+    # and on every lockfile change
+    paths:
+      - '**/package-lock.json'
+      - '**/go.sum'
+      - '**/yarn.lock'
+      - '**/pnpm-lock.yaml'
+      - '**/Cargo.lock'
+      - '**/poetry.lock'
+      - '**/Gemfile.lock'
+      - '**/requirements*.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  osv-lockfile-scan:
+    uses: hivecommons/hive/.github/workflows/osv-lockfile-scan.yml@18d3231fde40776283585d9ed66784d453e70467 # v6
+

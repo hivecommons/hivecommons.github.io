@@ -38,8 +38,9 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
   `_site/` — the commit would deploy an incomplete site, so fix or revert before
   merging. A red `schedule-freshness` job is a different failure mode: it reports
   whether the repository's cron-triggered workflows (`links.yml`, `scorecard.yml`,
-  `news.yml`) are enabled, fresh and green — the state of those runs, not the
-  pushed content — so every content gate can pass while the run stays red.
+  `news.yml`, `osv-lockfile-scan.yml`) are enabled, fresh and green — the state
+  of those runs, not the pushed content — so every content gate can pass while
+  the run stays red.
   Do not hunt for content breakage or revert again: follow
   [its section of the availability runbook](availability-failure.md#the-schedule-freshness-job-is-red),
   and note the job stays red until the next green scheduled run even when the
