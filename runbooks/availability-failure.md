@@ -195,9 +195,10 @@ A red probe needs a probe that ran. When the schedule itself has stopped, nothin
 above fires: no red run, no issue. The Link check workflow's `schedule-freshness` job
 covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
 which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`,
-`news.yml`) is not `active`, when its latest scheduled run is older than twice its
-shortest cron cadence, or when that run concluded in failure or was cancelled — a
-workflow that fires on cadence but fails every week stays active and fresh, and a
+`news.yml`, `osv-lockfile-scan.yml`) is not `active`, when its latest scheduled run
+is older than twice its shortest cron cadence, or when that run concluded in
+failure or was cancelled — a workflow that fires on cadence but fails every week
+stays active and fresh, and a
 run cancelled at the run level leaves the interval unmeasured with no tracking issue
 opened, so either conclusion is a freshness problem too. A `cancelled` run can also
 be a job that hit its timeout, which its alert job has already reported; the gate
@@ -205,9 +206,9 @@ reports it either way, since it cannot tell the two apart from the run's conclus
 Each `::error::` line names the workflow and either its state
 or the time, URL and conclusion of its last scheduled run. A workflow younger than
 twice its shortest cron cadence whose cron has not fired yet is tolerated (the
-cold-start allowance), so a newly landed schedule — the weekly `news.yml` is the
-current one — is not reported before its first cron run; the recovery steps
-below will find no scheduled run for it until then.
+cold-start allowance), so a newly landed schedule — the weekly
+`osv-lockfile-scan.yml` is the current one — is not reported before its first
+cron run; the recovery steps below will find no scheduled run for it until then.
 
 1. `disabled_inactivity`: GitHub disables a public repository's scheduled workflows after
    60 days without repository activity. `disabled_manually`: someone disabled it in the
@@ -226,7 +227,13 @@ below will find no scheduled run for it until then.
    `link check: weekly scheduled run failing`, `scorecard: weekly scheduled run
    failing`, `news refresh: weekly scheduled run failing` or `scheduled jobs:
    listing drift or story solicitation failing`), read that failed run's log, and
-   fix forward. A `cancelled` conclusion has two causes, so check the run's jobs
+   fix forward. The `osv-lockfile-scan.yml` schedule is the exception: it has no
+   alert job and holds no tracking issue, so a failed weekly run is visible only
+   here and in the Actions tab — read that run's log directly and fix forward
+   (upgrade the vulnerable dependency the scan names, or waive the advisory in
+   this repository's `osv-scanner.toml` with a reason and an expiry, the
+   [gate's reference doc](https://github.com/hivecommons/hive/blob/v6/src/docs/osv-lockfile-scan-gate.md)
+   documents how). A `cancelled` conclusion has two causes, so check the run's jobs
    (`gh run view <run-id>`): if a job hit its `timeout-minutes`, the run still
    evaluated its alert job, the tracking issue above is open or commented, and the
    timed-out job is the one to fix; if the run itself was cancelled (by hand,
